@@ -1,0 +1,68 @@
+"""What prmap reports for the demo PR, which plants one example of each case it should catch."""
+
+from conftest import box
+
+
+def test_counts(demo_model):
+    s = demo_model["summary"]
+    assert (s["added"], s["modified"], s["deleted"]) == (6, 8, 1)
+    assert s["tests"] == {"added": 2, "modified": 0, "deleted": 0}
+    assert s["outside_callers"] == 5
+
+
+def test_removed_but_still_called(demo_model):
+    b = box(demo_model, "legacy_lookup", "deleted")
+    assert [c["name"] for c in b["callers"]] == ["daily_report"]
+    assert b["callers"][0]["confidence"] == "sure"
+    hint = [h for h in demo_model["hints"] if h["box"] == b["id"]]
+    assert hint and hint[0]["level"] == "danger"
+
+
+def test_signature_change_with_untouched_callers(demo_model):
+    b = box(demo_model, "OrderService.create_order")
+    assert b["sig_changed"]
+    assert b["old_sig"] == "create_order(self, cart, coupon)"
+    assert b["sig"] == "create_order(self, cart, coupon, idempotency_key=None)"
+    untouched = sorted(c["name"] for c in b["callers"] if not c["touched"])
+    assert untouched == ["bulk_import", "test_create_order"]
+    assert any(h["box"] == b["id"] and h["level"] == "warn" for h in demo_model["hints"])
+
+
+def test_rename_and_move_are_one_changed_box(demo_model):
+    assert box(demo_model, "tax_for")["note"] == "Renamed from compute_tax"
+    assert box(demo_model, "round_cents")["note"] == "Moved from shop/utils/money.py"
+    names = {b["qual"] for b in demo_model["boxes"] if b["status"] in ("added", "deleted")}
+    assert not names & {"compute_tax", "tax_for", "round_cents"}
+
+
+def test_calls_gained_and_lost(demo_model):
+    b = box(demo_model, "OrderService.create_order")
+    new_calls = {c["name"] for c in b["callees"] if c["new"]}
+    assert {"find_by_idempotency_key", "tax_for"} <= new_calls
+    assert b["lost_calls"] == ["compute_tax"]
+
+
+def test_jsx_element_counts_as_a_call(demo_model):
+    line_item = box(demo_model, "LineItem", "added")
+    assert [c["name"] for c in line_item["callers"]] == ["CartView"]
+    assert box(demo_model, "CartView")["lost_calls"] == ["formatPrice"]
+
+
+def test_top_level_code_is_a_caller(demo_model):
+    init = box(demo_model, "RateLimiter.__init__")
+    assert ("(top level)", "shop/api/routes.py") in {(c["name"], c["path"]) for c in init["callers"]}
+
+
+def test_files_without_method_changes_are_listed(demo_model):
+    assert {f["path"] for f in demo_model["off_map"]} == {"README.md", "config/limits.yaml"}
+
+
+def test_columns_run_from_callers_to_callees(demo_model):
+    rank = {c["name"]: c["rank"] for c in demo_model["components"]}
+    assert rank["shop/api"] < rank["shop/services"] < rank["shop/db"]
+
+
+def test_every_edge_joins_two_boxes_on_the_map(demo_model):
+    ids = {b["id"] for b in demo_model["boxes"]}
+    for e in demo_model["edges"]:
+        assert e["from"] in ids and e["to"] in ids and e["from"] != e["to"]

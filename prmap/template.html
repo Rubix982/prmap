@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__SCRIPT_HASH__'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
 <title>__TITLE__</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,7 +15,7 @@
   --card: #FFFFFF;
   --ink: #16202C;
   --ink2: #4A5666;
-  --ink3: #6B7889;
+  --ink3: #5D6A7B;
   --rule: #C7D0DB;
   --wire: #95A2B3;
   --new: #127A53;   --new-bg: #DDF1E6;
@@ -93,14 +94,14 @@ h1 {
 .sw.added { background: var(--new-bg); color: var(--new); }
 .sw.modified { background: var(--chg-bg); color: var(--chg); }
 .sw.deleted { background: var(--del-bg); color: var(--del); }
-.sw.context { border: 1.5px dashed #9AA6B5; color: var(--ink3); }
+.sw.context { border: 1.5px dashed #8A96A6; color: var(--ink3); }
 .sw.test { background: #E9EDF3; color: var(--ink2); font-size: 11px; }
 .linekey { display: inline-flex; gap: 14px; margin-left: 6px; font-size: 13px; color: var(--ink2); flex-wrap: wrap; }
 .linekey span { display: inline-flex; align-items: center; gap: 6px; }
 .find {
   margin-left: auto;
   height: 30px;
-  width: 220px;
+  width: 190px;
   padding: 0 12px;
   border: 1px solid var(--rule);
   border-radius: 15px;
@@ -212,7 +213,7 @@ h1 {
   background: rgba(255, 255, 255, 0.55);
   border: 1.5px dashed #A9B4C2;
 }
-.box.context .g { color: #9AA6B5; font-weight: 400; }
+.box.context .g { color: var(--ink3); font-weight: 400; }
 .box.context .n { font-weight: 400; color: var(--ink2); }
 .box.sel { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
 .box.in { border-color: var(--focus); box-shadow: 0 0 0 2px var(--focus); }
@@ -300,6 +301,8 @@ h1 {
   background: none;
 }
 .rel button.item { cursor: pointer; }
+.rel a.item.plain { color: inherit; text-decoration: none; }
+.rel a.item.plain:hover { background: var(--focus-bg); }
 .rel button.item:hover { background: var(--focus-bg); }
 .rel .nm { font: 500 12.5px/1.4 var(--mono); overflow-wrap: anywhere; }
 .rel .wh { grid-column: 1; font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
@@ -515,8 +518,9 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
     return s;
   };
   bar.append(el("span", { class: "linekey" },
+    el("span", null, "Callers sit left of what they call:"),
     el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "probably calls (matched by name)"),
+    el("span", null, sample("likely"), "probably calls (by name)"),
     el("span", null, sample("hot-in"), "calls the selected method")));
   const find = el("input", { class: "find", type: "search", placeholder: "Find a method", "aria-label": "Find a method",
     oninput: () => { state.query = find.value.trim().toLowerCase(); applySearch(); },
@@ -865,8 +869,7 @@ function relItem(c, kind) {
                 el("span", { class: tagCls, text: tags.join(", ") })];
   if (on) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true) }, body));
   const url = blobUrl(c.path, c.line, false);
-  if (url) return el("li", null, el("a", { class: "item", href: url, target: "_blank", rel: "noopener",
-                                           style: "color: inherit; text-decoration: none" }, body));
+  if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
   return el("li", null, el("div", { class: "item" }, body));
 }
 
@@ -894,7 +897,7 @@ function diffBlock(rows) {
 
 function renderOverview() {
   const kids = [el("p", { class: "howto", text:
-    "Select a box to see who calls it, what it calls, and the change itself. Columns run from callers on the left to the code they call on the right." })];
+    "Select a box to see who calls it, what it calls, and the change itself." })];
   if (M.hints.length) {
     kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: M.hints.length })));
     kids.push(el("ul", { class: "hints" }, M.hints.map(h => el("li", { class: h.level },

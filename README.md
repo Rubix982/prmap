@@ -67,6 +67,19 @@ branches or working tree. Delete `~/.cache/prmap` any time.
   more than 12 of them.
 - `Esc` goes back to the overview. A selected box's link (`…html#b12`) reopens it.
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+They cover what prmap reports for the demo PR, one test for each bug found on
+real PRs, each language's extractor, a check of the per-method diff on many
+generated inputs, and the page in headless Chromium: it draws, responds to
+clicks, and shows hostile PR text without running it. The browser tests skip
+if no Chromium is found; point `PRMAP_CHROME` at one to run them.
+
 ## Try it on the demo
 
 ```bash
@@ -88,3 +101,6 @@ Or open `examples/demo.html` directly.
 - Moves and renames are found when the body is at least 80% the same.
 - Very large PRs (hundreds of methods) render, but the map gets long.
 - Fonts load from Google Fonts. Offline, it falls back to system fonts.
+- The page shows other people's code. Everything is inserted as text, and the
+  page's security policy only lets its own script run, so a hostile PR cannot
+  run code in your browser through it.

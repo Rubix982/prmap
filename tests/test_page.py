@@ -1,0 +1,128 @@
+"""The rendered page: untrusted text stays data, the script policy matches, and it runs in a browser."""
+
+import base64
+import copy
+import glob
+import hashlib
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from prmap.render import render
+
+HOSTILE = '</script><script>alert(1)</script><!-- <img src=x onerror=alert(2)>'
+
+
+def hostile_model(demo_model):
+    m = copy.deepcopy(demo_model)
+    m["meta"]["title"] = HOSTILE
+    b = m["boxes"][0]
+    b["name"] = b["qual"] = HOSTILE
+    b["diff"] = [["a", None, 1, HOSTILE]]
+    return m
+
+
+def data_block(page: str) -> str:
+    return re.search(r'<script id="prmap-data" type="application/json">(.*?)</script>', page, re.S).group(1)
+
+
+def test_untrusted_text_cannot_end_the_data_block(demo_model):
+    page = render(hostile_model(demo_model))
+    plain = render(demo_model)
+    assert page.count("</script") == plain.count("</script")
+    assert "<!--" not in data_block(page)
+
+
+def test_data_block_is_valid_json_and_round_trips(demo_model):
+    m = hostile_model(demo_model)
+    assert json.loads(data_block(render(m))) == m
+
+
+def test_policy_names_the_hash_of_the_page_script(demo_model):
+    page = render(demo_model)
+    csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)
+    script = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    assert f"script-src 'sha256-{digest}'" in csp
+    assert "unsafe-inline" not in csp.split("script-src")[1].split(";")[0]
+
+
+# ---------------------------------------------------------------- in a real browser
+
+
+def chrome() -> str | None:
+    if os.environ.get("PRMAP_CHROME"):
+        return os.environ["PRMAP_CHROME"]
+    pats = [
+        "~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
+        "~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ]
+    for pat in pats:
+        hits = sorted(glob.glob(os.path.expanduser(pat)))
+        if hits:
+            return hits[-1]
+    return None
+
+
+SMOKE = """
+setTimeout(() => {
+  const qa = s => [...document.querySelectorAll(s)], out = {};
+  try {
+    out.boxes = qa(".box").length;
+    out.wires = qa(".wires.base path").length;
+    qa(".chip")[0].click();
+    out.wiresAfterFilter = qa(".wires.base path").length;
+    qa(".chip")[0].click();
+    document.querySelector('.box[data-id="b1"]').click();
+    out.selected = document.querySelector(".pname").textContent;
+    out.hotIn = qa(".wires.top .hot-in").length;
+    out.hotOut = qa(".wires.top .hot-out").length;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.backToOverview = !!document.querySelector(".howto");
+    out.injectedNodes = qa("img").length;
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out);
+  document.body.append(pre);
+}, 1200);
+"""
+
+
+def run_in_browser(page: str, tmp_path: Path) -> dict:
+    exe = chrome()
+    if not exe:
+        pytest.skip("no headless Chromium found (set PRMAP_CHROME)")
+    # Allow the test's own script next to the page's, without loosening anything else.
+    digest = base64.b64encode(hashlib.sha256(SMOKE.encode()).digest()).decode()
+    page = page.replace("script-src '", f"script-src 'sha256-{digest}' '", 1)
+    page = page.replace("</body>", f"<script>{SMOKE}</script></body>")
+    f = tmp_path / "page.html"
+    f.write_text(page)
+    dom = subprocess.run([exe, "--headless", "--disable-gpu", "--window-size=1600,1000",
+                          "--virtual-time-budget=5000", "--dump-dom", f.as_uri()],
+                         capture_output=True, text=True, timeout=60).stdout
+    m = re.search(r'<pre id="smoke">(.*?)</pre>', dom, re.S)
+    assert m, "the page's script did not finish (blocked by the policy, or an error)"
+    return json.loads(m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+
+
+def test_page_draws_and_responds(demo_model, tmp_path):
+    out = run_in_browser(render(demo_model), tmp_path)
+    assert "error" not in out, out
+    assert out["boxes"] == len(demo_model["boxes"])
+    assert out["wires"] == len(demo_model["edges"])
+    assert 0 < out["wiresAfterFilter"] < out["wires"]
+    assert out["selected"] == "OrderService.create_order"
+    assert (out["hotIn"], out["hotOut"]) == (4, 4)
+    assert out["backToOverview"]
+
+
+def test_hostile_text_is_shown_not_run(demo_model, tmp_path):
+    out = run_in_browser(render(hostile_model(demo_model)), tmp_path)
+    assert "error" not in out, out
+    assert out["boxes"] == len(demo_model["boxes"])
+    assert out["injectedNodes"] == 0

@@ -248,7 +248,8 @@ def fetch_pr_refs(repo: Path, pr: PullRequest) -> tuple[str, str]:
         # The base branch is gone (deleted after merge): use the base commit GitHub recorded.
         if not pr.base_oid:
             raise
-        git(repo, "fetch", "--quiet", "--no-tags", "origin", pr.base_oid)
+        if not ref_exists(repo, pr.base_oid):
+            git(repo, "fetch", "--quiet", "--no-tags", "origin", pr.base_oid)
         git(repo, "update-ref", f"{ns}/base", pr.base_oid)
     # A PR merged with a merge commit is already inside today's base, which would show an
     # empty diff. Fall back to the base as it was when the PR was merged.
