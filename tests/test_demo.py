@@ -5,9 +5,9 @@ from conftest import box
 
 def test_counts(demo_model):
     s = demo_model["summary"]
-    assert (s["added"], s["modified"], s["deleted"]) == (6, 8, 1)
+    assert (s["added"], s["modified"], s["deleted"]) == (6, 9, 1)
     assert s["tests"] == {"added": 2, "modified": 0, "deleted": 0}
-    assert s["outside_callers"] == 5
+    assert s["outside_callers"] == 6
 
 
 def test_removed_but_still_called(demo_model):
@@ -69,3 +69,11 @@ def test_every_edge_joins_two_boxes_on_the_map(demo_model):
     ids = {b["id"] for b in demo_model["boxes"]}
     for e in demo_model["edges"]:
         assert e["from"] in ids and e["to"] in ids and e["from"] != e["to"]
+
+
+def test_a_caller_left_behind_by_a_new_required_parameter(demo_model):
+    b = box(demo_model, "Cart.add_line")
+    assert b["sig_changed"]
+    (c,) = b["callers"]
+    assert (c["name"], c["touched"], c["fit"], c["fit_reason"]) == ("add_item", False, "breaks", "leaves out price")
+    assert any(h["box"] == b["id"] and h["level"] == "danger" for h in demo_model["hints"])

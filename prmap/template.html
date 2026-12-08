@@ -221,6 +221,36 @@ h1 {
   padding: 34px 48px 72px;
 }
 .board.isolating { padding-top: 72px; }
+.viewtoggle { display: inline-flex; border: 1px solid var(--rule); border-radius: 15px; overflow: hidden; height: 30px; }
+.viewtoggle button { border: 0; background: var(--card); padding: 0 12px; cursor: pointer; font-size: 13.5px; }
+.viewtoggle button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.list { overflow: auto; min-height: 0; padding: 18px 32px 64px; }
+.list table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+.list th { position: sticky; top: 0; z-index: 1; background: var(--paper); text-align: left; padding: 0; border-bottom: 1px solid var(--rule); }
+.list th button { width: 100%; padding: 8px 10px; border: 0; background: none; text-align: left; font-weight: 650; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.list th[aria-sort="ascending"] button::after { content: " ↑"; color: var(--ink2); }
+.list th[aria-sort="descending"] button::after { content: " ↓"; color: var(--ink2); }
+.list td { padding: 7px 10px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.list tr.sel td { background: var(--focus-bg); }
+.list tr:hover td { background: var(--sheet); }
+.list .mname { border: 0; background: none; padding: 0; cursor: pointer; font: 500 12.5px var(--mono); text-align: left; color: var(--ink); overflow-wrap: anywhere; }
+.list .mname:hover { color: var(--focus); text-decoration: underline; }
+.list .k { white-space: nowrap; }
+.list .k .sw { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 10px; font: 600 12px/1 var(--mono); margin-right: 6px; }
+.list .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
+.list .p { color: var(--new); } .list .m { color: var(--del); }
+.list .path { font: 12px var(--mono); color: var(--ink2); overflow-wrap: anywhere; }
+.list .flag { color: var(--del); font-weight: 600; } .list .warn { color: var(--chg); font-weight: 600; }
+.list .empty { color: var(--ink2); padding: 30px 0; }
+.minimap {
+  position: absolute; right: 16px; bottom: 60px; z-index: 5; padding: 4px; opacity: 0.94;
+  background: var(--card); border: 1px solid var(--rule); border-radius: 8px; cursor: pointer;
+}
+.minimap svg { display: block; }
+.minimap .mm-comp { fill: var(--sheet); stroke: var(--rule); }
+.minimap .mm-view { fill: var(--focus-bg); fill-opacity: 0.35; stroke: var(--focus); stroke-width: 1.5; }
+.fitsum { margin: 12px 0 0; font-size: 14px; }
+.fitsum.danger { color: var(--del); }
 .zoombar {
   position: absolute; right: 16px; bottom: 16px; z-index: 5;
   display: flex; align-items: center; gap: 2px; padding: 3px;
@@ -434,6 +464,7 @@ h1 {
 .rel .tg.inpr { color: var(--ink); font-weight: 600; }
 .rel .tg.newcall { color: var(--new); font-weight: 600; }
 .rel .tg.dead { color: var(--del); font-weight: 600; }
+.rel .tg.fits { color: var(--new); font-weight: 600; }
 .lost { margin: 10px 0 0; font-size: 13px; color: var(--ink2); }
 .lost code { font: 12px var(--mono); color: var(--del); }
 .more { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
@@ -528,6 +559,8 @@ h1 {
     <section class="map" id="map" aria-label="Map of changed methods by component">
       <div class="sizer" id="sizer"><div class="board" id="board"></div></div>
     </section>
+    <section class="list" id="list" hidden aria-label="Every method, as a table"></section>
+    <div class="minimap" id="minimap" hidden title="Click or drag to move around the map"></div>
     <div class="isolated" id="isolated" hidden></div>
     <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
   </div>
@@ -693,7 +726,7 @@ async function copyText(text) {
 
 // ---------------------------------------------------------------- bar
 const testCount = M.boxes.filter(b => b.test).length;
-const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false };
+const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false, view: "map" };
 (function bar() {
   const bar = document.getElementById("bar");
   const counts = { added: 0, modified: 0, deleted: 0, context: 0 };
@@ -738,8 +771,11 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
   bar.append(el("span", { class: "linekey" },
     el("span", null, "Callers sit left of what they call:"),
     el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "probably calls (by name)"),
+    el("span", null, sample("likely"), "probably calls"),
     el("span", null, sample("hot-in"), "calls the selected method")));
+  bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
+    el("button", { type: "button", "data-view": "map", "aria-pressed": "true", onclick: () => setView("map") }, "Map"),
+    el("button", { type: "button", "data-view": "list", "aria-pressed": "false", onclick: () => setView("list") }, "List")));
   const find = el("input", { class: "find", type: "search", placeholder: "Find a method", "aria-label": "Find a method",
     oninput: () => { state.query = find.value.trim().toLowerCase(); applySearch(); },
     onkeydown: (ev) => {
@@ -798,7 +834,7 @@ function boxNode(b) {
   }
   const s = el("span", { class: "s" }, sub.join(", "));
   const h = hintFor.get(b.id);
-  if (h && h.level === "danger") s.prepend(el("span", { class: "flag", text: "still called" }), ", ");
+  if (h && h.level === "danger") s.prepend(el("span", { class: "flag", text: b.status === "deleted" ? "still called" : "callers break" }), ", ");
   else if (b.sig_changed) s.prepend(el("span", { class: "warn", text: "new signature" }), ", ");
   else if (b.note) s.prepend(el("span", { class: "warn", text: b.note.startsWith("Renamed") ? "renamed" : "moved" }), ", ");
 
@@ -908,12 +944,14 @@ function applyFilters() {
   for (const col of colEls) col.hidden = ![...col.children].some(c => !c.hidden);
   if (state.sel && !isVisible(boxes.get(state.sel))) select(null);
   route();
+  if (state.view === "list") renderList();
 }
 function matches(b) {
   const q = state.query;
   return q && (b.qual.toLowerCase().includes(q) || b.path.toLowerCase().includes(q));
 }
 function applySearch() {
+  if (state.view === "list") renderList();
   board.classList.toggle("searching", !!state.query);
   for (const [id, node] of boxEl) node.classList.toggle("match", !!matches(boxes.get(id)));
 }
@@ -1055,6 +1093,7 @@ function route() {
   board.style.minWidth = `${mapEl.clientWidth / zoom}px`;
   const edges = planRoutes();
   sizeBoard();
+  requestAnimationFrame(drawMinimap);
   for (const svg of [base, topSvg]) {
     svg.setAttribute("width", geo.w); svg.setAttribute("height", geo.h);
     svg.setAttribute("viewBox", `0 0 ${geo.w} ${geo.h}`);
@@ -1143,6 +1182,108 @@ function fitZoom() {
   }, { passive: false });
 })();
 
+// ---------------------------------------------------------------- list view
+const listEl = document.getElementById("list");
+const listState = { key: "kind", dir: 1 };
+const KIND_ORDER = { deleted: 0, modified: 1, added: 2, context: 3 };
+function outsideCallers(b) { return b.callers.filter(c => !c.touched).length; }
+function notesOf(b) {
+  const n = [];
+  const h = hintFor.get(b.id);
+  if (h && h.level === "danger") n.push(["flag", b.status === "deleted" ? "still called" : "callers break"]);
+  else if (b.sig_changed) n.push(["warn", "new signature"]);
+  if (b.note) n.push(["", b.note]);
+  if (b.test) n.push(["", "test"]);
+  return n;
+}
+const COLS = [
+  ["kind", "Kind", b => KIND_ORDER[b.status]],
+  ["name", "Method", b => b.qual.toLowerCase()],
+  ["component", "Component", b => compLabel(b.component).toLowerCase() + " " + b.path],
+  ["change", "Change", b => b.plus + b.minus],
+  ["callers", "Callers", b => b.caller_total],
+  ["outside", "Outside this PR", b => outsideCallers(b)],
+  ["notes", "Notes", b => notesOf(b).map(x => x[1]).join(" ")],
+];
+function renderList() {
+  const rows = M.boxes.filter(b => isVisible(b) && (!state.query || matches(b)));
+  const col = COLS.find(c => c[0] === listState.key);
+  rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (x < y ? -1 : x > y ? 1 : a.qual.localeCompare(b.qual)) * listState.dir; });
+  const head = el("tr", null, COLS.map(([key, label]) => el("th", {
+      scope: "col", "aria-sort": listState.key === key ? (listState.dir > 0 ? "ascending" : "descending") : null },
+    el("button", { type: "button", onclick: () => {
+      listState.dir = listState.key === key ? -listState.dir : (key === "callers" || key === "outside" || key === "change" ? -1 : 1);
+      listState.key = key; renderList();
+    } }, label))));
+  const body = rows.map(b => el("tr", { class: state.sel === b.id ? "sel" : null },
+    el("td", { class: "k" }, el("span", { class: `sw ${b.status}`, "aria-hidden": "true", text: GLYPH[b.status] }), WORD[b.status]),
+    el("td", null, el("button", { class: "mname", type: "button", onclick: () => { select(b.id); renderList(); } }, b.qual)),
+    el("td", null, el("div", null, compLabel(b.component)), el("div", { class: "path", text: `${b.path}:${b.line}` })),
+    el("td", { class: "num" }, b.plus ? el("span", { class: "p", text: "+" + b.plus }) : "", b.plus && b.minus ? " " : "",
+       b.minus ? el("span", { class: "m", text: "−" + b.minus }) : ""),
+    el("td", { class: "num", text: b.status === "context" ? "" : b.caller_total }),
+    el("td", { class: "num", text: b.status === "context" ? "" : outsideCallers(b) }),
+    el("td", null, notesOf(b).flatMap(([cls, t], i) => [i ? ", " : "", el("span", { class: cls || null, text: t })]))));
+  listEl.replaceChildren(rows.length
+    ? el("table", null, el("thead", null, head), el("tbody", null, body))
+    : el("p", { class: "empty", text: "No methods match the filters and the search." }));
+}
+function setView(view) {
+  state.view = view;
+  const list = view === "list";
+  listEl.hidden = !list;
+  mapEl.hidden = list;
+  document.getElementById("zoombar").hidden = list;
+  document.querySelectorAll(".viewtoggle button").forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.view === view)));
+  store.set("view", view);
+  if (list) { if (state.isolate) setIsolate(false); renderList(); } else route();
+  drawMinimap();
+}
+
+// ---------------------------------------------------------------- mini-map
+const mini = document.getElementById("minimap");
+let miniScale = 1;
+function drawMinimap() {
+  const big = geo && state.view !== "list" && (board.offsetWidth * zoom > mapEl.clientWidth + 40 || board.offsetHeight * zoom > mapEl.clientHeight + 40);
+  mini.hidden = !big;
+  if (!big) return;
+  const W = 180, H = 140;
+  miniScale = Math.min(W / geo.w, H / geo.h);
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("width", Math.ceil(geo.w * miniScale)); svg.setAttribute("height", Math.ceil(geo.h * miniScale));
+  const rect = (x, y, w, h, cls, fill) => {
+    const r = document.createElementNS(SVGNS, "rect");
+    r.setAttribute("x", x * miniScale); r.setAttribute("y", y * miniScale);
+    r.setAttribute("width", Math.max(1, w * miniScale)); r.setAttribute("height", Math.max(1, h * miniScale));
+    if (cls) r.setAttribute("class", cls);
+    if (fill) r.setAttribute("fill", fill);
+    svg.append(r);
+  };
+  geo.regions.forEach(col => col.forEach(c => rect(c.l, c.t, c.r - c.l, c.b - c.t, "mm-comp")));
+  const css = getComputedStyle(document.documentElement);
+  const fills = { added: css.getPropertyValue("--new"), modified: css.getPropertyValue("--chg"),
+                  deleted: css.getPropertyValue("--del"), context: css.getPropertyValue("--ctx-sw") };
+  for (const [id, pos] of geo.pos) rect(pos.l, pos.t, pos.r - pos.l, pos.b - pos.t, null, fills[boxes.get(id).status].trim());
+  rect(mapEl.scrollLeft / zoom, mapEl.scrollTop / zoom, mapEl.clientWidth / zoom, mapEl.clientHeight / zoom, "mm-view");
+  mini.replaceChildren(svg);
+}
+(function minimapInput() {
+  const go = (ev) => {
+    const r = mini.querySelector("svg").getBoundingClientRect();
+    const x = (ev.clientX - r.left) / miniScale, y = (ev.clientY - r.top) / miniScale;
+    mapEl.scrollLeft = x * zoom - mapEl.clientWidth / 2;
+    mapEl.scrollTop = y * zoom - mapEl.clientHeight / 2;
+  };
+  mini.addEventListener("pointerdown", (ev) => {
+    mini.setPointerCapture(ev.pointerId); go(ev);
+    const move = (e) => go(e);
+    mini.addEventListener("pointermove", move);
+    mini.addEventListener("pointerup", () => mini.removeEventListener("pointermove", move), { once: true });
+  });
+  let pending = 0;
+  mapEl.addEventListener("scroll", () => { cancelAnimationFrame(pending); pending = requestAnimationFrame(drawMinimap); });
+})();
+
 function setIsolate(on) {
   state.isolate = on && !!state.sel;
   applyFilters();
@@ -1162,6 +1303,8 @@ function relItem(c, kind) {
   if (kind === "callee" && c.removed_target) { tags.push("removed"); tagCls += " dead"; }
   else if (c.touched) { tags.push("in this PR"); tagCls += " inpr"; }
   else if (kind === "callee" && c.new) { tags.push("new call"); tagCls += " newcall"; }
+  if (c.fit === "breaks") { tags.unshift(`doesn't fit: ${c.fit_reason}`); tagCls = "tg dead"; }
+  else if (c.fit === "ok") { tags.unshift("fits the new signature"); if (!c.touched) tagCls = "tg fits"; }
   if (c.test) tags.push("test");
   if (c.confidence === "likely") tags.push("probably");
   if (c.ref) tags.push("passed as a value");
@@ -1237,7 +1380,8 @@ function renderOverview() {
       : `None of them is changed by this PR, but calls made from them may be missing.` }));
   }
   kids.push(el("p", { class: "foot", text:
-    "Keys: / to find a method, F to show only the selected method's neighbours, − + 0 to zoom out, in and fit, Esc to go back. " +
+    "Keys: / to find a method, F to show only the selected method's neighbours, L to switch between map and list, " +
+    "− + 0 to zoom out, in and fit, Esc to go back. " +
     "Ctrl or ⌘ with the scroll wheel, or a pinch, zooms where you point." }));
   kids.push(el("p", { class: "foot", text:
     `Calls are found by name, so a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
@@ -1269,7 +1413,27 @@ function renderDetail(b) {
       state.isolate ? "Show the whole map (F)" : "Show only its neighbours (F)"));
   }
 
-  if (b.status !== "context") {
+  if (b.sig_changed && b.callers.length) {
+    const broken = b.callers.filter(c => c.fit === "breaks").length;
+    const fine = b.callers.filter(c => c.fit === "ok").length;
+    const unknown = b.callers.length - broken - fine;
+    const parts = [];
+    if (fine) parts.push(`${plural(fine, "call")} still ${fine === 1 ? "fits" : "fit"} the new signature`);
+    if (broken) parts.push(fine ? `${broken} ${broken === 1 ? "does" : "do"} not`
+                                : `${plural(broken, "call")} ${broken === 1 ? "does" : "do"} not fit the new signature`);
+    if (unknown) parts.push(`${unknown} could not be checked`);
+    kids.push(el("p", { class: "fitsum" + (broken ? " danger" : ""), text: listJoin(parts) + "." }));
+  }
+  if (b.status === "deleted") {
+    // What breaks, right above the removed code.
+    kids.push(el("h2", null, "What breaks", el("span", { class: "ct", text: b.callers.length })));
+    if (b.callers.length) {
+      kids.push(el("p", { class: "more", text: "Each of these lines calls the method this PR removes." }));
+      kids.push(...relList(b.callers, "caller"));
+    } else {
+      kids.push(el("p", { class: "more", text: "Nothing in the new code calls it, so removing it breaks no call prmap can see." }));
+    }
+  } else if (b.status !== "context") {
     const order = (c) => (c.touched ? 0 : 1);
     const code = b.callers.filter(c => !c.test).sort((x, y) => order(x) - order(y));
     const tests = b.callers.filter(c => c.test).sort((x, y) => order(x) - order(y));
@@ -1298,10 +1462,13 @@ function renderDetail(b) {
         ? `It still calls ${listJoin(gone)}, which this PR removes.`
         : `This PR does not change it, but it calls ${plural(callees.length, "method")} that the PR changes.` }));
   }
-  kids.push(el("h2", null, b.status === "context" ? "Calls these changed methods" : "Calls",
-               el("span", { class: "ct", text: callees.length })));
-  if (callees.length) kids.push(...relList(callees, "callee"));
-  else kids.push(el("p", { class: "more", text: "No calls to code in this repo." }));
+  const diffAt = kids.length;
+  if (b.status !== "deleted") {  // a removed method's own calls are not read from the old code
+    kids.push(el("h2", null, b.status === "context" ? "Calls these changed methods" : "Calls",
+                 el("span", { class: "ct", text: callees.length })));
+    if (callees.length) kids.push(...relList(callees, "callee"));
+    else kids.push(el("p", { class: "more", text: "No calls to code in this repo." }));
+  }
   if (b.lost_calls && b.lost_calls.length) {
     kids.push(el("p", { class: "lost" }, "No longer calls ",
       b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
@@ -1319,6 +1486,11 @@ function renderDetail(b) {
       el("span", { class: "h2tools" }, wrapBtn,
         el("span", { class: "ct" }, b.plus ? `+${b.plus}` : "", b.plus && b.minus ? " " : "", b.minus ? `−${b.minus}` : ""))));
     kids.push(block);
+    if (b.status === "deleted") {
+      // Removed code goes straight under "What breaks"; what it used to call follows.
+      const tail = kids.splice(kids.length - 2, 2);
+      kids.splice(diffAt, 0, ...tail);
+    }
   }
   panel.replaceChildren(...kids);
   panel.scrollTop = 0;
@@ -1361,6 +1533,7 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.key === "-" || ev.key === "_") setZoom(zoom / 1.25);
   else if (ev.key === "+" || ev.key === "=") setZoom(zoom * 1.25);
   else if (ev.key === "0") fitZoom();
+  else if (ev.key === "l" || ev.key === "L") setView(state.view === "list" ? "map" : "list");
 });
 
 // ---------------------------------------------------------------- resizable side panel
@@ -1392,6 +1565,7 @@ document.addEventListener("keydown", (ev) => {
 // ---------------------------------------------------------------- go
 renderOverview();
 applyFilters();
+if (store.get("view", "map") === "list") setView("list");
 const start = location.hash.slice(1);
 if (start && boxes.has(start)) select(start, true);
 const settle = () => { if (!fontsReady) { fontsReady = true; route(); } };

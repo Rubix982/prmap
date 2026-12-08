@@ -82,7 +82,7 @@ setTimeout(() => {
     out.shownAfterFilter = shown();
     out.hiddenButShown = qa(".box").filter(b => b.hidden && b.offsetParent !== null).length;
     qa(".chip")[0].click();
-    document.querySelector('.box[data-id="b1"]').click();
+    qa(".box").find(b => b.querySelector(".n").textContent === "create_order").click();
     out.selected = document.querySelector(".pname").textContent;
     out.hotIn = qa(".wires.top .hot-in").length;
     out.hotOut = qa(".wires.top .hot-out").length;
@@ -96,6 +96,20 @@ setTimeout(() => {
     out.bannerHidden = document.getElementById("isolated").offsetParent === null;
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "0" }));
     out.zoomLabel = document.querySelector(".zoombar .pct").textContent;
+    const legacy = [...document.querySelectorAll(".box")].find(b => b.textContent.includes("legacy_lookup"));
+    legacy.click();
+    out.whatBreaks = [...document.querySelectorAll(".panel h2")].map(h => h.firstChild.textContent);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    document.querySelector('.viewtoggle button[data-view="list"]').click();
+    out.listRows = qa(".list tbody tr").length;
+    out.mapHidden = document.getElementById("map").offsetParent === null;
+    [...document.querySelectorAll(".list th button")].find(b => b.textContent === "Callers").click();
+    out.firstByCallers = document.querySelector(".list tbody tr .mname").textContent;
+    document.querySelector(".list tbody tr .mname").click();
+    out.listSelected = document.querySelector(".pname").textContent;
+    document.querySelector('.viewtoggle button[data-view="map"]').click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.minimapAtFull = document.getElementById("minimap").offsetParent !== null;
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__copied = t; } } });
     [...document.querySelectorAll(".act")].find(b => b.textContent.startsWith("Copy")).click();
     out.injectedNodes = qa("img").length;
@@ -144,6 +158,10 @@ def test_page_draws_and_responds(demo_model, tmp_path):
     assert out["isolatedShown"] < out["shownBefore"] and out["afterIsolateEsc"] == out["shownBefore"]
     assert out["zoomLabel"].endswith("%")
     assert "Worth a look" in out["copied"] and "legacy_lookup" in out["copied"]
+    assert out["whatBreaks"][:2] == ["What breaks", "Removed code"]
+    assert out["listRows"] == out["shownBefore"] and out["mapHidden"]
+    most = max((b for b in demo_model["boxes"] if b["status"] != "context"), key=lambda b: b["caller_total"])
+    assert out["firstByCallers"] == most["qual"] and out["listSelected"] == most["qual"]
 
 
 def test_hostile_text_is_shown_not_run(demo_model, tmp_path):

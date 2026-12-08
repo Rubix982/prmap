@@ -15,7 +15,9 @@ The side panel starts with a short list of things worth checking:
 - changed methods with many callers outside the PR
 - new methods nothing calls yet
 
-Reads Python, JavaScript, TypeScript (including TSX/JSX), Go, Java and Rust.
+Reads Python, JavaScript, TypeScript (including TSX/JSX), Go, Java, Rust and C#.
+Each has been run on real pull requests and its call links checked by hand
+(see "How accurate the lines are").
 
 ## Setup (once)
 
@@ -106,6 +108,15 @@ than 15 minutes, stops with a message instead of hanging.
 - **Select a box** to see who calls it, with the calling line itself
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
+- **What breaks**: a removed method lists every line that still calls it,
+  right above its removed code. A changed signature checks each caller
+  against the new parameters: "fits the new signature", or why not
+  ("doesn't fit: leaves out price").
+- **List view** (`L`, or Map / List in the bar): every method in a table you
+  can sort by kind, name, component, size of change, callers, or callers
+  outside the PR. Filters and search apply to it too.
+- **Mini-map**: when the map is bigger than the window, a small overview
+  above the zoom controls; click or drag it to move around.
 - **Show only its neighbours** (`F`): the map shrinks to the selected method,
   its callers (three levels up) and what it calls. Selecting another box in
   this view moves the view to that box, so you can walk up the call chain.
@@ -114,7 +125,7 @@ than 15 minutes, stops with a message instead of hanging.
   methods on your clipboard as Markdown, ready to paste into the PR.
 - **Theme** follows your system, or pick light or dark. The side panel can be
   dragged wider, and long diff lines can wrap.
-- **Keys:** `/` find, `F` neighbours, `−` `+` `0` zoom, `Esc` back.
+- **Keys:** `/` find, `F` neighbours, `L` map or list, `−` `+` `0` zoom, `Esc` back.
 
 What the boxes and lines mean:
 
@@ -153,31 +164,40 @@ Or open `examples/demo.html` directly.
 
 ## How accurate the lines are
 
-prmap matches calls by name, so I checked how often the lines are right. On
-four real PRs (hono #5693 in TypeScript, cobra #2356 in Go, flask #5928 and
-httpx #3673 in Python), I drew random caller links, at most two per method,
-and read each call site:
+prmap matches calls by name, the caller's imports, and declared variable types
+(`IRepo repo`, `other: Self`, `s *Server`, `const app = new Hono()`,
+`self.repo = Repo()`). It picks among overloads by argument count, and rules out
+what the caller cannot reach (`private` members of other classes, Rust items
+without `pub` in another crate). I checked the lines by drawing random caller
+links, at most two per method, and reading each call site.
 
-- **Solid lines** (prmap is sure): 45 of 45 correct, over two samples.
-- **Dashed lines** (matched by name only): 16 of 25 correct at first. Most
-  errors linked a call in httpx's sync package to the async package's class of
-  the same name. After the fix that prefers the nearest definition, a fresh
-  sample had 17 of 19 correct. The two wrong ones: a test whose `p.reset()`
-  could be either parser, and Python's own `ContextVar.reset()` matched to a
-  parser method with the same name.
+- **Python, TypeScript, Go** (hono #5693, cobra #2356, flask #5928,
+  httpx #3673): solid lines 45 of 45 correct. Dashed lines 17 of 19 on a
+  fresh sample.
+- **Java, Rust, C#** (gson #3185, commons-lang #1927, axum #3981,
+  Polly #3313, MediatR #1192): solid lines 30 of 30 on a fresh sample.
+  Dashed lines 15 of 20. The five wrong ones were C# overloads that differ
+  only in a generic type, and axum's `Router` and `PathRouter`, which both
+  have the same methods.
+- **Imports and declared types**: on those nine PRs they took solid lines
+  from 224 to 277 (44 new, 9 that were dashed). A sample of 24 of the new
+  ones was all correct.
 - **Missed callers**: for four methods, prmap found every call site that a
-  text search for `name(` finds (1, 1, 11 and 2 sites). A text search cannot
-  see functions passed as values, so this is not a full count of what it
-  misses.
+  text search for `name(` finds. A text search cannot see functions passed
+  as values, so this is not a full count of what it misses.
 
-These are small samples from four repositories. Treat a dashed line as a
-lead to check, not a fact.
+These are small samples from nine repositories. Treat a dashed line as a lead
+to check, not a fact.
 
 ## Known rough edges
 
-- Calls are matched by name, not by types or imports (see above). Common
-  names called on an unknown object (`get`, `save`, `run`, …) are skipped
-  instead of guessed.
+- There is no full type inference: a call on a value whose type is not
+  written down (`get_repo().save()`, `x.into().into_inner()`) is matched by
+  name, and common names on such values (`get`, `save`, `Dispose`, …) are
+  skipped instead of guessed.
+- The signature check counts arguments and named arguments; it does not
+  check their types. Plain JavaScript is not checked at all, since it allows
+  any number of arguments.
 - The TypeScript grammar cannot read some valid code. prmap repairs the
   common case (generic call signatures with no `;` between them) and reads
   the rest of the file block by block; files it still cannot fully read are

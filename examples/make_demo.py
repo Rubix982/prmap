@@ -283,7 +283,9 @@ HEAD = {
             rate = RATES.get(region, 0.0)
             return amount * rate
     ''',
-    "shop/db/models.py": BASE["shop/db/models.py"],
+    "shop/db/models.py": BASE["shop/db/models.py"].replace(
+        "def add_line(self, sku, qty):\n                pass",
+        "def add_line(self, sku, qty, price):\n                self.lines.append((sku, qty, price))"),
     "shop/db/queries.py": '''
         from shop.db.models import Order
 
