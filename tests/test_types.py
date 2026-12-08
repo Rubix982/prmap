@@ -175,5 +175,6 @@ def test_csharp_lambdas_async_and_plain(tmp_path):
                           "    void D(Pipe p) { p.Exec(t => { return default; }, CancellationToken.None); }\n}\n"}
     head = dict(base, **{"src/Pipe.cs": cls.replace("{ }", "{ Log(); }")})
     m = run(make_repo(tmp_path / "r", base, head))
-    assert _callers(m, "Pipe.Exec") == [("Use.A", "sure"), ("Use.C", "likely"), ("Use.D", "likely")]
-    assert _callers(m, "Pipe.Exec #2") == [("Use.B", "sure"), ("Use.C", "likely"), ("Use.D", "likely")]
+    # `return default` gives C# nothing to infer TResult from, so only the plain overload takes it.
+    assert _callers(m, "Pipe.Exec") == [("Use.A", "sure"), ("Use.C", "likely"), ("Use.D", "sure")]
+    assert _callers(m, "Pipe.Exec #2") == [("Use.B", "sure"), ("Use.C", "likely")]

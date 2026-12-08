@@ -30,6 +30,7 @@ class Call:
     arg_info: list = field(default_factory=list)  # per positional argument, see describe_arg()
     type_args: list = field(default_factory=list)  # Get<Repo>(), get::<Repo>(): explicit type arguments
     plain: bool = False  # called by its bare name, f() or Method(), with no receiver
+    callee: tuple | None = None  # f() where f is a local or parameter: what f is (see Extractor._bind)
 
 
 @dataclass
@@ -64,6 +65,8 @@ class Def:
     ctparams: list = field(default_factory=list)  # its class's type parameters, in order (Box<T>: [T])
     this_type: str | None = None  # C# extension methods: the type of the `this` parameter
     var_types: dict = field(default_factory=dict)  # parameters and locals with a written type
+    modifiers: set = field(default_factory=set)  # static, abstract, virtual, override, ... as written
+    ret_text: str | None = None  # the return type exactly as declared, void and Task included
     locals: set = field(default_factory=set)  # every name bound inside it: f() then calls the local, not a def
 
     def code_at(self, line: int) -> str:
@@ -178,6 +181,9 @@ class FileTypes:
     aliases: dict = field(default_factory=dict)  # named function types: name -> (type parameters, text)
     typevars: dict = field(default_factory=dict)  # Python: T = TypeVar("T", bound=X) -> X or None
     bases: dict = field(default_factory=dict)  # class -> bases found outside methods (Go embedded structs)
+    interfaces: set = field(default_factory=set)  # interfaces and traits declared here
+    variance: dict = field(default_factory=dict)  # class -> one letter per type parameter: o, i or n
+    conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
     module: "Def | None" = None  # owns the calls in module-level expressions
 
 
@@ -197,6 +203,8 @@ class Extractor:
         self.types = FileTypes(module=self.module)
         self._gtypes: dict[str, str] = {}
         self._gheld: dict = {}
+        self._scoped: dict = {}
+        self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
 
     # ---- per-language hooks
     def container_name(self, node: ts.Node) -> str | None:
@@ -214,11 +222,13 @@ class Extractor:
         return None
 
     # ---- types
-    def _bind(self, e, d: Def, types: dict, held: dict, seen: tuple = ()):
+    def _bind(self, e, d: Def, types: dict, held: dict, seen: tuple = (), at: int = -1):
         """Turn an expression from expr_of() into one that no longer needs this function's scope:
-        variables become their written type, or what they were bound to; calls become Call records.
+        variables become their written type, or what they were bound to; calls become Call records;
+        a lambda's parameter becomes ("lparam", call, argument, position), typed later by that call.
         Left over: ("name", x) for a name from outside (a module variable, a class, an import),
-        ("member", e, name), ("index", e), ("iter", e), ("call", Call) and ("type", text)."""
+        ("member", e, name), ("index", e), ("iter", e), ("await", e), ("tuple", ...), ("call", Call) and
+        ("type", text). `at` is where the expression sits, so a lambda parameter is found only in its lambda."""
         if e is None or len(seen) > 8:
             return None
         k = e[0]
@@ -231,10 +241,13 @@ class Extractor:
             n = e[1]
             if n in SELF_WORDS and self.lang != "go":
                 return ("type", d.container) if d.container else None
+            inner = [(e0 - s0, x) for s0, e0, x in self._scoped.get(n, ()) if s0 <= at < e0]
+            if inner:
+                return min(inner, key=lambda t: t[0])[1]  # the innermost lambda that has it as a parameter
             if types.get(n):
                 return ("type", types[n])
             if n in held and n not in seen:
-                return self._bind(held[n], d, types, held, seen + (n,))
+                return self._bind(held[n], d, types, held, seen + (n,), at)
             if n in d.locals and d.kind != "module":
                 return None  # a local we know nothing about
             return ("name", n)
@@ -246,13 +259,15 @@ class Extractor:
                 if types.get(key):
                     return ("type", types[key])
                 if key in held and key not in seen:
-                    return self._bind(held[key], d, types, held, seen + (key,))
+                    return self._bind(held[key], d, types, held, seen + (key,), at)
                 return ("member", ("type", d.container), name) if d.container else None
-            b = self._bind(base, d, types, held, seen)
+            b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter"):
-            b = self._bind(e[1], d, types, held, seen)
+        if k in ("index", "iter", "await"):
+            b = self._bind(e[1], d, types, held, seen, at)
             return (k, b) if b else None
+        if k == "tuple":
+            return ("tuple", [(n, self._bind(x, d, types, held, seen, at)) for n, x in e[1]])
         if k == "call":
             c = self._calls_at.get(e[1])
             return ("call", c) if c is not None else None
@@ -260,17 +275,27 @@ class Extractor:
 
     def _type_receivers(self, d: Def, node: ts.Node):
         """x.f() where x's type is written down (a parameter, a local, a field): f is that type's.
-        What cannot be typed here (chains, values from calls) is kept as an expression for analyze.py."""
+        What cannot be typed here (chains, values from calls, lambda parameters) is kept as an
+        expression for analyze.py."""
         types: dict[str, str] = dict(self.field_types.get(d.container or "", {}))
         held: dict = {}
         names: set = set()
         _decls(self.lang, node, d.container, types, held, names)
         d.locals = names | {p.name for p in d.params or []}
         d.var_types = {k: v for k, v in types.items() if not k.startswith("self.") and v}
+        # Lambda parameters, each visible only inside its own lambda: name -> [(start, end, what it is)].
+        self._scoped = {}
         for c in d.calls:
+            for i, s0, e0, pnames, ptypes in getattr(c, "_lambdas", ()):
+                for j, nm in enumerate(pnames):
+                    what = ("type", ptypes[j]) if j < len(ptypes) and ptypes[j] else ("lparam", c, i, j)
+                    self._scoped.setdefault(nm, []).append((s0, e0, what))
+                    d.locals.add(nm)
+        for c in d.calls:
+            pos = getattr(c, "_pos", -1)
             raw = getattr(c, "_recv_raw", None)
             if raw is not None and c.kind == "other" and not c.typed_receiver:
-                b = self._bind(raw, d, types, held)
+                b = self._bind(raw, d, types, held, at=pos)
                 if b is not None and b[0] == "type":
                     c.recv_type = b[1]
                     tn = type_name(b[1], d.container, self.lang)
@@ -278,11 +303,18 @@ class Extractor:
                         c.hint, c.typed_receiver = tn, True
                 elif b is not None:
                     c.recv_expr = b  # typed in analyze.py, with what other files say
+            if c.plain and c.name in d.locals:  # f() where f is a local or parameter: what it gives back
+                c.callee = self._bind(("var", c.name), d, types, held, at=pos)
             info = []
-            for a in getattr(c, "_arg_desc", []):
+            for k, a in enumerate(getattr(c, "_arg_desc", [])):
+                apos = c._arg_pos[k] if k < len(getattr(c, "_arg_pos", [])) else pos
                 if a is not None and a[0] == "expr":
-                    b = self._bind(a[1], d, types, held)
+                    b = self._bind(a[1], d, types, held, at=apos)
                     info.append(("type", b[1]) if b is not None and b[0] == "type" else ("expr", b) if b else None)
+                elif a is not None and a[0] == "lambda" and a[3].get("rets"):
+                    extra = dict(a[3])
+                    extra["rets"] = [self._bind(r, d, types, held, at=apos + 1) for r in extra["rets"]]
+                    info.append(("lambda", a[1], a[2], extra))
                 else:
                     info.append(a)
             c.arg_info = info
@@ -370,6 +402,10 @@ class Extractor:
                         bound = next((k.child_by_field_name("value") for k in right.child_by_field_name("arguments").named_children
                                       if k.type == "keyword_argument" and _text(k.child_by_field_name("name")) == "bound"), None)
                         ft.typevars[_text(left)] = clean(_text(bound)) if bound is not None else None
+                        kws = {_text(k.child_by_field_name("name")): _text(k.child_by_field_name("value"))
+                               for k in right.child_by_field_name("arguments").named_children if k.type == "keyword_argument"}
+                        self._tv_variance[_text(left)] = "o" if kws.get("covariant") == "True" else \
+                            "i" if kws.get("contravariant") == "True" else "n"
                     elif re.match(r"^(typing\.|collections\.abc\.)?Callable\[", rt):
                         ft.aliases[_text(left)] = ([], clean(rt))
 
@@ -380,6 +416,17 @@ class Extractor:
         return p is not None and p.parent is None and node.type in (
             "expression_statement", "lexical_declaration", "variable_declaration", "var_declaration",
             "const_declaration", "static_item", "const_item")
+
+    def _variance(self, node: ts.Node, tps: list[str]) -> str:
+        """C#: `interface IRead<out T>`; Python: TypeVar("T", covariant=True). Everything else is invariant."""
+        if self.lang == "csharp":
+            tp = node.child_by_field_name("type_parameters") or next(
+                (c for c in node.children if c.type == "type_parameter_list"), None)
+            words = [_text(p).split()[0] for p in (tp.named_children if tp is not None else []) if p.type == "type_parameter"]
+            return "".join("o" if w == "out" else "i" if w == "in" else "n" for w in words)
+        if self.lang == "python":
+            return "".join(self._tv_variance.get(t, "n") for t in tps)
+        return ""
 
     def _class_tparams(self, node: ts.Node, cname: str) -> list[str]:
         if self.lang == "python":
@@ -471,8 +518,11 @@ class Extractor:
                         ft.setdefault("self." + k, v)
             self.bases.setdefault(cname, set()).update(class_bases(self.lang, node))
             tps = self._class_tparams(node, cname)
+            if node.type in ("interface_declaration", "trait_item"):
+                self.types.interfaces.add(cname)
             if tps:
                 self.types.class_tparams.setdefault(cname, tps)
+                self.types.variance.setdefault(cname, self._variance(node, tps))
                 self._cbounds = getattr(self, "_cbounds", {})
                 self._cbounds.setdefault(cname, {}).update(type_params_of(self.lang, node))
             for child in node.children:
@@ -480,6 +530,16 @@ class Extractor:
             return
 
         if current is None:
+            if node.type == "conversion_operator_declaration" and any(c.type == "implicit" for c in node.children):
+                ps = parse_params(self.lang, node.child_by_field_name("parameters"), False) or []
+                to = clean(_text(node.child_by_field_name("type")))
+                if ps and ps[0].type_text and to:
+                    self.types.conversions.append((ps[0].type_text, to))
+            if node.type == "interface_declaration" and self.lang in ("typescript", "tsx"):
+                nm = node.child_by_field_name("name")
+                if nm is not None:
+                    self.types.interfaces.add(_text(nm))
+                    self.bases.setdefault(_text(nm), set()).update(class_bases(self.lang, node))
             if node.type in ("struct_item", "type_spec", "type_alias_declaration", "type_item",
                              "delegate_declaration") or (self.lang == "python" and node.type == "expression_statement"
                                                          and not scope):
@@ -502,7 +562,9 @@ class Extractor:
                 d.params = parse_params(self.lang, pnode, bool(container) or kind == "constructor")
                 d.typed = self.lang != "javascript"
                 d.private, d.crate_only = visibility(self.lang, node)
+                d.modifiers = modifiers_of(self.lang, node)
                 d.returns = returns_of(self.lang, node, container, kind)
+                d.ret_text = declared_return(self.lang, node)
                 d.bases = self.bases.setdefault(container, set()) if container else set()
                 self._generics(d, node, pnode)
                 self.defs.append(d)
@@ -530,9 +592,19 @@ class Extractor:
                             c.hint = type_name(c.recv_type, None, self.lang)
                             c.typed_receiver = bool(c.hint)
                     args = node.child_by_field_name("arguments")
-                    c._arg_desc = [describe_arg(a) for a in (args.named_children if args is not None else [])
-                                   if a.type not in ("comment", "keyword_argument", "line_comment", "block_comment")
-                                   and not (a.type == "argument" and any(x.type == "name_colon" for x in a.children))]
+                    positional = [a for a in (args.named_children if args is not None else [])
+                                  if a.type not in ("comment", "keyword_argument", "line_comment", "block_comment")
+                                  and not (a.type == "argument" and any(x.type == "name_colon" for x in a.children))]
+                    c._pos = node.start_byte
+                    c._arg_desc = [describe_arg(a) for a in positional]
+                    c._arg_pos = [a.start_byte for a in positional]
+                    c._lambdas = []
+                    for i, a in enumerate(positional):
+                        lam = a.named_children[-1] if a.type == "argument" and a.named_children else a
+                        lam = _unwrap(lam)
+                        if lam is not None and lam.type in LAMBDAS:
+                            c._lambdas.append((i, lam.start_byte, lam.end_byte, _lambda_param_names(lam),
+                                               _lambda_param_types(lam)))
                 else:
                     c.plain = True
             target.calls.extend(found)
@@ -1040,6 +1112,7 @@ LAMBDAS = {"lambda", "arrow_function", "function_expression", "func_literal", "l
 TEXT_LITS = {"string", "string_literal", "interpreted_string_literal", "raw_string_literal", "template_string",
              "verbatim_string_literal", "interpolated_string_expression", "concatenated_string", "char_literal",
              "character_literal", "rune_literal"}
+FLOAT_LITS = {"float", "float_literal", "real_literal", "decimal_floating_point_literal"}
 NUM_LITS = {"integer", "float", "number", "int_literal", "float_literal", "integer_literal", "decimal_integer_literal",
             "decimal_floating_point_literal", "hex_integer_literal", "real_literal", "imaginary_literal"}
 BOOL_LITS = {"true", "false", "boolean_literal"}
@@ -1055,8 +1128,9 @@ RETURN_FIELDS = {"python": "return_type", "javascript": "return_type", "typescri
 
 
 def _unwrap(node: ts.Node) -> ts.Node:
-    while node is not None and node.type in ("await_expression", "parenthesized_expression", "await", "try_expression",
-                                              "non_null_expression"):
+    while node is not None and (node.type in ("await_expression", "parenthesized_expression", "await", "try_expression",
+                                              "non_null_expression")
+                                or (node.type == "postfix_unary_expression" and _text(node).endswith("!"))):
         kids = node.named_children
         if not kids:
             break
@@ -1146,6 +1220,17 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         if ty is None and len(n.named_children) == 2:
             ty = n.named_children[1]  # TypeScript `x as Repo`
         return ("type", _text(ty)) if ty is not None else None
+    if t == "tuple_expression":  # C# (callback, state), (a: 1, b: x)
+        items = []
+        for k, el in enumerate(n.named_children):
+            nm = el.child_by_field_name("name")
+            val = el.named_children[-1] if el.named_children else el
+            name = _text(nm) if nm is not None else (_text(val) if val.type == "identifier" else f"Item{k + 1}")
+            items.append((name, expr_of(val, depth + 1)))
+        return ("tuple", items)
+    if t == "default_expression":
+        ty = n.child_by_field_name("type")
+        return ("type", _text(ty)) if ty is not None else None
     if t in INDEX_NODES:
         base = (n.child_by_field_name("value") or n.child_by_field_name("operand") or n.child_by_field_name("expression")
                 or n.child_by_field_name("array") or n.child_by_field_name("object")
@@ -1182,6 +1267,20 @@ def _lambda_param_names(lam: ts.Node) -> list[str]:
             n = p
         if n is not None and n.type in ("identifier", "implicit_parameter"):
             out.append(_text(n))
+    return out
+
+
+def _lambda_param_types(lam: ts.Node) -> list[str | None]:
+    """Types written on a lambda's parameters: (CancellationToken ct) => …, (r: Repo) => …, |r: &Repo| …"""
+    ps = lam.child_by_field_name("parameters") or lam.child_by_field_name("parameter")
+    if ps is None or ps.type in ("identifier", "implicit_parameter"):
+        return []
+    out = []
+    for p in ps.named_children:
+        ty = p.child_by_field_name("type")
+        if ty is not None and ty.type == "type_annotation" and ty.named_children:
+            ty = ty.named_children[0]
+        out.append(clean(_text(ty)) if ty is not None else None)
     return out
 
 
@@ -1324,6 +1423,10 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
         t = n.type
         if shallow and n is not node and t in SHALLOW_STOP:
             continue
+        if n is not node and t in ("function_definition", "function_declaration", "function_item"):
+            fname = n.child_by_field_name("name")
+            if fname is not None:
+                names.add(_text(fname))  # a nested function: calls to it are not calls to a def elsewhere
         name = typ = None
         if t in HELD_NODES:
             _note_held(lang, n, held, names)
@@ -1381,6 +1484,14 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
                 if typ is not None and _text(typ) == "var":
                     typ = None
         elif lang == "csharp":
+            if t == "local_function_statement" and n is not node:
+                fname = n.child_by_field_name("name")
+                ret = clean(_text(n.child_by_field_name("type"))) or "void"
+                ps = [p.type_text or "object" for p in parse_params(lang, n.child_by_field_name("parameters"), False) or []]
+                if fname is not None:
+                    out[_text(fname)] = (f"Action<{', '.join(ps)}>" if ps else "Action") if ret == "void" else \
+                        f"Func<{', '.join(ps + [ret])}>"
+                    names.add(_text(fname))
             if t == "parameter":
                 name, typ = n.child_by_field_name("name"), n.child_by_field_name("type")
             elif t == "variable_declaration":
@@ -1463,7 +1574,7 @@ def returns_of(lang: str, node: ts.Node, container: str | None, kind: str) -> st
             rt = first.child_by_field_name("type") if first is not None else None
         if rt is not None:
             t = clean(_text(rt))
-            if t is None or t in ("void", "None", "Unit", "()", "Task", "ValueTask", "Promise<void>"):
+            if t is None or t in ("void", "None", "Unit", "()"):
                 return None
             return re.sub(r"\bSelf\b", container, t) if container else t
     stack = [node.child_by_field_name("body") or node]
@@ -1494,6 +1605,17 @@ def returns_of(lang: str, node: ts.Node, container: str | None, kind: str) -> st
                 return container  # a fluent method: builder.a().b()
         stack.extend(n.children)
     return None
+
+
+def declared_return(lang: str, node: ts.Node) -> str | None:
+    f = RETURN_FIELDS.get(lang)
+    rt = node.child_by_field_name(f) if f else None
+    if rt is not None and rt.type == "type_annotation" and rt.named_children:
+        rt = rt.named_children[0]
+    if rt is not None and rt.type == "parameter_list":
+        first = next((c for c in rt.named_children if c.type == "parameter_declaration"), None)
+        rt = first.child_by_field_name("type") if first is not None else None
+    return clean(_text(rt)) if rt is not None else None
 
 
 def type_params_of(lang: str, node: ts.Node) -> dict[str, str | None]:
@@ -1548,11 +1670,15 @@ def describe_arg(a: ts.Node):
     if t in TEXT_LITS:
         return ("lit", "text")
     if t in NUM_LITS:
-        return ("lit", "number")
+        txt = _text(a)
+        decimal = t in FLOAT_LITS or (t == "number" and "." in txt and not txt.lower().startswith("0x"))
+        return ("lit", "number", "float" if decimal else "int")
     if t in BOOL_LITS:
         return ("lit", "bool")
     if t in NULL_LITS:
         return ("lit", "null")
+    if t == "default_expression" and a.child_by_field_name("type") is None:
+        return ("lit", "default")  # C#'s bare `default`: no type of its own
     if t in LAMBDAS:
         ps = a.child_by_field_name("parameters") or a.child_by_field_name("parameter")
         if ps is None:
@@ -1561,7 +1687,8 @@ def describe_arg(a: ts.Node):
             n = 1
         else:
             n = len([c for c in ps.named_children if c.type not in ("comment",)])
-        return ("lambda", n, _lambda_gives_value(a))
+        is_async = any(_text(c) == "async" for c in a.children[:4])
+        return ("lambda", n, _lambda_gives_value(a), {"async": is_async, "rets": _lambda_returns(a)})
     if t == "class_literal" and a.named_children:
         return ("classref", _text(a.named_children[0]))
     if t == "typeof_expression":
@@ -1569,6 +1696,39 @@ def describe_arg(a: ts.Node):
         return ("classref", _text(ty)) if ty is not None else None
     e = expr_of(a)
     return ("expr", e) if e else None
+
+
+def _ret_expr(e: ts.Node | None):
+    if e is None:
+        return None
+    if e.type in ("await_expression", "await") and e.named_children:
+        inner = expr_of(e.named_children[-1])
+        return ("await", inner) if inner else None
+    return expr_of(e)
+
+
+def _lambda_returns(lam: ts.Node) -> list:
+    """What a lambda hands back, as expressions to type later: its body when that is an expression,
+    else each `return x` (not those of lambdas nested inside it)."""
+    body = lam.child_by_field_name("body")
+    if body is None:
+        return []
+    if body.type not in ("block", "statement_block"):
+        e = _ret_expr(body)
+        return [e] if e else []
+    out, stack = [], list(body.children)
+    while stack:
+        n = stack.pop()
+        if n.type in LAMBDAS or n.type in ("local_function_statement", "function_declaration"):
+            continue
+        if n.type == "return_statement" and n.named_children:
+            e = _ret_expr(n.named_children[0])
+            if e is None:
+                return []  # one return we cannot read: the lambda's result type is not known
+            out.append(e)
+            continue
+        stack.extend(n.children)
+    return out
 
 
 def _lambda_gives_value(lam: ts.Node):
@@ -1582,8 +1742,10 @@ def _lambda_gives_value(lam: ts.Node):
     is_async = any(_text(c) == "async" for c in lam.children[:4])
     lits = TEXT_LITS | NUM_LITS | BOOL_LITS
     if body.type not in ("block", "statement_block"):
-        # `x => 42` gives a value; `x => default`, `x => task`, `x => Run()` may be a Task themselves.
+        # `x => 42` gives a value; `x => task`, `x => Run()` may be a Task themselves.
         e = _unwrap(body)
+        if e is not None and e.type == "default_expression" and e.child_by_field_name("type") is None:
+            return "default"
         return True if e is not None and e.type in lits else None
     returned, throws = [], False
     stack = list(body.children)
@@ -1597,6 +1759,9 @@ def _lambda_gives_value(lam: ts.Node):
             throws = True
         stack.extend(n.children)
     values = [e for e in returned if e is not None]
+    if values and all(_unwrap(e) is not None and _unwrap(e).type in ("default_expression", "null_literal")
+                      and _unwrap(e).child_by_field_name("type") is None for e in values):
+        return "default"  # only `return default`: nothing to infer a result type from
     if values:
         if is_async:
             return True
@@ -1605,7 +1770,7 @@ def _lambda_gives_value(lam: ts.Node):
         return False
     last = [c for c in body.named_children if c.type != "comment"]
     if throws and last and last[-1].type in ("throw_statement", "expression_statement") and "throw" in _text(last[-1])[:6]:
-        return None  # it only throws: that fits any delegate
+        return "default"  # it only throws: it fits any delegate, but gives nothing to infer a result type from
     return "void"
 
 
@@ -1627,11 +1792,18 @@ def arg_compat(info, param: Param, ctx: Ctx) -> bool | None:
         return None
     kind = info[0]
     if kind == "lit":
-        return compat_lit(info[1], param.type_text, ctx)
+        if info[1] in ("null", "default") and ctx.solo.get(param.name) and \
+                any(re.search(rf"(?<![\w`]){re.escape(t)}(?![\w`])", param.type_text) for t in ctx.solo[param.name]):
+            return False  # null or default gives C# nothing to infer this parameter's T from
+        if info[1] == "default":
+            return None
+        return compat_lit(info[1], param.type_text, ctx, info[2] if len(info) > 2 else None)
     if kind == "type":
         return compat_type(info[1], param.type_text, ctx)
     if kind == "lambda":
-        return compat_lambda(info[1], info[2] if len(info) > 2 else None, param.type_text, ctx)
+        extra = info[3] if len(info) > 3 else {}
+        return compat_lambda(info[1], info[2] if len(info) > 2 else None, param.type_text, ctx,
+                             extra.get("ret"), extra.get("async", False), ctx.solo.get(param.name, set()))
     if kind == "classref":
         return compat_type("Type", param.type_text, ctx) if ctx.lang == "csharp" else None
     return None
@@ -1639,6 +1811,8 @@ def arg_compat(info, param: Param, ctx: Ctx) -> bool | None:
 
 def describe_for_reason(info) -> str:
     if info[0] == "lit":
+        if info[1] == "number" and len(info) > 2 and info[2] == "float":
+            return "a decimal number"
         return {"text": "a string", "number": "a number", "bool": "true or false"}.get(info[1], "a value")
     if info[0] == "type":
         return f"a {info[1].split('`')[0]}"
@@ -1760,6 +1934,20 @@ def _parse_params(lang: str, node: ts.Node | None, method: bool) -> list[Param] 
             elif t == "identifier" and i > 0 and kids[i - 1].type == "array_type":
                 out.append(Param(name, "var"))  # `params int[] ids` parses as array_type + identifier
     return out
+
+
+def modifiers_of(lang: str, node: ts.Node) -> set[str]:
+    """static, abstract, virtual, override, ... as written on a method (Python: its decorators)."""
+    if lang in ("java", "csharp"):
+        mods = [c for c in node.children if c.type in ("modifiers", "modifier")]
+        return {w for m in mods for w in _text(m).split() if not w.startswith("@")}
+    if lang in ("typescript", "tsx", "javascript"):
+        return {_text(c) for c in node.children if _text(c) in ("static", "abstract", "override", "async")}
+    if lang == "python" and node.parent is not None and node.parent.type == "decorated_definition":
+        return {_text(c).lstrip("@").split("(")[0].split(".")[-1] for c in node.parent.children if c.type == "decorator"}
+    if lang == "rust":
+        return set()
+    return set()
 
 
 def visibility(lang: str, node: ts.Node) -> tuple[bool, bool]:

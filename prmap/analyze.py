@@ -15,7 +15,8 @@ from . import gitio
 from .imports import EXTERNAL, Imported, RepoLayout, parse_imports
 from .langs import (CONSTRUCTOR_NAMES, FAMILY, Call, Ctx, Def, Param, arg_compat, extract, extract_full, fit,
                     highlight, lang_for)
-from .typetext import args_of, delegate_return, element, mentions, split, substitute, type_name, unify, unify_class
+from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element, mentions, split,
+                       substitute, top_args, type_name, unify, unify_class)
 
 SKIP_DIRS = {
     "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
@@ -94,8 +95,26 @@ class Index:
     class_tparams: dict[tuple[str, str], list] = field(default_factory=dict)  # (family, class) -> [T, ...]
     globals: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (file, name) -> (expression, module def)
     aliases: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (family, name) -> (type params, text)
+    interfaces: set = field(default_factory=set)  # (family, name) of interfaces and traits
+    variance: dict = field(default_factory=dict)  # (family, class) -> "o", "in", ... per type parameter
+    conv_into: dict = field(default_factory=dict)  # (family, class) -> types an implicit operator turns into it
     _anc: dict = field(default_factory=dict)
     _names: dict = field(default_factory=dict)
+    _kids: dict = field(default_factory=dict)
+
+    def descendants(self, family: str, cls: str) -> set:
+        """Classes that extend or implement `cls`, directly or not."""
+        if not self._kids:
+            for (f, c), bs in self.bases.items():
+                for b in bs:
+                    self._kids.setdefault((f, b), set()).add(c)
+        out, todo = set(), [cls]
+        while todo:
+            for k in self._kids.get((family, todo.pop()), ()):
+                if k not in out:
+                    out.add(k)
+                    todo.append(k)
+        return out
 
     def ancestors(self, family: str, cls: str) -> set:
         key = (family, cls)
@@ -141,8 +160,11 @@ class Index:
         tparams = dict(d.tparams)
         for p in d.ctparams:
             tparams.setdefault(p, None)
-        ctx = Ctx(d.lang, self.class_names(d.family), lambda t: self.ancestors(d.family, t), tparams,
-                  lambda t: self.alias_text(d.family, t))
+        fam = d.family
+        ctx = Ctx(d.lang, self.class_names(fam), lambda t: self.ancestors(fam, t), tparams,
+                  lambda t: self.alias_text(fam, t), lambda t: self.variance.get((fam, t)),
+                  lambda t: self.conv_into.get((fam, t), set()),
+                  {} if call is not None and call.type_args else self.solo_tparams(d))
         mapping: dict[str, str] = {}
         if call is not None and d.ctparams and call.recv_type:
             args = args_of(call.recv_type, d.lang)
@@ -161,6 +183,23 @@ class Index:
             return f"{t}, a kind of {pretty(type_name(bound, None, d.lang) or bound)}" if bound else (t or "")
         check.shown = shown
         return check
+
+    def solo_tparams(self, d: Def) -> dict:
+        """For each parameter, the method's own type parameters that only its argument can fill in: TResult in
+        ExecuteAsync<TResult>(Func<CancellationToken, ValueTask<TResult>> callback, CancellationToken token).
+        A `null`, a `default` or a lambda that returns only `default` there gives C# nothing to infer it from."""
+        own = {t for t in d.tparams if t not in d.ctparams}
+        if not own or not d.params:
+            return {}
+        seen = {p.name: {x for x in own if p.type_text and mentions(p.type_text, {x})} for p in d.params}
+        if d.this_type:
+            seen["this"] = {x for x in own if mentions(d.this_type, {x})}
+        out = {}
+        for name, ts in seen.items():
+            others = set().union(*(v for k, v in seen.items() if k != name))
+            if ts - others:
+                out[name] = ts - others
+        return out
 
     def lookup(self, files: list[str], symbol: str, depth: int = 3) -> list[Def]:
         """Defs named `symbol` in these files, following re-exports (index.ts, __init__.py)."""
@@ -229,6 +268,14 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
             idx.aliases.setdefault((fam, name), a)
         for cls, bs in ft.bases.items():
             bases.setdefault((fam, cls), set()).update(bs)
+        idx.interfaces |= {(fam, c) for c in ft.interfaces}
+        for cls, v in ft.variance.items():
+            if v:
+                idx.variance.setdefault((fam, cls), v)
+        for src, dst in ft.conversions:
+            b = type_name(dst, None, lang)
+            if b:
+                idx.conv_into.setdefault((fam, b), set()).add(src)
     return idx
 
 
@@ -369,6 +416,18 @@ SAME_VALUE = {"unwrap", "expect", "clone", "to_owned", "as_ref", "as_mut", "borr
 ONE_ITEM = {"First", "FirstOrDefault", "Single", "SingleOrDefault", "Last", "LastOrDefault", "ElementAt", "find",
             "pop", "first", "last", "get", "next", "peek", "popleft", "front", "back", "at"}
 SAME_AS_ARG = {"list", "sorted", "tuple", "reversed", "iter", "set", "frozenset"}
+# Library generics that hand back a value of their one type argument.
+GIVES_TYPE_ARG = {"GetRequiredService", "GetService", "GetRequiredKeyedService", "GetKeyedService", "Resolve",
+                  "CreateInstance", "Deserialize", "DeserializeObject", "GetBean", "getBean", "inject", "fromJson",
+                  "readValue", "Get", "get"}
+# Library methods whose first lambda gets one item of the collection: xs.map(x => …), repos.ForEach(r => …).
+ITEM_CALLBACKS = {"map", "forEach", "filter", "find", "findIndex", "findLast", "some", "every", "flatMap", "Select",
+                  "Where", "ForEach", "First", "FirstOrDefault", "Single", "SingleOrDefault", "Last", "LastOrDefault",
+                  "Any", "All", "Count", "SelectMany", "OrderBy", "OrderByDescending", "ThenBy", "GroupBy", "Sum",
+                  "Max", "Min", "TakeWhile", "SkipWhile", "for_each", "any", "all", "position", "filter_map",
+                  "find_map", "inspect", "removeIf", "anyMatch", "allMatch", "noneMatch", "sort", "sortBy"}
+TASKS = ("Task", "ValueTask", "Promise", "Awaitable", "Coroutine", "Future", "CompletableFuture", "PromiseLike")
+MAX_IMPLEMENTATIONS = 8
 
 
 class Typer:
@@ -376,7 +435,8 @@ class Typer:
     get_repo is known to return a Repo; so is repo.save() after `repo = get_repo()`, `for repo in
     self.repos`, `Pipe.Empty.Run()` once Empty is declared a Pipe, and `factory()` when factory is a
     Func<Repo>. A returned T is filled in from the call: Get<Repo>(), get(Repo.class), box.get() on a
-    Box<Repo>, b.AddX() on an extension method `this TBuilder b`."""
+    Box<Repo>, b.AddX() on an extension method `this TBuilder b`. A lambda's parameters take their
+    types from the parameter it is passed to: ExecuteCore((context, state) => state(context), ctx, callback)."""
 
     def __init__(self, idx: Index):
         self.idx = idx
@@ -391,8 +451,15 @@ class Typer:
             return self.memo[key]
         self.memo[key] = []  # a call chain that loops back resolves to nothing
         self._prepare(call, caller)
+        if self._delegate_field(call, caller) is not None:
+            return []  # state.callback(...): calling a function-typed field, not a method
         out = resolve(call, caller, self.idx)
         self.memo[key] = out
+        # What each lambda argument returns can only be typed once its parameters are known, and
+        # they come from the overloads just found. Then pick again with that.
+        if self._type_lambdas(call, caller):
+            out = resolve(call, caller, self.idx)
+            self.memo[key] = out
         return out
 
     # ---- what an expression is
@@ -405,7 +472,21 @@ class Typer:
         if k == "call":
             return self.returns(e[1], caller)
         if k == "name":
-            return self.global_type(e[1], caller)
+            g = self.global_type(e[1], caller)
+            if g is None and caller.container and caller.lang in ("csharp", "java"):
+                g = self.member_of(caller.container, e[1], caller)  # a bare name is the class's own member there
+            return g
+        if k == "lparam":
+            return self.lambda_param(e[1], e[2], e[3], caller)
+        if k == "await":
+            t = self.type_of(e[1], caller, depth + 1)
+            s = split(t) if t else None
+            if s and s[0] in TASKS:
+                return s[1][-1] if s[1] else "void"  # await Task<Repo> -> Repo; await Task -> nothing
+            return t
+        if k == "tuple":
+            parts = [f"{(self.type_of(x, caller, depth + 1) if x else None) or 'object'} {n}" for n, x in e[1]]
+            return "(" + ", ".join(parts) + ")"
         if k in ("iter", "index"):
             bt = self.type_of(e[1], caller, depth + 1)
             return element(bt, k, caller.lang) if bt else None
@@ -421,19 +502,32 @@ class Typer:
                     return self.global_in(files, name)
                 if (caller.family, x) in self.idx.classes:  # a static member: Pipe.Empty, as the class declares it
                     return self.member_of(x, name, caller)
+                lib = LIBRARY.get(caller.family, {}).get((x, name))
+                if lib:
+                    return lib  # Task.CompletedTask
                 if x[:1].isupper() and name in SINGLETONS and caller.lang in ("csharp", "java", "rust"):
                     return x  # CancellationToken.None, TimeSpan.Zero, BigDecimal.ZERO
-                return None
+                own = self.type_of(base, caller, depth + 1)  # Component.Options: a member of this class's member
+                return self.member_of(own, name, caller) if own else None
             bt = self.type_of(base, caller, depth + 1)
             return self.member_of(bt, name, caller) if bt else None
         return None
 
     def member_of(self, owner: str, name: str, caller: Def) -> str | None:
-        """The type of `name` on a value of type `owner`, looking through its bases."""
+        """The type of `name` on a value of type `owner`, looking through its bases; for a library class,
+        the few members prmap knows (CancellationTokenSource.Token)."""
+        o = clean(owner) or ""
+        if o.startswith("(") and o.endswith(")"):  # a C# tuple: (Func<…> callback, TState state)
+            for el in top_args(o[1:-1]):
+                ty, _, nm = el.rpartition(" ")
+                if nm == name and ty and ty != "object":
+                    return ty
+            return None
         cls = type_name(owner, caller.container, caller.lang)
         if not cls:
             return None
         fam = caller.family
+        lib = LIBRARY.get(fam, {})
         for c in self.idx.lineage(fam, cls):
             t = self.idx.members.get((fam, c), {}).get(name)
             if t:
@@ -443,6 +537,31 @@ class Typer:
                     if len(args) == len(tps):
                         t = substitute(t, dict(zip(tps, args)))
                 return re.sub(r"\bSelf\b", c, t)
+            if (c.split("`")[0], name) in lib:
+                return lib[(c.split("`")[0], name)]
+        return None
+
+    def lambda_param(self, call: Call, i: int, j: int, caller: Def) -> str | None:
+        """The type of parameter j of the lambda passed as argument i: read off the parameter that argument
+        goes into (Func<ResilienceContext, TState, …> with TState filled in from the other arguments), or,
+        for a library collection method like map or ForEach, one item of the collection."""
+        found = self.targets(call, caller)
+        outs = set()
+        for d, _ in found:
+            slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
+            k = i - (1 if _drop_receiver(call, d) else 0)
+            if not (0 <= k < len(slots)) or not slots[k].type_text:
+                continue
+            pt = substitute(slots[k].type_text, self.bindings(d, call))
+            pt = self.idx.alias_text(d.family, pt) or pt
+            ps = delegate_params(pt)
+            if ps is not None and j < len(ps) and ps[j] not in ("any", "object", "_"):
+                outs.add(ps[j])
+        if len(outs) == 1:
+            return outs.pop()
+        if not found and call.kind == "other" and i == 0 and j == 0 and call.name in ITEM_CALLBACKS:
+            recv = call.recv_type or (self.type_of(call.recv_expr, caller) if call.recv_expr is not None else None)
+            return element(recv, "iter", caller.lang) if recv else None
         return None
 
     def global_type(self, name: str, caller: Def) -> str | None:
@@ -490,14 +609,28 @@ class Typer:
         self.rmemo[key] = out
         return out
 
+    def _delegate_text(self, t: str | None, fam: str) -> str | None:
+        """What calling a value of type t gives back, if t is a function type: None when it is not one."""
+        if not t:
+            return None
+        r = delegate_return(self.idx.alias_text(fam, t) or t)
+        return None if r is None else ("" if r in ("void", "()", "None") else r)
+
+    def _delegate_field(self, call: Call, caller: Def) -> str | None:
+        if call.kind != "other" or not call.recv_type:
+            return None
+        return self._delegate_text(self.member_of(call.recv_type, call.name, caller), caller.family)
+
     def _returns(self, call: Call, caller: Def) -> str | None:
         fam = caller.family
-        if call.plain and caller.kind != "module" and call.name in caller.var_types:
-            # factory() where factory is a Func<Repo>, a Callable[[], Repo], a () => Repo
-            t = caller.var_types[call.name]
-            r = delegate_return(self.idx.alias_text(fam, t) or t)
-            return None if r in (None, "void", "()", "None") else r
+        if call.plain and caller.kind != "module" and call.name in caller.locals:
+            # factory() or state(context) where the name is a parameter, a local or a lambda's parameter
+            r = self._delegate_text(self.type_of(call.callee, caller) if call.callee is not None else None, fam)
+            return r or None
         found = self.targets(call, caller)
+        field = self._delegate_field(call, caller)
+        if field is not None:
+            return field or None  # state.callback(...) on a (Func<…> callback, TState state) tuple
         types = set()
         for d, _ in found:
             if d.returns:
@@ -517,18 +650,29 @@ class Typer:
                 return recv
             if recv and call.name in ONE_ITEM:
                 return element(recv, "index", caller.lang)
+        if (call.kind == "other" and not call.typed_receiver and call.hint and call.hint[:1].isupper()
+                and caller.lang in ("csharp", "java", "rust") and (fam, call.hint) not in self.idx.classes
+                and call.recv_expr in (None, ("name", call.hint)) and FACTORY.match(call.name)
+                and not self.global_type(call.hint, caller)):
+            return call.hint  # TimeSpan.FromSeconds(1), Duration.ofSeconds(5), Duration::from_secs(1)
+        owner = type_name(call.recv_type, None, caller.lang) if call.recv_type else (call.hint if not call.typed_receiver else None)
+        lib = LIBRARY_CALLS.get(fam, {}).get((owner, call.name)) if owner and (fam, owner) not in self.idx.classes else None
+        if lib:
+            return lib  # Task.Delay(…), client.GetAsync(…)
+        if call.type_args and len(call.type_args) == 1 and call.name in GIVES_TYPE_ARG:
+            return call.type_args[0]  # sp.GetRequiredService<IRepo>(), JsonSerializer.Deserialize<Order>(json)
         if call.plain and call.name in SAME_AS_ARG and call.arg_info and call.arg_info[0] is not None \
                 and call.arg_info[0][0] == "type":
             return call.arg_info[0][1]
         return None
 
-    def instantiate(self, d: Def, call: Call) -> str | None:
-        """d's return type with its type parameters filled in from this call, or None if some stay open."""
-        rt = d.returns
+    def bindings(self, d: Def, call: Call) -> dict[str, str]:
+        """d's type parameters as this call fills them in: from the receiver's type arguments, explicit
+        type arguments, an extension method's `this`, and the argument types."""
         names = set(d.tparams) | set(d.ctparams)
-        if not names or not mentions(rt, names):
-            return rt
         m: dict[str, str] = {}
+        if not names:
+            return m
         if d.ctparams and call.recv_type:
             args = args_of(call.recv_type, d.lang)
             if len(args) == len(d.ctparams):
@@ -547,27 +691,110 @@ class Typer:
                 unify(p.type_text, info[1], names, m)
             elif info[0] == "classref":
                 unify_class(p.type_text, info[1], names, m)
-        out = substitute(rt, {k: v for k, v in m.items() if v not in names})
+        return {k: v for k, v in m.items() if v not in names}
+
+    def instantiate(self, d: Def, call: Call) -> str | None:
+        """d's return type with its type parameters filled in from this call, or None if some stay open."""
+        rt = d.returns
+        names = set(d.tparams) | set(d.ctparams)
+        if not names or not mentions(rt, names):
+            return rt
+        out = substitute(rt, self.bindings(d, call))
         if not mentions(out, names):
             return out
         # Hono<E, S, MergePath<BasePath, SubPath>>: the arguments stay open, but the class is known.
         outer = type_name(out, d.container, d.lang)
         return out if outer and outer not in names else None
 
+    def _method_group(self, name: str, caller: Def) -> str | None:
+        """ExecuteAsync(DoSomething): a C# method passed by name, as the delegate type it converts to."""
+        if caller.lang != "csharp":
+            return None
+        defs = [d for d in self.idx.by_name.get((caller.family, name), [])
+                if d.kind == "method" and (d.container == caller.container or d.path == caller.path)]
+        texts = set()
+        for d in defs:
+            if not d.ret_text or d.params is None:
+                return None
+            ps = [p.type_text or "object" for p in d.params if p.kind in ("req", "opt")]
+            texts.add((f"Action<{', '.join(ps)}>" if ps else "Action") if d.ret_text == "void"
+                      else f"Func<{', '.join(ps + [d.ret_text])}>")
+        return texts.pop() if len(texts) == 1 else None
+
+    def _type_lambdas(self, call: Call, caller: Def) -> bool:
+        """Type what each lambda argument returns (now that its parameters can be typed): `ct => Run(ct)`
+        where Run gives a ValueTask is a bare-Task lambda, `ct => GetAsync(ct)` a value-giving one."""
+        changed = False
+        for i, a in enumerate(call.arg_info):
+            if a is None or a[0] != "lambda" or len(a) < 4 or not a[3].get("rets") or "ret" in a[3]:
+                continue
+            extra = a[3]
+            types = [self.type_of(r, caller) if r is not None else None for r in extra["rets"]]
+            if not types or None in types or len(set(types)) != 1:
+                continue
+            t, is_async, gives = types[0], extra.get("async", False), a[2]
+            if t == "void":  # it awaits a bare Task
+                gives, t = (False if is_async else "void"), None
+            elif is_async:
+                gives = True
+            else:
+                s = split(t)
+                gives = False if s and s[0] in ("Task", "ValueTask") and not s[1] else True
+            call.arg_info[i] = ("lambda", a[1], gives, dict(extra, ret=t))
+            changed = True
+        return changed
+
     def _prepare(self, call: Call, caller: Def):
         if call.kind == "other" and not call.typed_receiver and call.recv_expr is not None:
             t = self.type_of(call.recv_expr, caller)
             tn = type_name(t, caller.container, caller.lang) if t else None
+            if t:
+                call.recv_type = t
             if tn:
-                call.hint, call.typed_receiver, call.recv_type = tn, True, t
+                call.hint, call.typed_receiver = tn, True
         for i, a in enumerate(call.arg_info):
             if a is not None and a[0] == "expr":
                 e = a[1]
                 if e[0] == "name" and (caller.family, e[1]) in self.idx.classes and not self.global_type(e[1], caller):
                     call.arg_info[i] = ("classref", e[1])  # get(Repo) in Python passes the class itself
-                else:
-                    t = self.type_of(e, caller)
-                    call.arg_info[i] = ("type", t) if t else None
+                    continue
+                t = self.type_of(e, caller)
+                if t is None and e[0] == "name":
+                    t = self._method_group(e[1], caller)
+                call.arg_info[i] = ("type", t) if t else None
+
+
+def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
+    """Methods a call to `target` may land in at run time: the overrides in classes that extend or implement
+    target's class. Only where a call can dispatch: interfaces and traits; virtual, abstract and override
+    methods in C#; any non-static, non-final method in Java, Python and TypeScript."""
+    if target.kind not in ("method", "property") or not target.container or target.family == "go":
+        return []
+    mods = target.modifiers
+    if mods & {"static", "private", "final", "sealed", "staticmethod"}:
+        return []
+    fam = target.family
+    iface = (fam, target.container) in idx.interfaces
+    if fam == "rust" and not iface:
+        return []
+    kids = idx.descendants(fam, target.container)
+    if not kids:
+        return []
+    out = [d for d in idx.by_name.get((fam, target.name), []) if d.container in kids and d.kind == target.kind]
+    if fam == "csharp" and not iface:
+        out = [d for d in out if "override" in d.modifiers]
+    if call is not None:
+        out = [d for d in out if fit(d.params, call, False)[0] is not False]
+    return sorted(_nearest_twins(out, target), key=lambda d: (d.path, d.start))[:MAX_IMPLEMENTATIONS]
+
+
+def _nearest_twins(defs: list[Def], near: Def) -> list[Def]:
+    """Classes are matched by name, so httpx's sync and async packages each have a Connection extending
+    their own Transport. Of same-named classes, keep the ones nearest `near`."""
+    groups: dict[str, list[Def]] = defaultdict(list)
+    for d in defs:
+        groups[d.container].append(d)
+    return [d for g in groups.values() for d in (_nearest(g, near) if len({x.path for x in g}) > 1 else g)]
 
 
 def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
@@ -636,6 +863,14 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 ext = _extensions(cands, call.hint, fam, idx)
                 if ext:
                     return ext
+            if not hinted:
+                # An interface or trait that declares the method without a body (TypeScript, Rust, Go
+                # embedding aside): any class implementing it may be the one called.
+                kids = idx.descendants(fam, call.hint)
+                impls = sorted(_nearest_twins([d for d in cands if d.container in kids], caller),
+                               key=lambda d: (d.path, d.start))
+                if impls:
+                    return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]]
         if hinted:
             # Two classes of that name in different places (httpx's sync and async twins): not sure which.
             one = len({_class_identity(d, idx) for d in hinted}) == 1
@@ -1081,7 +1316,21 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     for d in all_head:
         src_box = box_for(d)
         for call in d.calls:
-            for target, conf in typer.targets(call, d):
+            found = typer.targets(call, d)
+            links = [(t, c, None) for t, c in found]
+            direct = {id(t) for t, _ in found}
+            # A call to an interface or base method may land in any override: link those too, dashed,
+            # so a changed implementation does not look as if nothing calls it.
+            for t, _ in found:
+                for impl in implementations(t, call, idx):
+                    if id(impl) not in direct:
+                        direct.add(id(impl))
+                        links.append((impl, "likely", pretty(t.qual)))
+            if call.typed_receiver and call.hint:  # through an interface the repo has no body for (TS, Rust traits)
+                links = [(t, c, v or (pretty(call.hint) if t.container != call.hint
+                                       and t.container in idx.descendants(t.family, call.hint) else None))
+                         for t, c, v in links]
+            for target, conf, via in links:
                 if target is d:
                     continue
                 tbox = box_for(target)
@@ -1095,10 +1344,14 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 if tbox is not None:
                     info = callers_of[tbox.id].setdefault(d.key, {
                         "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind,
-                        "hint": call.hint, "call": call})
+                        "hint": call.hint, "call": call, "via": via})
                     if conf == "sure" and info["confidence"] != "sure":
                         # Show the call that earned "sure", not the first one that was only a guess.
-                        info.update(confidence="sure", line=call.line, kind=call.kind, hint=call.hint, call=call)
+                        info.update(confidence="sure", line=call.line, kind=call.kind, hint=call.hint, call=call,
+                                    via=None)
+                    elif via is None and info.get("via"):
+                        info.update(confidence=conf, line=call.line, kind=call.kind, hint=call.hint, call=call,
+                                    via=None)  # a direct call beats one through an interface
                     caller_defs[d.key] = d
 
     # A call only reaches a removed definition with evidence (same file, an import, a qualifier):
@@ -1222,6 +1475,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             callers.append({
                 "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
+                "via": c.get("via"),
                 "touched": bool(cb and cb.status != "context"), "test": is_test_path(c["def"].path),
                 "code": c["def"].code_at(c["line"]),
                 "fit": None if verdict is None else ("ok" if verdict else "breaks"), "fit_reason": why,

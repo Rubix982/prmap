@@ -132,8 +132,10 @@ What the boxes and lines mean:
 - `+` new, `~` changed, `−` removed, dashed box: unchanged code outside the PR
   that calls something the PR changed.
 - Columns run from callers (left) to what they call (right).
-- Solid line: a call prmap is sure about. Dashed: matched by name only
-  (for example `x.save()` where the type of `x` is unknown).
+- Solid line: a call prmap is sure about. Dashed: a probable call. Either the
+  receiver's type is unknown (`x.save()`), the call fits two overloads equally,
+  or it goes through an interface or base class and may land in this override
+  (the side panel says "through IRepo.Save").
 - Hover or select a box: blue lines are its callers (faint blue, their callers),
   dark lines are what it calls.
 - The chips at the top filter by kind. Tests are hidden at first when there are
@@ -180,6 +182,14 @@ from:
   `for _, c := range conns`, `foreach (var c in conns)`
 - calling a function-typed value: `factory()` where `factory: Callable[[], Repo]`,
   `Func<Repo>`, or a named delegate type
+- a lambda's parameter, from the parameter it is passed to. In Polly's
+  `Component.ExecuteCore((context, state) => state(context), context, callback)`,
+  `state` is whatever `callback` is. A library collection method's lambda
+  (`repos.forEach(r => …)`, `items.Select(x => …)`) gets one item of the collection.
+- a few library members and calls that come up all the time:
+  `cts.Token`, `Task.Delay(…)`, `client.GetAsync(…)`, static factories like
+  `TimeSpan.FromSeconds(1)` and `Duration::from_secs(1)`, and generics that
+  hand back their type argument (`sp.GetRequiredService<IRepo>()`)
 - a generic return filled in from the call. That covers an explicit type
   argument (`Resolve<Repo>()`), a class argument (`get(Repo)`,
   `make(Repo.class)`), the receiver's type arguments (`Box<Repo>.get()`), and
@@ -187,7 +197,11 @@ from:
   `new Builder().AddTimeout(5).Build()` stays a builder)
 
 A method the receiver's class inherits counts as its own, and so do a Go
-struct's embedded structs. A call to a parameter or local (`callback()`) is
+struct's embedded structs. A call to an interface or base method also links,
+dashed and marked "through IRepo.Save", to the overrides it may land in at run
+time: in implementing classes, and in subclasses (in C#, only `override`
+methods; same-named classes in twin packages only to their own twin). So a
+changed implementation shows who reaches it. A call to a parameter or local (`callback()`) is
 not a call to some function elsewhere with that name. When two classes of the
 same name live in different places (httpx's sync and async twins) and the
 type doesn't say which, the line stays dashed.
@@ -195,11 +209,14 @@ type doesn't say which, the line stays dashed.
 Among overloads, prmap picks by the number of arguments, then by their types.
 For literals, typed values and `new X()` it compares the types, generics
 included: `new ValueTask<int>(…)` takes the generic overload. For lambdas it
-compares the parameter count, and in C# what the lambda gives back. An async
-lambda that returns nothing is a Task. A plain lambda that returns a call may
-be returning that Task itself, so it decides nothing. These are checked against
-`Func<…>`, `Action<…>`, `Callable[…]`, `Fn(…)`, `(a) => b`, `func(…)` and
-named delegate types. prmap also rules out what the caller cannot reach:
+compares the parameter count, and in C# what the lambda gives back: it types
+what the lambda returns (`ct => GetMemberAsync(ct)` gives a `ValueTask<Member>`)
+and knows that an async lambda awaiting a bare Task gives nothing. A method
+passed by name (`ExecuteAsync(DoSomething)`) counts as its delegate type.
+C# cannot infer a type parameter from `null`, `default` or a lambda that only
+throws, so an overload whose `TResult` only that argument could fill is ruled
+out, as the compiler does. These are checked against `Func<…>`, `Action<…>`,
+`Callable[…]`, `Fn(…)`, `(a) => b`, `func(…)` and named delegate types. prmap also rules out what the caller cannot reach:
 `private` members of other classes, and Rust items without `pub` in another
 crate.
 
@@ -207,23 +224,30 @@ The signature check uses the same comparison. Union types (`int | None`,
 `Optional[X]`, `A | B`) fit if any member fits. A class's type parameters are
 filled in from the receiver, so `Box<Store>.Put("text")` breaks. A method's
 bounded type parameter takes only what its bound takes (`where R : Store`).
-Unbounded type parameters say nothing. TypeScript and Go compare shapes, not
-names, so passing a different class is not called a break there.
+Unbounded type parameters say nothing. C# `implicit operator`s count as fitting
+(`Charge(10)` where `Money` has `implicit operator Money(decimal)`), and `1.5`
+does not fit an `int`. Generic arguments follow each language's variance: a
+`List<Derived>` fits an `IEnumerable<Base>` (C#) or a `Sequence[Base]`
+(Python) but not a `List<Base>`, and Java's `List<? extends Base>` takes it.
+TypeScript and Go compare shapes, not names, so passing a different class is
+not called a break there.
 
 I checked the lines by drawing random caller links, at most two per method,
 from nine real PRs (hono #5693, cobra #2356, flask #5928, httpx #3673,
 gson #3185, commons-lang #1927, axum #3981, Polly #3313, MediatR #1192) and
 reading each call site.
 
-- **Solid lines**: in the latest round, 28 lines turned solid, and I read all
-  28: all correct. Earlier samples were 30 of 30, 45 of 45 and 30 of 30.
-- **Dashed lines**: of 20 sampled, none was wrong. One was the only, correct
-  link. The other 19 were ties where one of the linked methods is the real one:
-  Polly's generic and plain overloads, or httpx's sync and async twins.
+- **Solid lines**: in the latest round, 70 lines turned solid, and I read all
+  70: all correct. No solid line went away. Earlier rounds: 28 of 28, then
+  samples of 30 of 30, 45 of 45 and 30 of 30.
+- **Dashed lines**: I read all 20 that are left, and none is wrong. Nine are
+  calls through an interface or base class that may land in that override.
+  Ten are httpx's sync and async twins, which a test that imports neither
+  cannot tell apart, so each call links to both and one is right. One is
+  the only, correct link.
 - **Over the rounds**, on the same nine PRs, solid lines went from 224 to 398
-  to 425. Dashed lines went from 173 to 113 to 131. The last rise is 61 new
-  links, mostly from Polly calls whose receiver now has a type and that
-  previously had no line at all. Outside Polly, dashed lines fell from 23 to 13.
+  to 425 to 497. Dashed lines went from 173 to 113 to 131 to 20. Polly, the
+  hardest case with its generic and plain overloads, has no dashed lines left.
 - **Signature checks**: on those nine merged PRs, which compile, every one of
   108 caller checks said "fits", so the check raised no false alarms there.
 - **Missed callers**: for four methods, prmap found every call site that a
@@ -235,19 +259,19 @@ to check, not a fact.
 
 ## Known rough edges
 
-- There is no full type inference. A value whose type comes only from a
-  library (`cts.Token`, `client.GetAsync()`), a lambda parameter typed by the
-  call it is passed to (Polly's `state(context)`), a tuple, or a
-  `with … as x` block is matched by name. Common names on such values (`get`,
-  `save`, `Dispose`, …) are skipped instead of guessed.
-- A call through an interface or base class links to that interface's method,
-  not to the classes that implement it.
-- Overloads that differ only in what a lambda returns still tie when the
-  lambda returns a call or `default`, or is a method group (`ExecuteAsync(DoSomething)`).
-- The signature check does not know conversions (C# `implicit operator`,
-  `int` to `long` counts as fine), does not judge variance inside generics
-  (`List<Derived>` for `List<Base>`), and says nothing about unbounded type
-  parameters. Plain JavaScript is not checked at all.
+- There is no full type inference. prmap knows only a handful of library
+  members and calls; a value whose type comes from any other library call, or
+  from a `with … as x` block or a Python tuple, is matched by name. Common
+  names on such values (`get`, `save`, `Dispose`, …) are skipped instead of
+  guessed.
+- Go interfaces are satisfied by shape, with no `implements` to read, so a call
+  through a Go interface is matched by name, not traced to its implementations.
+- Lambda typing follows C#'s rules for overloads; other languages' lambdas are
+  checked by parameter count only.
+- The signature check counts all numbers as one kind apart from `1.5` for an
+  integer (`int` to `long` passes), knows variance only for the common library
+  collections and for C# interfaces that declare `out`/`in`, and says nothing
+  about unbounded type parameters. Plain JavaScript is not checked at all.
 - No links between languages (a TS frontend calling a Python API).
 - Changes outside any method (imports, constants, config) aren't boxes; those
   files are listed under "Changed files not on the map".

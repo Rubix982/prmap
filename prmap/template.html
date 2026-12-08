@@ -461,6 +461,7 @@ h1 {
   padding: 2px 6px; margin-top: 2px; background: var(--card); border: 1px solid var(--hair); border-radius: 4px;
 }
 .rel .tg { grid-row: 1 / span 3; grid-column: 2; align-self: center; font-size: 12px; color: var(--ink2); text-align: right; }
+.rel .tg.long { grid-row: auto; grid-column: 1 / -1; text-align: left; }
 .rel .tg.inpr { color: var(--ink); font-weight: 600; }
 .rel .tg.newcall { color: var(--new); font-weight: 600; }
 .rel .tg.dead { color: var(--del); font-weight: 600; }
@@ -688,7 +689,7 @@ function reviewNotes() {
     const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} \`${b.qual}\`${b.sig_changed ? " (new signature)" : ""}`);
     out.push(`- **${compLabel(c.name)}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
   }
-  out.push("", "_Map made with prmap. + new, ~ changed, − removed. Calls are matched by name, so check a \"probably\" before relying on it._");
+  out.push("", "_Map made with prmap. + new, ~ changed, − removed. Check a \"probably\" before relying on it: its type was not known, two overloads fit, or it goes through an interface._");
   return out.join("\n");
 }
 async function copyText(text) {
@@ -1307,12 +1308,13 @@ function relItem(c, kind) {
   else if (c.fit === "ok") { tags.unshift("fits the new signature"); if (!c.touched) tagCls = "tg fits"; }
   if (c.test) tags.push("test");
   if (c.confidence === "likely") tags.push("probably");
+  if (c.via) tags.push(`through ${c.via}`);
   if (c.ref) tags.push("passed as a value");
   const callLine = kind === "callee" ? c.call_line : c.line;
   const where = kind === "callee" && c.call_line ? `${c.path}:${c.line}, called on line ${c.call_line}` : `${c.path}:${c.line}`;
   const body = [el("span", { class: "nm", text: c.name }), el("span", { class: "wh", text: where }),
                 c.code ? el("code", { class: "cd", title: c.code, text: c.code }) : null,
-                el("span", { class: tagCls, text: tags.join(", ") })];
+                el("span", { class: tagCls + (tags.join(", ").length > 28 ? " long" : ""), text: tags.join(", ") })];
   if (on) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true) }, body));
   const url = blobUrl(c.path, c.line, false);
   if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
@@ -1384,7 +1386,7 @@ function renderOverview() {
     "− + 0 to zoom out, in and fit, Esc to go back. " +
     "Ctrl or ⌘ with the scroll wheel, or a pinch, zooms where you point." }));
   kids.push(el("p", { class: "foot", text:
-    `Calls are found by name, so a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+    `Calls are matched by imports, types and names; a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
   panel.replaceChildren(...kids);
 }
 

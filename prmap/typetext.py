@@ -62,7 +62,38 @@ NUM_T = {"int", "float", "double", "long", "short", "byte", "decimal", "number",
          "float32", "float64", "Integer", "Long", "Double", "Float", "Short", "Byte", "BigInteger", "BigDecimal",
          "Decimal", "sbyte", "ushort", "ulong", "nint", "nuint", "Int32", "Int64", "Double", "Single"}
 BOOL_T = {"bool", "boolean", "Boolean"}
+INT_T = {"int", "long", "short", "byte", "sbyte", "ushort", "uint", "ulong", "nint", "nuint", "Int32", "Int64",
+         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+         "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "uintptr",
+         "Integer", "Long", "Short", "Byte", "BigInteger"}
 ANY_T = {"Any", "any", "object", "Object", "unknown", "dynamic", "interface{}", "T", "Self"}
+
+# What a few very common library members are, where nothing in the repo says: enough to pick overloads.
+LIBRARY = {
+    "csharp": {("CancellationTokenSource", "Token"): "CancellationToken", ("Task", "CompletedTask"): "Task",
+               ("ValueTask", "CompletedTask"): "ValueTask", ("DateTime", "Now"): "DateTime",
+               ("DateTime", "UtcNow"): "DateTime", ("DateTimeOffset", "Now"): "DateTimeOffset",
+               ("DateTimeOffset", "UtcNow"): "DateTimeOffset", ("Encoding", "UTF8"): "Encoding",
+               ("Environment", "NewLine"): "string", ("Exception", "Message"): "string",
+               ("HttpResponseMessage", "Content"): "HttpContent", ("TimeProvider", "System"): "TimeProvider",
+               ("CancellationToken", "IsCancellationRequested"): "bool", ("Stopwatch", "Elapsed"): "TimeSpan"},
+    "java": {("System", "out"): "PrintStream", ("System", "err"): "PrintStream"},
+    "python": {}, "js": {}, "go": {}, "rust": {},
+}
+# What a few library methods give back: Task.Delay(…), client.GetAsync(…).
+LIBRARY_CALLS = {
+    "csharp": {("Task", "Delay"): "Task", ("Task", "WhenAll"): "Task", ("HttpClient", "GetAsync"): "Task<HttpResponseMessage>",
+               ("HttpClient", "PostAsync"): "Task<HttpResponseMessage>", ("HttpClient", "PutAsync"): "Task<HttpResponseMessage>",
+               ("HttpClient", "DeleteAsync"): "Task<HttpResponseMessage>", ("HttpClient", "SendAsync"): "Task<HttpResponseMessage>",
+               ("HttpClient", "PatchAsync"): "Task<HttpResponseMessage>", ("HttpClient", "GetStringAsync"): "Task<string>",
+               ("HttpClient", "GetStreamAsync"): "Task<Stream>", ("HttpClient", "GetByteArrayAsync"): "Task<byte[]>",
+               ("HttpContent", "ReadAsStringAsync"): "Task<string>", ("HttpContent", "ReadAsStreamAsync"): "Task<Stream>"},
+}
+# A library class's static method with one of these names hands back that class: TimeSpan.FromSeconds(1),
+# Guid.NewGuid(), Duration.ofSeconds(5), Instant.now(), Duration::from_secs(1), String::new().
+FACTORY = re.compile(r"^(From[A-Z]\w*|Create\w*|New\w*|Parse|StartNew|of\w*|from\w*|now|parse|valueOf|empty|"
+                     r"new\w*|default|with_\w+|from_\w+)$")
+
 
 _MODS = re.compile(r"\b(mut|const|readonly|ref|out|in|dyn|impl|scoped|final|volatile|unsafe|params|this)\b|[&*]")
 
@@ -308,6 +339,54 @@ def delegate_arity(text: str | None) -> int | None:
     return None
 
 
+def _go_params(inner: str) -> list[str]:
+    """func(a, b int, c string) -> [int, int, string]; func(int, string) -> [int, string]."""
+    items = top_args(inner)
+    if not any(" " in i.strip() for i in items):
+        return items
+    out, pending = [], 0
+    for it in items:
+        it = it.strip()
+        if " " in it:
+            ty = it.split(" ", 1)[1].strip()
+            out += [ty] * (pending + 1)
+            pending = 0
+        else:
+            pending += 1
+    return out + ["any"] * pending
+
+
+def delegate_params(text: str | None) -> list[str] | None:
+    """The parameter types a function type passes to its lambda: Func<A, B, R> -> [A, B], Action<A> -> [A],
+    Callable[[A], R] -> [A], (a: A) => R -> [A], Fn(A) -> R -> [A], func(a A) R -> [A]."""
+    t = clean(text) or ""
+    s = split(t)
+    if s and s[0] in ("Box", "Rc", "Arc") and s[1]:
+        t = clean(s[1][0]) or ""
+    t = re.sub(r"^(dyn|impl)\s+", "", t)
+    m = re.match(r"^(?:System\.)?(Func|Action)\s*(?:<(.*)>)?$", t)
+    if m:
+        args = top_args(m.group(2)) if m.group(2) else []
+        return args[:-1] if m.group(1) == "Func" else args
+    m = re.match(r"^(?:typing\.|collections\.abc\.)?Callable\[\s*\[(.*?)\]\s*,", t)
+    if m:
+        return top_args(m.group(1))
+    m = re.match(r"^\((.*?)\)\s*=>", t)
+    if m:
+        out = []
+        for a in top_args(m.group(1)):
+            _, _, ty = a.partition(":")
+            out.append(clean(ty) or "any")
+        return out
+    m = re.match(r"^(?:Fn|FnMut|FnOnce|fn)\s*\((.*?)\)", t)
+    if m:
+        return top_args(m.group(1))
+    m = re.match(r"^func\s*\((.*?)\)", t)
+    if m:
+        return _go_params(m.group(1))
+    return None
+
+
 def delegate_gives_value(text: str | None):
     """What a function type wants its lambda to give back: True (a value: Func<…, int>, Func<…, ValueTask<T>>),
     False (a bare Task: Func<…, ValueTask>), "void" (nothing: Action), or None when the text is not one."""
@@ -368,6 +447,44 @@ def family(t: str | None) -> str | None:
     return None
 
 
+# Per type argument: o (out: a Derived fits where a Base is wanted), i (in: the reverse), n (exactly the same).
+VARIANCE = {
+    "csharp": {"IEnumerable": "o", "IEnumerator": "o", "IAsyncEnumerable": "o", "IAsyncEnumerator": "o",
+               "IReadOnlyList": "o", "IReadOnlyCollection": "o", "IQueryable": "o", "IOrderedEnumerable": "o",
+               "IObservable": "o", "IGrouping": "oo", "IComparer": "i", "IEqualityComparer": "i", "IComparable": "i",
+               "IObserver": "i", "IProgress": "i", "Predicate": "i", "Comparison": "i", "Converter": "io",
+               "List": "n", "IList": "n", "ICollection": "n", "Dictionary": "nn", "IDictionary": "nn",
+               "IReadOnlyDictionary": "no", "HashSet": "n", "ISet": "n", "Queue": "n", "Stack": "n", "Task": "n",
+               "ValueTask": "n", "Span": "n", "Memory": "n", "ReadOnlySpan": "n", "ImmutableArray": "n",
+               "ImmutableList": "n", "Lazy": "n", "Nullable": "n", "KeyValuePair": "nn"},
+    "python": {"list": "n", "List": "n", "dict": "nn", "Dict": "nn", "set": "n", "Set": "n", "MutableSequence": "n",
+               "MutableMapping": "nn", "MutableSet": "n", "deque": "n", "Deque": "n", "DefaultDict": "nn",
+               "defaultdict": "nn", "OrderedDict": "nn", "Sequence": "o", "Iterable": "o", "Iterator": "o",
+               "Collection": "o", "AbstractSet": "o", "frozenset": "o", "FrozenSet": "o", "Reversible": "o",
+               "Container": "o", "Mapping": "no", "Awaitable": "o", "AsyncIterable": "o", "AsyncIterator": "o",
+               "type": "o", "Type": "o"},
+}
+# Library collections and the interfaces they implement, with the same type arguments.
+LIB_BASES = {
+    "csharp": {"List": {"IList", "ICollection", "IEnumerable", "IReadOnlyList", "IReadOnlyCollection"},
+               "HashSet": {"ISet", "ICollection", "IEnumerable", "IReadOnlyCollection", "IReadOnlySet"},
+               "Dictionary": {"IDictionary", "IReadOnlyDictionary"}, "ImmutableArray": {"IEnumerable", "IReadOnlyList"},
+               "IList": {"ICollection", "IEnumerable"}, "ICollection": {"IEnumerable"},
+               "IReadOnlyList": {"IReadOnlyCollection", "IEnumerable"}, "IReadOnlyCollection": {"IEnumerable"},
+               "Queue": {"IEnumerable", "IReadOnlyCollection"}, "Stack": {"IEnumerable", "IReadOnlyCollection"}},
+    "java": {"ArrayList": {"List", "Collection", "Iterable", "AbstractList"}, "LinkedList": {"List", "Deque", "Collection", "Iterable"},
+             "List": {"Collection", "Iterable"}, "Set": {"Collection", "Iterable"}, "HashSet": {"Set", "Collection", "Iterable"},
+             "TreeSet": {"SortedSet", "NavigableSet", "Set", "Collection", "Iterable"}, "Collection": {"Iterable"},
+             "HashMap": {"Map"}, "TreeMap": {"Map", "SortedMap", "NavigableMap"}, "LinkedHashMap": {"Map", "HashMap"}},
+    "python": {"list": {"Sequence", "MutableSequence", "Iterable", "Collection", "Reversible", "List"},
+               "List": {"Sequence", "MutableSequence", "Iterable", "Collection", "list"},
+               "tuple": {"Sequence", "Iterable", "Collection"}, "dict": {"Mapping", "MutableMapping", "Dict"},
+               "Dict": {"Mapping", "MutableMapping", "dict"}, "set": {"AbstractSet", "MutableSet", "Iterable", "Collection", "Set"},
+               "frozenset": {"AbstractSet", "Iterable", "Collection"}, "Sequence": {"Iterable", "Collection", "Reversible"},
+               "MutableSequence": {"Sequence", "Iterable", "Collection"}, "Mapping": {"Collection", "Iterable"}},
+}
+
+
 @dataclass
 class Ctx:
     """What a compatibility check needs to know about the repo and the method being called."""
@@ -376,12 +493,19 @@ class Ctx:
     ancestors: Callable[[str], set] = lambda t: set()
     tparams: dict = field(default_factory=dict)  # the method's and its class's type parameters -> bound text
     alias: Callable[[str], str | None] = lambda t: None  # a named function type -> its text
+    variance: Callable[[str], str | None] = lambda t: None  # a repo class's declared variance: "o", "in", ...
+    sources: Callable[[str], set] = lambda t: set()  # C# implicit operators: class -> types that convert to it
+    solo: dict = field(default_factory=dict)  # parameter name -> type parameters only that argument can fill in
 
     @property
     def nominal(self) -> bool:
         # TypeScript and Go check shapes, not names, and Rust converts with traits: a different class
         # name there is not proof of a mismatch.
         return self.lang in ("java", "csharp", "python")
+
+    def bare(self) -> "Ctx":
+        """The same repo knowledge, without the called method's type parameters (for checking bounds)."""
+        return Ctx(self.lang, self.classes, self.ancestors, {}, self.alias, self.variance, self.sources)
 
     def expand(self, text: str) -> str:
         name = (split(text) or ("", []))[0]
@@ -392,11 +516,69 @@ def _is_null(t: str) -> bool:
     return t in NULLS
 
 
+def _variances(outer: str, n: int, ctx: Ctx) -> list[str | None]:
+    """How each type argument of `outer` may differ: o, i, n (see VARIANCE), or None when unknown."""
+    lang = _FAMILY.get(ctx.lang, ctx.lang)
+    if outer in ("Func", "Callable") and lang in ("csharp", "python"):
+        return ["i"] * (n - 1) + ["o"] if n else []
+    if outer == "Action" and lang == "csharp":
+        return ["i"] * n
+    if outer in ("tuple", "Tuple") and lang == "python":
+        return ["o"] * n
+    declared = ctx.variance(f"{outer}`{n}" if lang == "csharp" else outer) or ctx.variance(outer)
+    if declared:
+        return list(declared)[:n] + [None] * (n - len(declared))
+    if lang == "java":
+        return ["n"] * n  # Java generics never vary; wildcards say how a parameter may
+    table = VARIANCE.get(lang, {}).get(outer)
+    if table:
+        return (list(table) + [table[-1]] * n)[:n]
+    if (outer in ctx.classes or f"{outer}`{n}" in ctx.classes) and lang in ("csharp", "python"):
+        return ["n"] * n  # a repo class that declares no variance
+    return [None] * n
+
+
+def _same(a: str, b: str) -> bool:
+    sa, sb = split(a), split(b)
+    if sa is None or sb is None:
+        return clean(a) == clean(b)
+    return sa[0] == sb[0] and len(sa[1]) == len(sb[1]) and all(_same(x, y) for x, y in zip(sa[1], sb[1]))
+
+
+def _arg_verdict(a: str, p: str, v: str | None, ctx: Ctx, depth: int) -> bool | None:
+    """One type argument: a (the argument's) against p (the parameter's), with variance v."""
+    p = clean(p) or ""
+    if p in ctx.tparams:
+        bound = ctx.tparams[p]
+        if bound:
+            r = compat_type(a, bound, ctx.bare(), depth + 1)
+            return False if r is False else True
+        return True
+    if p == "?":
+        return True
+    m = re.match(r"^\?\s+(extends|super)\s+(.+)$", p)
+    if m:  # Java wildcards
+        return compat_type(a, m.group(2), ctx, depth + 1) if m.group(1) == "extends" else \
+            compat_type(m.group(2), a, ctx, depth + 1)
+    if _same(a, p):
+        return True
+    if v == "o":
+        return compat_type(a, p, ctx, depth + 1)
+    if v == "i":
+        return compat_type(p, a, ctx, depth + 1)
+    if v == "n":
+        r = compat_type(a, p, ctx, depth + 1)
+        if r is True and ctx.nominal:
+            return False  # List<Derived> is not a List<Base>
+        return r
+    return None
+
+
 def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) -> bool | None:
     """Can a value of type `arg` go into a parameter of type `param`? True, False, or None when the text
-    cannot tell (generics without bounds, conversions, types from outside the repo)."""
+    cannot tell (unbounded generics, types from outside the repo, structural languages)."""
     a, p = clean(arg), clean(param)
-    if not a or not p or depth > 4:
+    if not a or not p or depth > 5:
         return None
     pu = union(p)
     if pu and len(pu) > 1:
@@ -422,12 +604,19 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
         return None
     if po in ctx.tparams and not pargs:  # a type parameter: anything within its bound
         bound = ctx.tparams[po]
-        if bound and depth < 3:
-            v = compat_type(a, bound, Ctx(ctx.lang, ctx.classes, ctx.ancestors, {}, ctx.alias), depth + 1)
+        if bound and depth < 4:
+            v = compat_type(a, bound, ctx.bare(), depth + 1)
             return False if v is False else None
         return None
+    # A C# implicit operator turns the argument into the parameter's type.
+    an = f"{ao}`{len(aargs)}" if ctx.lang == "csharp" and aargs else ao
+    pn0 = f"{po}`{len(pargs)}" if ctx.lang == "csharp" and pargs else po
+    for source in ctx.sources(pn0) | ctx.sources(po):
+        if _same(source, a) or (depth < 3 and compat_type(a, source, ctx.bare(), depth + 2) is True):
+            return True
     if po in NULLABLE and len(pargs) == 1 and ctx.lang in ("python", "csharp", "typescript", "tsx"):
-        return compat_type(a, pargs[0], ctx, depth + 1) if ao != po else compat_type(aargs[0] if aargs else None, pargs[0], ctx, depth + 1)
+        return compat_type(a, pargs[0], ctx, depth + 1) if ao != po else \
+            compat_type(aargs[0] if aargs else None, pargs[0], ctx, depth + 1)
     pfam, afam = family(po), family(ao)
     if pfam or afam:
         if pfam and afam:
@@ -436,23 +625,33 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
             return pfam == afam
         other = po if afam else ao
         return False if other in ctx.classes and not pargs and not aargs else None
+    if po == "[]" and ao == "[]" and pargs and aargs:  # arrays: covariant in C# and Java, not in Go or Rust
+        v = {"csharp": "o", "java": "o", "go": "n", "rust": "n"}.get(ctx.lang)
+        return _arg_verdict(aargs[0], pargs[0], v, ctx, depth)
+    if po in ("[]", "map", "func", "()") or ao in ("[]", "map", "func", "()"):
+        return None
     if po == ao:
         if len(pargs) != len(aargs):
+            if ctx.lang == "csharp" and po in ("ValueTask", "Task") and (bool(pargs) != bool(aargs)):
+                # Task<T> is a Task, but a bare Task is not a Task<T>; ValueTask and ValueTask<T> are unrelated.
+                return True if po == "Task" and aargs and not pargs else False
             if not pargs or not aargs:
-                return None  # Task<int> is a Task; a raw List takes any List
+                return None  # a raw List takes any List
             return False if ctx.lang == "csharp" and po in ctx.classes else None
-        verdicts = [compat_type(x, y, ctx, depth + 1) for x, y in zip(aargs, pargs)]
-        # List<Order> for List<Repo> is wrong, but List<Derived> for IEnumerable<Base> is fine:
-        # variance rules are not worth guessing, so a mismatch inside says nothing.
-        return None if False in verdicts else True
-    # Different outer names.
-    an = f"{ao}`{len(aargs)}" if ctx.lang == "csharp" and aargs else ao
+        if not pargs:
+            return True
+        verdicts = [_arg_verdict(x, y, v, ctx, depth) for x, y, v in zip(aargs, pargs, _variances(po, len(pargs), ctx))]
+        if False in verdicts:
+            return False
+        return None if None in verdicts else True
+    # Different outer names: a base class, or a library collection's interface (List<T> is an IEnumerable<T>).
     pn = f"{po}`{len(pargs)}" if ctx.lang == "csharp" and pargs else po
     anc = ctx.ancestors(an) | ctx.ancestors(ao)
     if pn in anc or po in anc:
         return True
-    if ao in ("[]", "map", "func", "()") or po in ("[]", "map", "func", "()"):
-        return None
+    lib = LIB_BASES.get(_FAMILY.get(ctx.lang, ""), {}).get(ao, set())
+    if po in lib and len(pargs) == len(aargs):
+        return compat_type(f"{po}<{', '.join(aargs)}>", p, ctx, depth + 1) if pargs else True
     a_cls = an in ctx.classes or ao in ctx.classes
     p_cls = pn in ctx.classes or po in ctx.classes
     if a_cls and p_cls and ctx.nominal:
@@ -462,8 +661,9 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
     return None
 
 
-def compat_lit(kind: str, param: str | None, ctx: Ctx) -> bool | None:
-    """A literal (text, number, bool, null) for a parameter of this type."""
+def compat_lit(kind: str, param: str | None, ctx: Ctx, sub: str | None = None) -> bool | None:
+    """A literal (text, number, bool, null) for a parameter of this type. `sub` is "float" for 1.5,
+    which an integer parameter does not take."""
     p = clean(param)
     if not p:
         return None
@@ -474,7 +674,7 @@ def compat_lit(kind: str, param: str | None, ctx: Ctx) -> bool | None:
         if ctx.lang == "csharp" and p.endswith("?"):
             pu = [p[:-1]]
         else:
-            vs = [compat_lit(kind, m, ctx) for m in pu if not _is_null(m)]
+            vs = [compat_lit(kind, m, ctx, sub) for m in pu if not _is_null(m)]
             if True in vs:
                 return True
             return False if vs and all(v is False for v in vs) else None
@@ -487,26 +687,35 @@ def compat_lit(kind: str, param: str | None, ctx: Ctx) -> bool | None:
     if po in ctx.tparams and not pargs:
         bound = ctx.tparams[po]
         if bound:
-            v = compat_lit(kind, bound, Ctx(ctx.lang, ctx.classes, ctx.ancestors, {}, ctx.alias))
+            v = compat_lit(kind, bound, ctx.bare(), sub)
             return False if v is False else None
         return None
     if po in NULLABLE and len(pargs) == 1:
-        return compat_lit(kind, pargs[0], ctx)
+        return compat_lit(kind, pargs[0], ctx, sub)
     pfam = family(po)
     if pfam:
+        if kind == "number" and sub == "float" and po in INT_T and ctx.lang in ("csharp", "java", "rust", "go", "python"):
+            return False  # 1.5 does not go into an int without a cast
         return kind == pfam or (ctx.lang == "python" and kind == "bool" and pfam == "number")
     if po in ctx.tparams or po in ANY_T:
         return None
+    srcs = ctx.sources(po)
+    if any(family(type_name(x, None, ctx.lang)) == kind for x in srcs):
+        return True  # implicit operator Money(decimal d) takes a number
     return False if (po in ctx.classes and not pargs) else None
 
 
-def compat_lambda(n_params: int, gives_value: bool | None, param: str | None, ctx: Ctx) -> bool | None:
+def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: str | None = None,
+                  is_async: bool = False, solo: set | None = None) -> bool | None:
+    """A lambda with n parameters for a function-typed parameter. `gives_value` is what it hands back
+    (True, False for a bare Task, "void", "default" for only `return default`, or None); `ret` the type of
+    what it returns, when known."""
     p = clean(param)
     if not p:
         return None
     pu = union(p)
     if pu and len(pu) > 1:
-        vs = [compat_lambda(n_params, gives_value, m, ctx) for m in pu if not _is_null(m)]
+        vs = [compat_lambda(n_params, gives_value, m, ctx, ret, is_async, solo) for m in pu if not _is_null(m)]
         if True in vs:
             return True
         return False if vs and all(v is False for v in vs) else None
@@ -514,10 +723,30 @@ def compat_lambda(n_params: int, gives_value: bool | None, param: str | None, ct
     n = delegate_arity(p)
     if n is not None and n != n_params:
         return False
+    if ctx.lang != "csharp":
+        return True if n is not None else None
     wants = delegate_gives_value(p)
-    # Only C# picks overloads by what a lambda returns; TypeScript's `=> void` takes anything.
-    if ctx.lang == "csharp" and gives_value is not None and wants is not None and gives_value != wants:
-        open_result = delegate_return(p) in ctx.tparams  # Func<…, TResult>: TResult could be a Task too
+    dret = delegate_return(p)
+    if gives_value == "default":
+        # `return default` gives the compiler nothing to infer TResult from: Func<…, ValueTask<TResult>>
+        # with a TResult of the method's own cannot take it.
+        if dret and mentions(dret, solo or set()):
+            return False
+        gives_value = None
+    if ret and dret and wants is not None:
+        want = dret
+        if is_async:  # an async lambda returning X is a Task<X>
+            sw = split(dret)
+            want = sw[1][0] if sw and sw[0] in ("Task", "ValueTask") and sw[1] else ("void" if sw and sw[0] in ("Task", "ValueTask") else dret)
+        if want == "void":
+            return False
+        v = compat_type(ret, want, ctx)
+        if v is False:
+            return False
+        if v is True:
+            return True
+    if gives_value is not None and wants is not None and gives_value != wants:
+        open_result = dret in ctx.tparams  # Func<…, TResult>: TResult could be a Task too
         async_for_action = gives_value is False and wants == "void"  # async void: allowed, never preferred
         if not open_result and not async_for_action:
             return False
