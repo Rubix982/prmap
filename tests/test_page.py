@@ -75,19 +75,36 @@ setTimeout(() => {
   try {
     out.boxes = qa(".box").length;
     out.wires = qa(".wires.base path").length;
+    const shown = () => qa(".box").filter(b => b.offsetParent !== null).length;
+    out.shownBefore = shown();
     qa(".chip")[0].click();
     out.wiresAfterFilter = qa(".wires.base path").length;
+    out.shownAfterFilter = shown();
+    out.hiddenButShown = qa(".box").filter(b => b.hidden && b.offsetParent !== null).length;
     qa(".chip")[0].click();
     document.querySelector('.box[data-id="b1"]').click();
     out.selected = document.querySelector(".pname").textContent;
     out.hotIn = qa(".wires.top .hot-in").length;
     out.hotOut = qa(".wires.top .hot-out").length;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "f" }));
+    out.isolatedShown = shown();
+    out.bannerShown = document.getElementById("isolated").offsetParent !== null;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.afterIsolateEsc = shown();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     out.backToOverview = !!document.querySelector(".howto");
+    out.bannerHidden = document.getElementById("isolated").offsetParent === null;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "0" }));
+    out.zoomLabel = document.querySelector(".zoombar .pct").textContent;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__copied = t; } } });
+    [...document.querySelectorAll(".act")].find(b => b.textContent.startsWith("Copy")).click();
     out.injectedNodes = qa("img").length;
   } catch (e) { out.error = String(e); }
-  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out);
-  document.body.append(pre);
+  setTimeout(() => {
+    out.copied = window.__copied || "";
+    const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out);
+    document.body.append(pre);
+  }, 300);
 }, 1200);
 """
 
@@ -119,6 +136,14 @@ def test_page_draws_and_responds(demo_model, tmp_path):
     assert out["selected"] == "OrderService.create_order"
     assert (out["hotIn"], out["hotOut"]) == (4, 4)
     assert out["backToOverview"]
+    # What is on screen, not just the hidden flag (a CSS display rule once overrode it).
+    assert out["shownBefore"] == len(demo_model["boxes"])
+    assert out["shownAfterFilter"] < out["shownBefore"]
+    assert out["hiddenButShown"] == 0
+    assert out["bannerShown"] and out["bannerHidden"]
+    assert out["isolatedShown"] < out["shownBefore"] and out["afterIsolateEsc"] == out["shownBefore"]
+    assert out["zoomLabel"].endswith("%")
+    assert "Worth a look" in out["copied"] and "legacy_lookup" in out["copied"]
 
 
 def test_hostile_text_is_shown_not_run(demo_model, tmp_path):

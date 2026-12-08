@@ -35,6 +35,18 @@ class Def:
     text: str
     signature: str
     calls: list[Call] = field(default_factory=list)
+    call_code: dict[int, str] = field(default_factory=dict)  # line -> code, for top-level calls
+
+    def code_at(self, line: int) -> str:
+        """The source line a call sits on, trimmed."""
+        if self.kind == "module":
+            text = self.call_code.get(line, "")
+        else:
+            lines = self.text.split("\n")
+            i = line - self.start
+            text = lines[i] if 0 <= i < len(lines) else ""
+        text = text.strip()
+        return text if len(text) <= 160 else text[:159] + "…"
 
     @property
     def key(self) -> str:
@@ -194,7 +206,7 @@ class Extractor:
             info = self.def_info(node, scope[-1] if scope else None)
             if info is not None:
                 name, container, kind, span, sig, recv_var = info
-                qual = (f"{container} › {name}" if kind == "test" else f"{container}.{name}") if container else name
+                qual = (f"{container} › {name}" if kind in ("test", "callback") else f"{container}.{name}") if container else name
                 d = Def(
                     self.path, self.lang, self.family, name, container, qual, kind,
                     span.start_point.row + 1, span.end_point.row + 1,
@@ -206,7 +218,12 @@ class Extractor:
                 return
 
         target = current or self.module
-        target.calls.extend(self.call_info(node, target, recv))
+        found = self.call_info(node, target, recv)
+        if found:
+            target.calls.extend(found)
+            if current is None:
+                for c in found:
+                    self.module.call_code.setdefault(c.line, self.lines[c.line - 1] if c.line <= len(self.lines) else "")
         for child in node.children:
             self._walk(child, scope, current, recv)
 
@@ -221,6 +238,17 @@ class PythonExtractor(Extractor):
         return None
 
     def def_info(self, node, container):
+        if node.type == "assignment":
+            # compute_tax = tax_for: an alias, so calls to the old name still have somewhere to go.
+            left, right = _field(node, "left"), _field(node, "right")
+            if left is not None and right is not None and left.type == "identifier" \
+                    and right.type in ("identifier", "attribute") and node.parent is not None \
+                    and node.parent.type == "expression_statement":
+                name = _text(left)
+                if name.isupper():  # LIMIT = DEFAULT_LIMIT is a constant, not an alias
+                    return None
+                return name, container, "alias", node.parent, f"{name} = {_text(right)}", None
+            return None
         if node.type != "function_definition":
             return None
         name = _text(_field(node, "name"))
@@ -331,12 +359,33 @@ class JSExtractor(Extractor):
             if value is not None and value.type in JS_FUNC_VALUES and n is not None and n.type == "identifier":
                 name = _text(n)
                 return name, container, "function", self._span(node), name + self._params(value), None
+            # export const createMiddleware = defineMiddleware: still a definition callers can reach.
+            if value is not None and value.type in ("identifier", "member_expression") and n is not None \
+                    and n.type == "identifier":
+                name = _text(n)
+                return name, container, "alias", self._span(node), f"{name} = {_text(value)}", None
+            # const deny = defineMiddleware(async (c, next) => …), export const Row = memo(() => …)
+            if value is not None and value.type == "call_expression" and n is not None and n.type == "identifier":
+                fn = self._function_arg(value)
+                if fn is not None:
+                    name = _text(n)
+                    return name, container, "function", self._span(node), name + self._params(fn), None
+        if t in JS_FUNC_VALUES and node.parent is not None and node.parent.type == "arguments":
+            # app.get('/me/:id', (c) => …) at top level: name it by the call that receives it.
+            call = node.parent.parent
+            if call is not None and call.type == "call_expression" and \
+                    _test_call(call, TEST_GROUP) is None and _test_call(call, TEST_CASE) is None:
+                name = self._callback_name(call)
+                return name, container, "callback", node, name + self._params(node), None
         if t in ("public_field_definition", "field_definition"):
             value = _field(node, "value")
             n = _field(node, "name") or _field(node, "property")
             if value is not None and value.type in JS_FUNC_VALUES and n is not None:
                 name = _text(n)
                 return name, container, "method", node, name + self._params(value), None
+            if value is not None and value.type == "member_expression" and n is not None and container:
+                name = _text(n)
+                return name, container, "alias", node, f"{name} = {_text(value)}", None
         if t == "pair":
             value = _field(node, "value")
             n = _field(node, "key")
@@ -364,6 +413,24 @@ class JSExtractor(Extractor):
                 changed = True
             prev = i
         return out if changed else None
+
+    @staticmethod
+    def _function_arg(call: ts.Node) -> ts.Node | None:
+        args = _field(call, "arguments")
+        if args is None:
+            return None
+        return next((a for a in args.named_children if a.type in JS_FUNC_VALUES), None)
+
+    @staticmethod
+    def _callback_name(call: ts.Node) -> str:
+        callee = re.sub(r"\s+", "", _text(_field(call, "function")))
+        if len(callee) > 36:
+            callee = "…" + callee[-35:]
+        args = _field(call, "arguments")
+        first = args.named_children[0] if args is not None and args.named_children else None
+        if first is not None and first.type == "string":
+            return f"{callee}({_text(first)})"
+        return f"{callee}(…)"
 
     @staticmethod
     def _params(fn: ts.Node) -> str:
@@ -548,6 +615,93 @@ class RustExtractor(Extractor):
                 return [Call(name, "self", None, line)]
             return [Call(name, "other", _strip_generics(path.split("::")[-1]) or None, line)]
         return []
+
+
+# ---------------------------------------------------------------- syntax colouring
+
+WHOLE = {  # nodes coloured as one span, without looking inside
+    "comment": "cm", "line_comment": "cm", "block_comment": "cm",
+    "string": "st", "template_string": "st", "interpreted_string_literal": "st", "raw_string_literal": "st",
+    "string_literal": "st", "char_literal": "st", "character_literal": "st", "rune_literal": "st",
+    "text_block": "st", "regex": "st", "concatenated_string": "st",
+}
+LEAF = {
+    "integer": "nu", "float": "nu", "number": "nu", "int_literal": "nu", "float_literal": "nu",
+    "imaginary_literal": "nu", "integer_literal": "nu", "decimal_integer_literal": "nu",
+    "decimal_floating_point_literal": "nu", "hex_integer_literal": "nu",
+    "true": "nu", "false": "nu", "none": "nu", "null": "nu", "undefined": "nu", "nil": "nu",
+    "null_literal": "nu", "boolean_literal": "nu", "iota": "nu",
+    "type_identifier": "ty", "primitive_type": "ty", "predefined_type": "ty",
+    "self": "kw", "this": "kw", "super": "kw",
+}
+DEF_PARENTS = {"function_definition", "function_declaration", "method_definition", "method_declaration",
+               "function_item", "constructor_declaration", "generator_function_declaration", "class_definition",
+               "class_declaration"}
+CALLS = {"call", "call_expression", "method_invocation"}
+MEMBERS = {"attribute", "member_expression", "selector_expression", "field_expression"}
+
+
+def _leaf_class(node: ts.Node) -> str | None:
+    t = node.type
+    if t in LEAF:
+        return LEAF[t]
+    if not node.is_named:
+        return "kw" if t.isalpha() and len(t) > 1 else None
+    if t in ("identifier", "property_identifier", "field_identifier", "private_property_identifier"):
+        parent = node.parent
+        if parent is None:
+            return None
+        if node.text in (b"self", b"cls"):
+            return "kw"
+        if parent.type in DEF_PARENTS and parent.child_by_field_name("name") == node:
+            return "fn"
+        if parent.type in CALLS and parent.child_by_field_name("function") == node:
+            return "fn"
+        if parent.type == "method_invocation" and parent.child_by_field_name("name") == node:
+            return "fn"
+        if parent.type in MEMBERS and parent.children and parent.children[-1] == node and \
+                parent.parent is not None and parent.parent.type in CALLS and \
+                parent.parent.child_by_field_name("function") == parent:
+            return "fn"
+    return None
+
+
+def highlight(path: str, src: bytes) -> dict[int, list[list]]:
+    """Colour classes for each line: {line: [[start, end, class], ...]}, columns in characters."""
+    lang = lang_for(path)
+    if lang is None:
+        return {}
+    tree = parser(lang).parse(src)
+    raw = src.split(b"\n")
+    out: dict[int, list[list]] = {}
+
+    def col(row: int, byte: int) -> int:
+        line = raw[row] if row < len(raw) else b""
+        return byte if line.isascii() else len(line[:byte].decode("utf-8", "replace"))
+
+    def emit(node: ts.Node, cls: str):
+        (r0, c0), (r1, c1) = node.start_point, node.end_point
+        for r in range(r0, r1 + 1):
+            a = c0 if r == r0 else 0
+            b = c1 if r == r1 else len(raw[r]) if r < len(raw) else 0
+            if b > a:
+                out.setdefault(r + 1, []).append([col(r, a), col(r, b), cls])
+
+    stack = [tree.root_node]
+    while stack:
+        n = stack.pop()
+        if n.type in WHOLE:
+            emit(n, WHOLE[n.type])
+            continue
+        if n.child_count == 0:
+            cls = _leaf_class(n)
+            if cls:
+                emit(n, cls)
+            continue
+        stack.extend(n.children)
+    for spans in out.values():
+        spans.sort()
+    return out
 
 
 BLOCK_START = re.compile(

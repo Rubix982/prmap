@@ -126,3 +126,43 @@ def test_open_pr_uses_the_live_base(tmp_path):
     clone, base_oid, _ = _remote_with_pr(tmp_path, merged=False)
     base, _ = gitio.fetch_pr_refs(clone, _pr("main", "0" * 40, ""))
     assert gitio.rev_parse(clone, base) == base_oid
+
+
+def test_a_function_turned_into_an_alias_is_not_removed(tmp_path):
+    # hono v5: `export const createMiddleware = defineMiddleware` replaced a function, and the
+    # 58 calls to it were reported as calls to a removed function.
+    base = {"src/mw.ts": "export const createMiddleware = (m: M) => m\n",
+            "src/app.ts": "import { createMiddleware } from './mw'\nexport function setup() {\n  return createMiddleware(log)\n}\n"}
+    head = dict(base, **{"src/mw.ts": "export const defineMiddleware = (m: M) => m\nexport const createMiddleware = defineMiddleware\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert not [h for h in m["hints"] if "removed" in h["text"]]
+    alias = box(m, "createMiddleware")
+    assert alias["status"] == "modified" and alias["kind"] == "alias"
+    assert [c["name"] for c in alias["callers"]] == ["setup"]
+
+
+def test_python_aliases_resolve_too(tmp_path):
+    base = {"a.py": "def compute_tax(x):\n    return x\n", "b.py": "from a import compute_tax\n\n\ndef run():\n    return compute_tax(1)\n"}
+    head = dict(base, **{"a.py": "def tax_for(x):\n    return x * 2\n\n\ncompute_tax = tax_for\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert not [h for h in m["hints"] if "removed" in h["text"]]
+
+
+def test_a_local_with_the_name_of_a_removed_function_is_not_a_caller(tmp_path):
+    # hono v5 removed a private `log` from the logger; tests have their own `const log = vi.fn()`.
+    base = {"src/logger.ts": "function log(s: string) {\n  return s\n}\nexport const logger = () => log('x')\n",
+            "src/ssg.test.ts": "it('logs', () => {\n  const log = vi.fn()\n  log(1)\n})\n"}
+    head = dict(base, **{"src/logger.ts": "export const logger = () => console.info('x')\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert box(m, "log", "deleted")["callers"] == []
+    assert not [h for h in m["hints"] if "removed" in h["text"]]
+
+
+def test_an_import_of_a_removed_function_is_still_a_caller(tmp_path):
+    # hono v5 removed getQueryStrings, and benchmarks/query-param still imports it.
+    base = {"src/url.ts": "export const getQueryStrings = (u: string) => u\nexport const keep = 1\n",
+            "bench/bench.ts": "import { getQueryStrings } from '../src/url'\nexport function run(u: string) {\n  return getQueryStrings(u)\n}\n"}
+    head = dict(base, **{"src/url.ts": "export const keep = 1\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert [c["name"] for c in box(m, "getQueryStrings", "deleted")["callers"]] == ["run"]
+    assert m["hints"][0]["level"] == "danger"

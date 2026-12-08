@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import gitio
-from .langs import CONSTRUCTOR_NAMES, Call, Def, extract, extract_with_health, lang_for
+from .langs import CONSTRUCTOR_NAMES, Call, Def, extract, extract_with_health, highlight, lang_for
 
 SKIP_DIRS = {
     "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
@@ -192,10 +192,46 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     return []
 
 
+def imports_name(text: str, name: str, family: str) -> bool:
+    """Does this file import `name`? Evidence that a call refers to that definition and not to
+    a local with the same name (hono's tests have `const log = vi.fn()`; hono removed a private `log`)."""
+    n = re.escape(name)
+    if family == "js":
+        pats = [rf"\bimport\s+(type\s+)?\{{[^}}]*\b{n}\b[^}}]*\}}",   # import { a, name } from
+                rf"\bimport\s+{n}\b",                                 # import name from
+                rf"\{{[^}}]*\b{n}\b[^}}]*\}}\s*=\s*require\(",           # const { name } = require(
+                rf"\b(const|let|var)\s+{n}\s*=\s*require\("]
+    elif family == "python":
+        pats = [rf"^\s*from\s+[\w.]+\s+import\s+[^\n(]*\b{n}\b",
+                rf"^\s*from\s+[\w.]+\s+import\s*\([^)]*\b{n}\b[^)]*\)",
+                rf"^\s*import\s+[^\n]*\b{n}\b"]
+    elif family == "java":
+        pats = [rf"^\s*import\s+static\s+[\w.]+\.{n}\s*;"]
+    elif family == "rust":
+        pats = [rf"^\s*use\s+[^;]*\b{n}\b[^;]*;"]
+    else:
+        return False
+    return any(re.search(p, text, re.M) for p in pats)
+
+
+def evidence_for_removed(caller: Def, call_hint: str | None, removed: Def, file_text: str) -> bool:
+    if caller.path == removed.path:
+        return True
+    if removed.container and call_hint == removed.container:
+        return True
+    if removed.family == "go":
+        same_pkg = posixpath.dirname(caller.path) == posixpath.dirname(removed.path)
+        return same_pkg or call_hint == posixpath.basename(posixpath.dirname(removed.path))
+    if call_hint and (call_hint == _stem(removed.path) or call_hint == posixpath.basename(posixpath.dirname(removed.path))):
+        return True
+    return imports_name(file_text, removed.name, removed.family)
+
+
 # ---------------------------------------------------------------- diffs
 
 
-def diff_rows(old: Def | None, new: Def | None) -> tuple[list, int, int]:
+def diff_rows(old: Def | None, new: Def | None, hl_old: dict | None = None,
+              hl_new: dict | None = None) -> tuple[list, int, int]:
     a = old.text.split("\n") if old else []
     b = new.text.split("\n") if new else []
     a0 = old.start if old else 0
@@ -222,6 +258,11 @@ def diff_rows(old: Def | None, new: Def | None) -> tuple[list, int, int]:
     if len(rows) > MAX_DIFF_ROWS:
         extra = len(rows) - MAX_DIFF_ROWS
         rows = rows[:MAX_DIFF_ROWS] + [["h", None, None, f"… {extra} more lines"]]
+    if hl_old is not None or hl_new is not None:
+        for r in rows:
+            kind, o, n = r[0], r[1], r[2]
+            spans = (hl_new or {}).get(n) if kind in ("a", "c") else (hl_old or {}).get(o) if kind == "d" else None
+            r.append(spans or [])
     return rows, plus, minus
 
 
@@ -397,11 +438,16 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     head_defs: dict[str, list[Def]] = {}
     old_defs: dict[str, list[Def]] = {}
     partly_read: list[str] = []  # files where some code could not be parsed, so methods may be missing
+    hl_head: dict[str, dict] = {}
+    hl_base: dict[str, dict] = {}
+    changed_new = {c.new_path for c in changes if c.new_path}
     with gitio.BlobReader(repo) as blobs:
         for p in head_paths:
             src = blobs.read(head_sha, p)
             if src is None or len(src) > MAX_FILE_BYTES:
                 continue
+            if p in changed_new:
+                hl_head[p] = highlight(p, src)
             try:
                 head_defs[p], health = extract_with_health(p, src)
                 if health == "partial":
@@ -414,6 +460,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 src = blobs.read(mb, c.old_path)
                 if src is not None and len(src) <= MAX_FILE_BYTES:
                     old_defs[c.old_path] = extract(c.old_path, src)
+                    hl_base[c.old_path] = highlight(c.old_path, src)
     log(f"parsed {len(head_defs)} source files in {time.time() - t0:.1f}s"
         + (f"; {len(partly_read)} only partly (methods there may be missing)" if partly_read else ""))
 
@@ -432,6 +479,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         new = {d.qual: d for d in head_defs.get(c.new_path or "", []) if d.kind != "module"}
         touched_here = 0
         for q, d in new.items():
+            # An alias is only worth a box when a real function became one.
+            if d.kind == "alias" and (q not in old or old[q].kind == "alias"):
+                continue
             if q not in old:
                 added.append(d)
                 touched_here += 1
@@ -439,7 +489,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 modified.append((old[q], d))
                 touched_here += 1
         for q, d in old.items():
-            if q not in new:
+            if q not in new and d.kind != "alias":
                 deleted.append(d)
                 touched_here += 1
         if touched_here == 0:
@@ -511,10 +561,30 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                         e["confidence"] = "sure"
                 if tbox is not None:
                     info = callers_of[tbox.id].setdefault(d.key, {
-                        "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind})
+                        "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind,
+                        "hint": call.hint})
                     if conf == "sure":
                         info["confidence"] = "sure"
                     caller_defs[d.key] = d
+
+    # A call only reaches a removed definition with evidence (same file, an import, a qualifier):
+    # otherwise "removed but still called" fires on every local that happens to share the name.
+    removed_ids = {b.id: b for b in boxes.values() if b.status == "deleted"}
+    need = {c["def"].path for tid in removed_ids for c in callers_of.get(tid, {}).values()}
+    texts: dict[str, str] = {}
+    if need:
+        with gitio.BlobReader(repo) as blobs:
+            for path in need:
+                raw = blobs.read(head_sha, path)
+                texts[path] = raw.decode("utf-8", "replace") if raw else ""
+    for tid, rb in removed_ids.items():
+        callers = callers_of.get(tid, {})
+        for key in [k for k, c in callers.items()
+                    if not evidence_for_removed(c["def"], c.get("hint"), rb.d, texts.get(c["def"].path, ""))]:
+            dropped = callers.pop(key)
+            src = dropped["box"]
+            if src is not None:
+                src.callees.pop("old:" + rb.d.key, None)
 
     # Calls a changed method gained or lost, by name.
     for b in boxes.values():
@@ -583,8 +653,11 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         d = b.d
         rows, plus, minus = ([], 0, 0)
         if b.status in ("added", "modified", "deleted"):
-            rows, plus, minus = diff_rows(b.old if b.status != "added" else None,
-                                          d if b.status != "deleted" else None)
+            old_d = b.old if b.status != "added" else None
+            new_d = d if b.status != "deleted" else None
+            rows, plus, minus = diff_rows(old_d, new_d,
+                                          hl_base.get(old_d.path) if old_d else None,
+                                          hl_head.get(new_d.path) if new_d else None)
         sig_changed = bool(b.status == "modified" and b.old is not None and
                            re.sub(r"\s+", "", _params(b.old)) != re.sub(r"\s+", "", _params(d)))
         callers = []
@@ -594,6 +667,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 "id": cb.id if cb else None, "name": c["def"].qual, "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
                 "touched": bool(cb and cb.status != "context"), "test": is_test_path(c["def"].path),
+                "code": c["def"].code_at(c["line"]),
             })
         callees = []
         if b.status != "context":
@@ -605,6 +679,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                     "touched": bool(cb and cb.status != "context"),
                     "new": c["def"].name in b.gained,
                     "removed_target": bool(cb and cb.status == "deleted"),
+                    "call_line": c["line"], "code": d.code_at(c["line"]),
                 })
         out_boxes.append({
             "id": b.id, "name": d.name, "qual": d.qual, "container": d.container, "kind": d.kind,

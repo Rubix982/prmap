@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tNBUSGYrjNvWTACgy4xNRR0tegy3Xm9fJ31nVmP3Uwc='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ez90CAP84JPVMG2ByxkmrgOLW14jk7g8o1fYcvdNHlY='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Rate limit checkout and make order creation idempotent</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,8 +26,91 @@
   --mono: "Spline Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --col: 288px;
   --gap: 104px;
+  --hair: #E3E8EE;
+  --panel: #F7F9FB;
+  --bar: #EDF1F5;
+  --box-line: #D3DAE3;
+  --box-hover: #9AA6B5;
+  --ctx-bg: rgba(255, 255, 255, 0.55);
+  --ctx-line: #A9B4C2;
+  --ctx-sw: #8A96A6;
+  --sheet-tests: rgba(240, 243, 247, 0.7);
+  --chip-test: #E9EDF3;
+  --hint-info: #E6EBF1;
+  --del-line: rgba(179, 52, 43, 0.6);
+  --diff-add: #E2F3E9;
+  --diff-del: #FAE6E3;
+  --diff-hunk: #EEF1F5;
+  --hl-kw: #7B3AA0; --hl-st: #0B6873; --hl-cm: #5D6A7B; --hl-nu: #A1470A; --hl-fn: #2147B0; --hl-ty: #8A2F6A;
+  --panel-w: 430px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+  --paper: #12161C;
+  --sheet: rgba(27, 33, 42, 0.86);
+  --card: #1B222C;
+  --ink: #E7ECF2;
+  --ink2: #A9B4C2;
+  --ink3: #949FAE;
+  --rule: #2C3542;
+  --wire: #5E6B7C;
+  --new: #56C893;   --new-bg: #163429;
+  --chg: #E6A945;   --chg-bg: #3A2D13;
+  --del: #F47F74;   --del-bg: #3B2021;
+  --focus: #86ACFF; --focus-bg: #1D2A48;
+  --hair: #252D38;
+  --panel: #161B22;
+  --bar: #171C23;
+  --box-line: #2E3846;
+  --box-hover: #66748A;
+  --ctx-bg: rgba(27, 34, 44, 0.6);
+  --ctx-line: #4A5666;
+  --ctx-sw: #6B7889;
+  --sheet-tests: rgba(22, 27, 35, 0.8);
+  --chip-test: #252D38;
+  --hint-info: #252D38;
+  --del-line: rgba(244, 127, 116, 0.6);
+  --diff-add: #163429;
+  --diff-del: #3B2021;
+  --diff-hunk: #1F2630;
+  --hl-kw: #CDA2F0; --hl-st: #7FD3C8; --hl-cm: #97A3B3; --hl-nu: #F4A970; --hl-fn: #8DB2FF; --hl-ty: #EBA3CB;
+  color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #12161C;
+  --sheet: rgba(27, 33, 42, 0.86);
+  --card: #1B222C;
+  --ink: #E7ECF2;
+  --ink2: #A9B4C2;
+  --ink3: #949FAE;
+  --rule: #2C3542;
+  --wire: #5E6B7C;
+  --new: #56C893;   --new-bg: #163429;
+  --chg: #E6A945;   --chg-bg: #3A2D13;
+  --del: #F47F74;   --del-bg: #3B2021;
+  --focus: #86ACFF; --focus-bg: #1D2A48;
+  --hair: #252D38;
+  --panel: #161B22;
+  --bar: #171C23;
+  --box-line: #2E3846;
+  --box-hover: #66748A;
+  --ctx-bg: rgba(27, 34, 44, 0.6);
+  --ctx-line: #4A5666;
+  --ctx-sw: #6B7889;
+  --sheet-tests: rgba(22, 27, 35, 0.8);
+  --chip-test: #252D38;
+  --hint-info: #252D38;
+  --del-line: rgba(244, 127, 116, 0.6);
+  --diff-add: #163429;
+  --diff-del: #3B2021;
+  --diff-hunk: #1F2630;
+  --hl-kw: #CDA2F0; --hl-st: #7FD3C8; --hl-cm: #97A3B3; --hl-nu: #F4A970; --hl-fn: #8DB2FF; --hl-ty: #EBA3CB;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0;
@@ -43,7 +126,14 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* ---------- header ---------- */
-.top { padding: 22px 32px 16px; }
+.top { padding: 22px 32px 16px; display: flex; gap: 12px 28px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.top .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.act {
+  height: 32px; padding: 0 13px; border: 1px solid var(--rule); border-radius: 16px;
+  background: var(--card); cursor: pointer; font-size: 13.5px; white-space: nowrap;
+}
+.act:hover { border-color: var(--box-hover); }
+.act.done { border-color: var(--new); color: var(--new); }
 .repo { font-size: 13px; color: var(--ink2); }
 .repo a { color: var(--ink2); }
 h1 {
@@ -68,7 +158,7 @@ h1 {
   padding: 10px 32px;
   border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
-  background: #EDF1F5;
+  background: var(--bar);
 }
 .chip {
   display: inline-flex;
@@ -94,8 +184,8 @@ h1 {
 .sw.added { background: var(--new-bg); color: var(--new); }
 .sw.modified { background: var(--chg-bg); color: var(--chg); }
 .sw.deleted { background: var(--del-bg); color: var(--del); }
-.sw.context { border: 1.5px dashed #8A96A6; color: var(--ink3); }
-.sw.test { background: #E9EDF3; color: var(--ink2); font-size: 11px; }
+.sw.context { border: 1.5px dashed var(--ctx-sw); color: var(--ink3); }
+.sw.test { background: var(--chip-test); color: var(--ink2); font-size: 11px; }
 .linekey { display: inline-flex; gap: 14px; margin-left: 6px; font-size: 13px; color: var(--ink2); flex-wrap: wrap; }
 .linekey span { display: inline-flex; align-items: center; gap: 6px; }
 .find {
@@ -111,20 +201,49 @@ h1 {
 
 /* ---------- main split ---------- */
 .main {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 430px;
+  grid-template-columns: minmax(0, 1fr) var(--panel-w);
 }
+.mapwrap { position: relative; min-height: 0; display: grid; }
 .map { position: relative; overflow: auto; min-height: 0; }
+.sizer { position: relative; }
 .board {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
   display: inline-flex;
   align-items: flex-start;
   gap: var(--gap);
   padding: 34px 48px 72px;
-  min-width: 100%;
 }
+.board.isolating { padding-top: 72px; }
+.zoombar {
+  position: absolute; right: 16px; bottom: 16px; z-index: 5;
+  display: flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--card); border: 1px solid var(--rule); border-radius: 18px;
+}
+.zoombar button {
+  min-width: 30px; height: 28px; padding: 0 8px; border: 0; border-radius: 14px;
+  background: none; cursor: pointer; font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.zoombar button:hover { background: var(--focus-bg); }
+.zoombar .pct { min-width: 54px; font-size: 13px; color: var(--ink2); }
+.isolated {
+  position: absolute; left: 16px; top: 12px; z-index: 5; max-width: calc(100% - 32px);
+  display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 14px;
+  background: var(--card); border: 1px solid var(--ink); border-radius: 18px; font-size: 13.5px;
+}
+.isolated code { font: 500 12.5px var(--mono); }
+.isolated button { border: 0; background: var(--focus-bg); color: var(--focus); border-radius: 13px; height: 26px; padding: 0 11px; cursor: pointer; font-size: 13px; }
+.resizer {
+  position: absolute; top: 0; bottom: 0; right: var(--panel-w); width: 10px; margin-right: -5px;
+  z-index: 6; cursor: col-resize; touch-action: none;
+}
+.resizer:hover, .resizer:focus-visible, .resizer.dragging { background: linear-gradient(90deg, transparent 4px, var(--focus) 4px, var(--focus) 6px, transparent 6px); outline: none; }
 .col { position: relative; z-index: 1; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
 .wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .wires.base { z-index: 0; }
@@ -137,7 +256,7 @@ h1 {
   padding: 12px 12px 14px;
   transition: opacity 0.15s;
 }
-.comp.tests { background: rgba(240, 243, 247, 0.7); }
+.comp.tests { background: var(--sheet-tests); }
 .comp-name {
   margin: 0 2px;
   font-size: 19px;
@@ -170,12 +289,12 @@ h1 {
   padding: 0;
   text-align: left;
   background: var(--card);
-  border: 1px solid #D3DAE3;
+  border: 1px solid var(--box-line);
   border-radius: 5px;
   cursor: pointer;
   transition: opacity 0.15s, box-shadow 0.15s;
 }
-.box:hover { border-color: #9AA6B5; }
+.box:hover { border-color: var(--box-hover); }
 .box .g {
   display: grid;
   place-items: center;
@@ -210,8 +329,8 @@ h1 {
 .box.deleted .n { text-decoration: line-through; text-decoration-color: var(--del); }
 .box.context {
   min-height: 34px;
-  background: rgba(255, 255, 255, 0.55);
-  border: 1.5px dashed #A9B4C2;
+  background: var(--ctx-bg);
+  border: 1.5px dashed var(--ctx-line);
 }
 .box.context .g { color: var(--ink3); font-weight: 400; }
 .box.context .n { font-weight: 400; color: var(--ink2); }
@@ -244,7 +363,7 @@ h1 {
   overflow: auto;
   min-height: 0;
   padding: 22px 26px 48px;
-  background: #F7F9FB;
+  background: var(--panel);
   border-left: 1px solid var(--rule);
 }
 .panel h2 {
@@ -280,13 +399,13 @@ h1 {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.sig .was { display: block; color: var(--del); text-decoration: line-through; text-decoration-color: rgba(179,52,43,.6); }
+.sig .was { display: block; color: var(--del); text-decoration: line-through; text-decoration-color: var(--del-line); }
 .sig .now { display: block; }
 .note { margin: 12px 0 0; font-size: 14px; }
 .note.danger { color: var(--del); }
 .note.warn { color: var(--chg); }
 .rel { list-style: none; margin: 0; padding: 0; }
-.rel li + li { border-top: 1px solid #E3E8EE; }
+.rel li + li { border-top: 1px solid var(--hair); }
 .rel .item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -306,7 +425,12 @@ h1 {
 .rel button.item:hover { background: var(--focus-bg); }
 .rel .nm { font: 500 12.5px/1.4 var(--mono); overflow-wrap: anywhere; }
 .rel .wh { grid-column: 1; font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
-.rel .tg { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 12px; color: var(--ink2); text-align: right; }
+.rel .cd {
+  grid-column: 1; font: 11.5px/1.45 var(--mono); color: var(--ink2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 2px 6px; margin-top: 2px; background: var(--card); border: 1px solid var(--hair); border-radius: 4px;
+}
+.rel .tg { grid-row: 1 / span 3; grid-column: 2; align-self: center; font-size: 12px; color: var(--ink2); text-align: right; }
 .rel .tg.inpr { color: var(--ink); font-weight: 600; }
 .rel .tg.newcall { color: var(--new); font-weight: 600; }
 .rel .tg.dead { color: var(--del); font-weight: 600; }
@@ -330,11 +454,22 @@ h1 {
 .diff .ln { padding-right: 0.7em; text-align: right; color: var(--ink3); user-select: none; }
 .diff .t { white-space: pre; padding-right: 12px; }
 .diff .t::before { content: " "; display: inline-block; width: 1.4em; color: var(--ink3); }
-.diff .a { background: #E2F3E9; }
+.diff .a { background: var(--diff-add); }
 .diff .a .t::before { content: "+"; color: var(--new); }
-.diff .d { background: #FAE6E3; }
+.diff .d { background: var(--diff-del); }
 .diff .d .t::before { content: "−"; color: var(--del); }
-.diff .h { background: #EEF1F5; color: var(--ink3); }
+.diff .h { background: var(--diff-hunk); color: var(--ink3); }
+.diff.wrap .row { grid-template-columns: 3.4em 3.4em minmax(0, 1fr); }
+.diff.wrap .t { white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 1.4em; text-indent: -1.4em; }
+.hl-kw { color: var(--hl-kw); }
+.hl-st { color: var(--hl-st); }
+.hl-cm { color: var(--hl-cm); font-style: italic; }
+.hl-nu { color: var(--hl-nu); }
+.hl-fn { color: var(--hl-fn); }
+.hl-ty { color: var(--hl-ty); }
+.h2tools { display: inline-flex; gap: 10px; align-items: baseline; }
+.toggle { border: 0; background: none; padding: 0; color: var(--focus); cursor: pointer; font-size: 12.5px; font-weight: 400; }
+.isolate-btn { margin: 14px 0 0; }
 .hints { list-style: none; margin: 0; padding: 0; }
 .hints li + li { margin-top: 2px; }
 .hints button {
@@ -357,21 +492,24 @@ h1 {
 .hints .lv { width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; font: 700 12px/1 var(--mono); }
 .hints .danger .lv { background: var(--del-bg); color: var(--del); }
 .hints .warn .lv { background: var(--chg-bg); color: var(--chg); }
-.hints .info .lv { background: #E6EBF1; color: var(--ink2); }
+.hints .info .lv { background: var(--hint-info); color: var(--ink2); }
 .offmap { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .offmap li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }
-.offmap li + li { border-top: 1px solid #E3E8EE; }
+.offmap li + li { border-top: 1px solid var(--hair); }
 .offmap .p { font: 12px var(--mono); overflow-wrap: anywhere; }
 .offmap .r { grid-column: 1; color: var(--ink2); font-size: 12px; }
 .offmap .c { grid-row: 1 / span 2; grid-column: 2; font: 12px var(--mono); align-self: center; }
 .offmap .c .p2 { color: var(--new); }
 .offmap .c .m2 { color: var(--del); }
 .foot { margin-top: 30px; font-size: 12px; color: var(--ink3); }
+.foot + .foot { margin-top: 8px; }
+.offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }
 
 @media (max-width: 1000px) {
   body { display: block; height: auto; }
   .main { display: block; }
-  .map { height: 64vh; border-bottom: 1px solid var(--rule); }
+  .mapwrap { height: 64vh; border-bottom: 1px solid var(--rule); }
+  .resizer { display: none; }
   .panel { border-left: 0; }
   .find { margin-left: 0; width: 100%; }
 }
@@ -385,13 +523,18 @@ h1 {
 <body>
 <header class="top" id="top"></header>
 <nav class="bar" id="bar" aria-label="Key and filters"></nav>
-<main class="main">
-  <section class="map" id="map" aria-label="Map of changed methods by component">
-    <div class="board" id="board"></div>
-  </section>
+<main class="main" id="main">
+  <div class="mapwrap">
+    <section class="map" id="map" aria-label="Map of changed methods by component">
+      <div class="sizer" id="sizer"><div class="board" id="board"></div></div>
+    </section>
+    <div class="isolated" id="isolated" hidden></div>
+    <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
+  </div>
+  <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Side panel width" tabindex="0"></div>
   <aside class="panel" id="panel" aria-live="polite"></aside>
 </main>
-<script id="prmap-data" type="application/json">{"meta":{"title":"Rate limit checkout and make order creation idempotent","pr":null,"url":null,"author":null,"slug":null,"base_label":"main","head_label":"rate-limit-checkout","repo_name":"demo-shop","base_sha":"5814ba1d9d5fd3c8342222591d2ab9faf27281c0","head_sha":"e22276a7c6d264bc2a1ec7ce208bb0db397f0bb6","blob_base":null,"generated":"2026-12-08 21:16"},"summary":{"added":6,"modified":8,"deleted":1,"outside_callers":5,"tests":{"added":2,"modified":0,"deleted":0},"components":5,"files":12,"off_map":2},"components":[{"id":"shop/api","name":"shop/api","rank":0,"order":0,"test":false,"files":[{"path":"shop/api/admin.py","short":"admin.py","boxes":["b17"]},{"path":"shop/api/routes.py","short":"routes.py","boxes":["b19","b8","b0"]}],"counts":{"added":1,"modified":1,"deleted":0,"context":2}},{"id":"shop/cli","name":"shop/cli","rank":0,"order":1,"test":false,"files":[{"path":"shop/cli/report.py","short":"report.py","boxes":["b20"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"shop/db","name":"shop/db","rank":2,"order":0,"test":false,"files":[{"path":"shop/db/queries.py","short":"queries.py","boxes":["b9","b16"]}],"counts":{"added":1,"modified":0,"deleted":1,"context":0}},{"id":"shop/services","name":"shop/services","rank":1,"order":0,"test":false,"files":[{"path":"shop/services/limits.py","short":"limits.py","boxes":["b10","b11","b12"]},{"path":"shop/services/orders.py","short":"orders.py","boxes":["b1","b2"]},{"path":"shop/services/pricing.py","short":"pricing.py","boxes":["b6","b3","b7"]}],"counts":{"added":3,"modified":5,"deleted":0,"context":0}},{"id":"shop/utils","name":"shop/utils","rank":0,"order":2,"test":false,"files":[{"path":"shop/utils/money.py","short":"money.py","boxes":["b21"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"tests","name":"tests","rank":0,"order":3,"test":true,"files":[{"path":"tests/test_limits.py","short":"test_limits.py","boxes":["b13"]},{"path":"tests/test_orders.py","short":"test_orders.py","boxes":["b18","b14"]}],"counts":{"added":2,"modified":0,"deleted":0,"context":1}},{"id":"web","name":"web","rank":1,"order":1,"test":false,"files":[{"path":"web/CartView.tsx","short":"CartView.tsx","boxes":["b15","b4"]},{"path":"web/format.ts","short":"format.ts","boxes":["b5"]}],"counts":{"added":1,"modified":2,"deleted":0,"context":0}}],"boxes":[{"id":"b0","name":"checkout","qual":"checkout","container":null,"kind":"function","status":"modified","path":"shop/api/routes.py","line":24,"end":30,"lang":"python","sig":"checkout(request)","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":1,"test":false,"component":"shop/api","diff":[["c",17,24,"def checkout(request):"],["a",null,25,"    if not LIMITER.allow(_client_key(request)):"],["a",null,26,"        return {\"error\": \"too many checkouts, try again in a minute\"}, 429"],["c",18,27,"    cart = Cart.load(request.user_id)"],["c",19,28,"    service = OrderService()"],["d",20,null,"    order = service.create_order(cart, request.coupon)"],["a",null,29,"    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"],["c",21,30,"    return {\"order\": order.to_dict()}"]],"callers":[],"caller_total":0,"callees":[{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"likely","ref":false,"touched":true,"new":true,"removed_target":false},{"id":"b8","name":"_client_key","path":"shop/api/routes.py","line":20,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false},{"id":null,"name":"Cart.load","path":"shop/db/models.py","line":15,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false},{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false},{"id":null,"name":"Order.to_dict","path":"shop/db/models.py","line":10,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b1","name":"create_order","qual":"OrderService.create_order","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":7,"end":17,"lang":"python","sig":"create_order(self, cart, coupon, idempotency_key=None)","old_sig":"create_order(self, cart, coupon)","sig_changed":true,"note":"","plus":7,"minus":2,"test":false,"component":"shop/services","diff":[["d",8,null,"    def create_order(self, cart, coupon):"],["a",null,7,"    def create_order(self, cart, coupon, idempotency_key=None):"],["a",null,8,"        if idempotency_key:"],["a",null,9,"            existing = find_by_idempotency_key(idempotency_key)"],["a",null,10,"            if existing:"],["a",null,11,"                return existing"],["c",9,12,"        subtotal = self._total(cart)"],["c",10,13,"        subtotal = apply_discount(subtotal, coupon)"],["d",11,null,"        order = Order(cart.user_id, subtotal + compute_tax(subtotal, cart.region))"],["a",null,14,"        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"],["a",null,15,"        order.idempotency_key = idempotency_key"],["c",12,16,"        order.save()"],["c",13,17,"        return order"]],"callers":[{"id":"b17","name":"bulk_import","path":"shop/api/admin.py","line":11,"confidence":"likely","ref":false,"touched":false,"test":false},{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"likely","ref":false,"touched":true,"test":false},{"id":"b18","name":"test_create_order","path":"tests/test_orders.py","line":5,"confidence":"likely","ref":false,"touched":false,"test":true},{"id":"b14","name":"test_create_order_is_idempotent","path":"tests/test_orders.py","line":10,"confidence":"likely","ref":false,"touched":true,"test":true}],"caller_total":4,"callees":[{"id":"b9","name":"find_by_idempotency_key","path":"shop/db/queries.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false},{"id":"b2","name":"OrderService._total","path":"shop/services/orders.py","line":25,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false},{"id":"b3","name":"apply_discount","path":"shop/services/pricing.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false},{"id":null,"name":"Order.__init__","path":"shop/db/models.py","line":2,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false},{"id":"b7","name":"tax_for","path":"shop/services/pricing.py","line":14,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false},{"id":null,"name":"Order.save","path":"shop/db/models.py","line":7,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false}],"lost_calls":["compute_tax"],"base_side":false},{"id":"b2","name":"_total","qual":"OrderService._total","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":25,"end":27,"lang":"python","sig":"_total(self, cart)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":1,"test":false,"component":"shop/services","diff":[["c",21,25,"    def _total(self, cart):"],["d",22,null,"        return round_cents(sum(line.price * line.qty for line in cart.lines))"],["a",null,26,"        lines = [line for line in cart.lines if line.qty > 0]"],["a",null,27,"        return round_cents(sum(line.price * line.qty for line in lines))"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":12,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[{"id":"b6","name":"round_cents","path":"shop/services/pricing.py","line":4,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b3","name":"apply_discount","qual":"apply_discount","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":8,"end":11,"lang":"python","sig":"apply_discount(amount, coupon)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":2,"test":false,"component":"shop/services","diff":[["c",4,8,"def apply_discount(amount, coupon):"],["d",5,null,"    if coupon is None:"],["a",null,9,"    if coupon is None or coupon.expired:"],["c",6,10,"        return amount"],["d",7,null,"    return amount * (1 - coupon.percent / 100)"],["a",null,11,"    return max(0, amount * (1 - coupon.percent / 100))"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":13,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b4","name":"CartView","qual":"CartView","container":null,"kind":"function","status":"modified","path":"web/CartView.tsx","line":7,"end":15,"lang":"tsx","sig":"CartView({ cart }: { cart: Cart })","old_sig":null,"sig_changed":false,"note":"","plus":1,"minus":1,"test":false,"component":"web","diff":[["c",4,8,"  return ("],["c",5,9,"    <ul>"],["c",6,10,"      {cart.lines.map((l) => ("],["d",7,null,"        <li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}<\/li>"],["a",null,11,"        <LineItem key={l.sku} line={l} />"],["c",8,12,"      ))}"],["c",9,13,"    <\/ul>"],["c",10,14,"  );"]],"callers":[],"caller_total":0,"callees":[{"id":"b15","name":"LineItem","path":"web/CartView.tsx","line":3,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false}],"lost_calls":["formatPrice"],"base_side":false},{"id":"b5","name":"formatPrice","qual":"formatPrice","container":null,"kind":"function","status":"modified","path":"web/format.ts","line":1,"end":4,"lang":"typescript","sig":"formatPrice(amount: number, currency = \"USD\")","old_sig":"formatPrice(amount: number)","sig_changed":true,"note":"","plus":3,"minus":2,"test":false,"component":"web","diff":[["d",1,null,"export function formatPrice(amount: number): string {"],["d",2,null,"  return \"$\" + amount.toFixed(2);"],["a",null,1,"export function formatPrice(amount: number, currency = \"USD\"): string {"],["a",null,2,"  const symbol = currency === \"EUR\" ? \"€\" : \"$\";"],["a",null,3,"  return symbol + amount.toFixed(2);"],["c",3,4,"}"]],"callers":[{"id":"b15","name":"LineItem","path":"web/CartView.tsx","line":4,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b6","name":"round_cents","qual":"round_cents","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":4,"end":5,"lang":"python","sig":"round_cents(amount)","old_sig":null,"sig_changed":false,"note":"Moved from shop/utils/money.py","plus":0,"minus":0,"test":false,"component":"shop/services","diff":[],"callers":[{"id":"b2","name":"OrderService._total","path":"shop/services/orders.py","line":27,"confidence":"sure","ref":false,"touched":true,"test":false},{"id":"b21","name":"format_price","path":"shop/utils/money.py","line":5,"confidence":"sure","ref":false,"touched":false,"test":false}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false},{"id":"b7","name":"tax_for","qual":"tax_for","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":14,"end":16,"lang":"python","sig":"tax_for(amount, region)","old_sig":null,"sig_changed":false,"note":"Renamed from compute_tax","plus":1,"minus":1,"test":false,"component":"shop/services","diff":[["d",10,null,"def compute_tax(amount, region):"],["a",null,14,"def tax_for(amount, region):"],["c",11,15,"    rate = RATES.get(region, 0.0)"],["c",12,16,"    return amount * rate"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":14,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b8","name":"_client_key","qual":"_client_key","container":null,"kind":"function","status":"added","path":"shop/api/routes.py","line":20,"end":21,"lang":"python","sig":"_client_key(request)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/api","diff":[["a",null,20,"def _client_key(request):"],["a",null,21,"    return request.headers.get(\"X-Client-Id\") or request.remote_addr"]],"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":25,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b9","name":"find_by_idempotency_key","qual":"find_by_idempotency_key","container":null,"kind":"function","status":"added","path":"shop/db/queries.py","line":8,"end":9,"lang":"python","sig":"find_by_idempotency_key(key)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/db","diff":[["a",null,8,"def find_by_idempotency_key(key):"],["a",null,9,"    return None"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":9,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b10","name":"__init__","qual":"RateLimiter.__init__","container":"RateLimiter","kind":"constructor","status":"added","path":"shop/services/limits.py","line":7,"end":10,"lang":"python","sig":"__init__(self, per_minute, burst)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,7,"    def __init__(self, per_minute, burst):"],["a",null,8,"        self.rate = per_minute / 60.0"],["a",null,9,"        self.burst = burst"],["a",null,10,"        self.buckets = {}"]],"callers":[{"id":"b19","name":"(top level)","path":"shop/api/routes.py","line":5,"confidence":"sure","ref":false,"touched":false,"test":false},{"id":"b13","name":"test_burst_then_block","path":"tests/test_limits.py","line":5,"confidence":"sure","ref":false,"touched":true,"test":true}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false},{"id":"b11","name":"allow","qual":"RateLimiter.allow","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":12,"end":17,"lang":"python","sig":"allow(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":6,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,12,"    def allow(self, key):"],["a",null,13,"        tokens, last = self._refill(key)"],["a",null,14,"        if tokens < 1:"],["a",null,15,"            return False"],["a",null,16,"        self.buckets[key] = (tokens - 1, last)"],["a",null,17,"        return True"]],"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":25,"confidence":"likely","ref":false,"touched":true,"test":false},{"id":"b13","name":"test_burst_then_block","path":"tests/test_limits.py","line":6,"confidence":"likely","ref":false,"touched":true,"test":true}],"caller_total":2,"callees":[{"id":"b12","name":"RateLimiter._refill","path":"shop/services/limits.py","line":19,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b12","name":"_refill","qual":"RateLimiter._refill","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":19,"end":23,"lang":"python","sig":"_refill(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":5,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,19,"    def _refill(self, key):"],["a",null,20,"        now = time.monotonic()"],["a",null,21,"        tokens, last = self.buckets.get(key, (self.burst, now))"],["a",null,22,"        tokens = min(self.burst, tokens + (now - last) * self.rate)"],["a",null,23,"        return tokens, now"]],"callers":[{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":13,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b13","name":"test_burst_then_block","qual":"test_burst_then_block","container":null,"kind":"function","status":"added","path":"tests/test_limits.py","line":4,"end":7,"lang":"python","sig":"test_burst_then_block()","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,4,"def test_burst_then_block():"],["a",null,5,"    limiter = RateLimiter(per_minute=1, burst=2)"],["a",null,6,"    assert limiter.allow(\"a\") and limiter.allow(\"a\")"],["a",null,7,"    assert not limiter.allow(\"a\")"]],"callers":[],"caller_total":0,"callees":[{"id":"b10","name":"RateLimiter.__init__","path":"shop/services/limits.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false},{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b14","name":"test_create_order_is_idempotent","qual":"test_create_order_is_idempotent","container":null,"kind":"function","status":"added","path":"tests/test_orders.py","line":9,"end":12,"lang":"python","sig":"test_create_order_is_idempotent(cart)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,9,"def test_create_order_is_idempotent(cart):"],["a",null,10,"    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"],["a",null,11,"    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")"],["a",null,12,"    assert first is second"]],"callers":[],"caller_total":0,"callees":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b15","name":"LineItem","qual":"LineItem","container":null,"kind":"function","status":"added","path":"web/CartView.tsx","line":3,"end":5,"lang":"tsx","sig":"LineItem({ line }: { line: Line })","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":0,"test":false,"component":"web","diff":[["a",null,3,"function LineItem({ line }: { line: Line }) {"],["a",null,4,"  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;"],["a",null,5,"}"]],"callers":[{"id":"b4","name":"CartView","path":"web/CartView.tsx","line":11,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[{"id":"b5","name":"formatPrice","path":"web/format.ts","line":1,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b16","name":"legacy_lookup","qual":"legacy_lookup","container":null,"kind":"function","status":"deleted","path":"shop/db/queries.py","line":8,"end":10,"lang":"python","sig":"legacy_lookup(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":3,"test":false,"component":"shop/db","diff":[["d",8,null,"def legacy_lookup(user_id):"],["d",9,null,"    \"\"\"Old reporting path.\"\"\""],["d",10,null,"    return [find_order(i) for i in range(3)]"]],"callers":[{"id":"b20","name":"daily_report","path":"shop/cli/report.py","line":6,"confidence":"sure","ref":false,"touched":false,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":true},{"id":"b17","name":"bulk_import","qual":"bulk_import","container":null,"kind":"function","status":"context","path":"shop/api/admin.py","line":9,"end":11,"lang":"python","sig":"bulk_import(request, carts)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b18","name":"test_create_order","qual":"test_create_order","container":null,"kind":"function","status":"context","path":"tests/test_orders.py","line":4,"end":6,"lang":"python","sig":"test_create_order(cart)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":true,"component":"tests","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b19","name":"(top level)","qual":"(top level)","container":null,"kind":"module","status":"context","path":"shop/api/routes.py","line":1,"end":31,"lang":"python","sig":"","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b20","name":"daily_report","qual":"daily_report","container":null,"kind":"function","status":"context","path":"shop/cli/report.py","line":5,"end":7,"lang":"python","sig":"daily_report(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/cli","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b21","name":"format_price","qual":"format_price","container":null,"kind":"function","status":"context","path":"shop/utils/money.py","line":4,"end":5,"lang":"python","sig":"format_price(amount, currency=\"USD\")","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/utils","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false}],"edges":[{"from":"b17","to":"b1","confidence":"likely","ref":false},{"from":"b0","to":"b1","confidence":"likely","ref":false},{"from":"b18","to":"b1","confidence":"likely","ref":false},{"from":"b14","to":"b1","confidence":"likely","ref":false},{"from":"b0","to":"b11","confidence":"likely","ref":false},{"from":"b13","to":"b11","confidence":"likely","ref":false},{"from":"b0","to":"b8","confidence":"sure","ref":false},{"from":"b19","to":"b10","confidence":"sure","ref":false},{"from":"b13","to":"b10","confidence":"sure","ref":false},{"from":"b20","to":"b16","confidence":"sure","ref":false},{"from":"b11","to":"b12","confidence":"sure","ref":false},{"from":"b1","to":"b9","confidence":"sure","ref":false},{"from":"b1","to":"b2","confidence":"sure","ref":false},{"from":"b1","to":"b3","confidence":"sure","ref":false},{"from":"b1","to":"b7","confidence":"sure","ref":false},{"from":"b2","to":"b6","confidence":"sure","ref":false},{"from":"b21","to":"b6","confidence":"sure","ref":false},{"from":"b15","to":"b5","confidence":"sure","ref":false},{"from":"b4","to":"b15","confidence":"sure","ref":false}],"hints":[{"level":"danger","box":"b16","text":"legacy_lookup is removed, but 1 place still calls it"},{"level":"warn","box":"b1","text":"OrderService.create_order changed its signature, and 2 of its callers are not part of this PR (1 of them tests)"}],"off_map":[{"path":"README.md","added":2,"deleted":0,"reason":"not a supported source file"},{"path":"config/limits.yaml","added":3,"deleted":0,"reason":"not a supported source file"}],"partly_read":{"changed":[],"total":0}}</script>
+<script id="prmap-data" type="application/json">{"meta":{"title":"Rate limit checkout and make order creation idempotent","pr":null,"url":null,"author":null,"slug":null,"base_label":"main","head_label":"rate-limit-checkout","repo_name":"demo-shop","base_sha":"5814ba1d9d5fd3c8342222591d2ab9faf27281c0","head_sha":"e22276a7c6d264bc2a1ec7ce208bb0db397f0bb6","blob_base":null,"generated":"2026-12-08 21:32"},"summary":{"added":6,"modified":8,"deleted":1,"outside_callers":5,"tests":{"added":2,"modified":0,"deleted":0},"components":5,"files":12,"off_map":2},"components":[{"id":"shop/api","name":"shop/api","rank":0,"order":0,"test":false,"files":[{"path":"shop/api/admin.py","short":"admin.py","boxes":["b17"]},{"path":"shop/api/routes.py","short":"routes.py","boxes":["b19","b8","b0"]}],"counts":{"added":1,"modified":1,"deleted":0,"context":2}},{"id":"shop/cli","name":"shop/cli","rank":0,"order":1,"test":false,"files":[{"path":"shop/cli/report.py","short":"report.py","boxes":["b20"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"shop/db","name":"shop/db","rank":2,"order":0,"test":false,"files":[{"path":"shop/db/queries.py","short":"queries.py","boxes":["b9","b16"]}],"counts":{"added":1,"modified":0,"deleted":1,"context":0}},{"id":"shop/services","name":"shop/services","rank":1,"order":0,"test":false,"files":[{"path":"shop/services/limits.py","short":"limits.py","boxes":["b10","b11","b12"]},{"path":"shop/services/orders.py","short":"orders.py","boxes":["b1","b2"]},{"path":"shop/services/pricing.py","short":"pricing.py","boxes":["b6","b3","b7"]}],"counts":{"added":3,"modified":5,"deleted":0,"context":0}},{"id":"shop/utils","name":"shop/utils","rank":0,"order":2,"test":false,"files":[{"path":"shop/utils/money.py","short":"money.py","boxes":["b21"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"tests","name":"tests","rank":0,"order":3,"test":true,"files":[{"path":"tests/test_limits.py","short":"test_limits.py","boxes":["b13"]},{"path":"tests/test_orders.py","short":"test_orders.py","boxes":["b18","b14"]}],"counts":{"added":2,"modified":0,"deleted":0,"context":1}},{"id":"web","name":"web","rank":1,"order":1,"test":false,"files":[{"path":"web/CartView.tsx","short":"CartView.tsx","boxes":["b15","b4"]},{"path":"web/format.ts","short":"format.ts","boxes":["b5"]}],"counts":{"added":1,"modified":2,"deleted":0,"context":0}}],"boxes":[{"id":"b0","name":"checkout","qual":"checkout","container":null,"kind":"function","status":"modified","path":"shop/api/routes.py","line":24,"end":30,"lang":"python","sig":"checkout(request)","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":1,"test":false,"component":"shop/api","diff":[["c",17,24,"def checkout(request):",[[0,3,"kw"],[4,12,"fn"]]],["a",null,25,"    if not LIMITER.allow(_client_key(request)):",[[4,6,"kw"],[7,10,"kw"],[19,24,"fn"],[25,36,"fn"]]],["a",null,26,"        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",[[8,14,"kw"],[16,23,"st"],[25,68,"st"],[71,74,"nu"]]],["c",18,27,"    cart = Cart.load(request.user_id)",[[16,20,"fn"]]],["c",19,28,"    service = OrderService()",[[14,26,"fn"]]],["d",20,null,"    order = service.create_order(cart, request.coupon)",[[20,32,"fn"]]],["a",null,29,"    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",[[20,32,"fn"],[87,90,"fn"],[91,108,"st"]]],["c",21,30,"    return {\"order\": order.to_dict()}",[[4,10,"kw"],[12,19,"st"],[27,34,"fn"]]]],"callers":[],"caller_total":0,"callees":[{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"likely","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":25,"code":"if not LIMITER.allow(_client_key(request)):"},{"id":"b8","name":"_client_key","path":"shop/api/routes.py","line":20,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":25,"code":"if not LIMITER.allow(_client_key(request)):"},{"id":null,"name":"Cart.load","path":"shop/db/models.py","line":15,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":27,"code":"cart = Cart.load(request.user_id)"},{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":29,"code":"order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"},{"id":null,"name":"Order.to_dict","path":"shop/db/models.py","line":10,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":30,"code":"return {\"order\": order.to_dict()}"}],"lost_calls":[],"base_side":false},{"id":"b1","name":"create_order","qual":"OrderService.create_order","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":7,"end":17,"lang":"python","sig":"create_order(self, cart, coupon, idempotency_key=None)","old_sig":"create_order(self, cart, coupon)","sig_changed":true,"note":"","plus":7,"minus":2,"test":false,"component":"shop/services","diff":[["d",8,null,"    def create_order(self, cart, coupon):",[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"]]],["a",null,7,"    def create_order(self, cart, coupon, idempotency_key=None):",[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"],[57,61,"nu"]]],["a",null,8,"        if idempotency_key:",[[8,10,"kw"]]],["a",null,9,"            existing = find_by_idempotency_key(idempotency_key)",[[23,46,"fn"]]],["a",null,10,"            if existing:",[[12,14,"kw"]]],["a",null,11,"                return existing",[[16,22,"kw"]]],["c",9,12,"        subtotal = self._total(cart)",[[19,23,"kw"],[24,30,"fn"]]],["c",10,13,"        subtotal = apply_discount(subtotal, coupon)",[[19,33,"fn"]]],["d",11,null,"        order = Order(cart.user_id, subtotal + compute_tax(subtotal, cart.region))",[[16,21,"fn"],[47,58,"fn"]]],["a",null,14,"        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",[[16,21,"fn"],[47,54,"fn"]]],["a",null,15,"        order.idempotency_key = idempotency_key",[]],["c",12,16,"        order.save()",[[14,18,"fn"]]],["c",13,17,"        return order",[[8,14,"kw"]]]],"callers":[{"id":"b17","name":"bulk_import","path":"shop/api/admin.py","line":11,"confidence":"likely","ref":false,"touched":false,"test":false,"code":"return [service.create_order(c, None) for c in carts]"},{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"likely","ref":false,"touched":true,"test":false,"code":"order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"},{"id":"b18","name":"test_create_order","path":"tests/test_orders.py","line":5,"confidence":"likely","ref":false,"touched":false,"test":true,"code":"order = OrderService().create_order(cart, None)"},{"id":"b14","name":"test_create_order_is_idempotent","path":"tests/test_orders.py","line":10,"confidence":"likely","ref":false,"touched":true,"test":true,"code":"first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"}],"caller_total":4,"callees":[{"id":"b9","name":"find_by_idempotency_key","path":"shop/db/queries.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":9,"code":"existing = find_by_idempotency_key(idempotency_key)"},{"id":"b2","name":"OrderService._total","path":"shop/services/orders.py","line":25,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":12,"code":"subtotal = self._total(cart)"},{"id":"b3","name":"apply_discount","path":"shop/services/pricing.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":13,"code":"subtotal = apply_discount(subtotal, coupon)"},{"id":null,"name":"Order.__init__","path":"shop/db/models.py","line":2,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":14,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"},{"id":"b7","name":"tax_for","path":"shop/services/pricing.py","line":14,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":14,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"},{"id":null,"name":"Order.save","path":"shop/db/models.py","line":7,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":16,"code":"order.save()"}],"lost_calls":["compute_tax"],"base_side":false},{"id":"b2","name":"_total","qual":"OrderService._total","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":25,"end":27,"lang":"python","sig":"_total(self, cart)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":1,"test":false,"component":"shop/services","diff":[["c",21,25,"    def _total(self, cart):",[[4,7,"kw"],[8,14,"fn"],[15,19,"kw"]]],["d",22,null,"        return round_cents(sum(line.price * line.qty for line in cart.lines))",[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]],["a",null,26,"        lines = [line for line in cart.lines if line.qty > 0]",[[22,25,"kw"],[31,33,"kw"],[45,47,"kw"],[59,60,"nu"]]],["a",null,27,"        return round_cents(sum(line.price * line.qty for line in lines))",[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":12,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"subtotal = self._total(cart)"}],"caller_total":1,"callees":[{"id":"b6","name":"round_cents","path":"shop/services/pricing.py","line":4,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":27,"code":"return round_cents(sum(line.price * line.qty for line in lines))"}],"lost_calls":[],"base_side":false},{"id":"b3","name":"apply_discount","qual":"apply_discount","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":8,"end":11,"lang":"python","sig":"apply_discount(amount, coupon)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":2,"test":false,"component":"shop/services","diff":[["c",4,8,"def apply_discount(amount, coupon):",[[0,3,"kw"],[4,18,"fn"]]],["d",5,null,"    if coupon is None:",[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"]]],["a",null,9,"    if coupon is None or coupon.expired:",[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"],[22,24,"kw"]]],["c",6,10,"        return amount",[[8,14,"kw"]]],["d",7,null,"    return amount * (1 - coupon.percent / 100)",[[4,10,"kw"],[21,22,"nu"],[42,45,"nu"]]],["a",null,11,"    return max(0, amount * (1 - coupon.percent / 100))",[[4,10,"kw"],[11,14,"fn"],[15,16,"nu"],[28,29,"nu"],[49,52,"nu"]]]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":13,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"subtotal = apply_discount(subtotal, coupon)"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b4","name":"CartView","qual":"CartView","container":null,"kind":"function","status":"modified","path":"web/CartView.tsx","line":7,"end":15,"lang":"tsx","sig":"CartView({ cart }: { cart: Cart })","old_sig":null,"sig_changed":false,"note":"","plus":1,"minus":1,"test":false,"component":"web","diff":[["c",4,8,"  return (",[[2,8,"kw"]]],["c",5,9,"    <ul>",[]],["c",6,10,"      {cart.lines.map((l) => (",[[18,21,"fn"]]],["d",7,null,"        <li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}<\/li>",[[34,45,"fn"]]],["a",null,11,"        <LineItem key={l.sku} line={l} />",[]],["c",8,12,"      ))}",[]],["c",9,13,"    <\/ul>",[]],["c",10,14,"  );",[]]],"callers":[],"caller_total":0,"callees":[{"id":"b15","name":"LineItem","path":"web/CartView.tsx","line":3,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":11,"code":"<LineItem key={l.sku} line={l} />"}],"lost_calls":["formatPrice"],"base_side":false},{"id":"b5","name":"formatPrice","qual":"formatPrice","container":null,"kind":"function","status":"modified","path":"web/format.ts","line":1,"end":4,"lang":"typescript","sig":"formatPrice(amount: number, currency = \"USD\")","old_sig":"formatPrice(amount: number)","sig_changed":true,"note":"","plus":3,"minus":2,"test":false,"component":"web","diff":[["d",1,null,"export function formatPrice(amount: number): string {",[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[45,51,"st"]]],["d",2,null,"  return \"$\" + amount.toFixed(2);",[[2,8,"kw"],[9,12,"st"],[22,29,"fn"],[30,31,"nu"]]],["a",null,1,"export function formatPrice(amount: number, currency = \"USD\"): string {",[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[55,60,"st"],[63,69,"st"]]],["a",null,2,"  const symbol = currency === \"EUR\" ? \"€\" : \"$\";",[[2,7,"kw"],[30,35,"st"],[38,41,"st"],[44,47,"st"]]],["a",null,3,"  return symbol + amount.toFixed(2);",[[2,8,"kw"],[25,32,"fn"],[33,34,"nu"]]],["c",3,4,"}",[]]],"callers":[{"id":"b15","name":"LineItem","path":"web/CartView.tsx","line":4,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b6","name":"round_cents","qual":"round_cents","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":4,"end":5,"lang":"python","sig":"round_cents(amount)","old_sig":null,"sig_changed":false,"note":"Moved from shop/utils/money.py","plus":0,"minus":0,"test":false,"component":"shop/services","diff":[],"callers":[{"id":"b2","name":"OrderService._total","path":"shop/services/orders.py","line":27,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"return round_cents(sum(line.price * line.qty for line in lines))"},{"id":"b21","name":"format_price","path":"shop/utils/money.py","line":5,"confidence":"sure","ref":false,"touched":false,"test":false,"code":"return f\"{currency} {round_cents(amount):.2f}\""}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false},{"id":"b7","name":"tax_for","qual":"tax_for","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":14,"end":16,"lang":"python","sig":"tax_for(amount, region)","old_sig":null,"sig_changed":false,"note":"Renamed from compute_tax","plus":1,"minus":1,"test":false,"component":"shop/services","diff":[["d",10,null,"def compute_tax(amount, region):",[[0,3,"kw"],[4,15,"fn"]]],["a",null,14,"def tax_for(amount, region):",[[0,3,"kw"],[4,11,"fn"]]],["c",11,15,"    rate = RATES.get(region, 0.0)",[[17,20,"fn"],[29,32,"nu"]]],["c",12,16,"    return amount * rate",[[4,10,"kw"]]]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":14,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b8","name":"_client_key","qual":"_client_key","container":null,"kind":"function","status":"added","path":"shop/api/routes.py","line":20,"end":21,"lang":"python","sig":"_client_key(request)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/api","diff":[["a",null,20,"def _client_key(request):",[[0,3,"kw"],[4,15,"fn"]]],["a",null,21,"    return request.headers.get(\"X-Client-Id\") or request.remote_addr",[[4,10,"kw"],[27,30,"fn"],[31,44,"st"],[46,48,"kw"]]]],"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":25,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"if not LIMITER.allow(_client_key(request)):"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b9","name":"find_by_idempotency_key","qual":"find_by_idempotency_key","container":null,"kind":"function","status":"added","path":"shop/db/queries.py","line":8,"end":9,"lang":"python","sig":"find_by_idempotency_key(key)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/db","diff":[["a",null,8,"def find_by_idempotency_key(key):",[[0,3,"kw"],[4,27,"fn"]]],["a",null,9,"    return None",[[4,10,"kw"],[11,15,"nu"]]]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":9,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"existing = find_by_idempotency_key(idempotency_key)"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b10","name":"__init__","qual":"RateLimiter.__init__","container":"RateLimiter","kind":"constructor","status":"added","path":"shop/services/limits.py","line":7,"end":10,"lang":"python","sig":"__init__(self, per_minute, burst)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,7,"    def __init__(self, per_minute, burst):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["a",null,8,"        self.rate = per_minute / 60.0",[[8,12,"kw"],[33,37,"nu"]]],["a",null,9,"        self.burst = burst",[[8,12,"kw"]]],["a",null,10,"        self.buckets = {}",[[8,12,"kw"]]]],"callers":[{"id":"b19","name":"(top level)","path":"shop/api/routes.py","line":5,"confidence":"sure","ref":false,"touched":false,"test":false,"code":"LIMITER = RateLimiter(per_minute=10, burst=3)"},{"id":"b13","name":"test_burst_then_block","path":"tests/test_limits.py","line":5,"confidence":"sure","ref":false,"touched":true,"test":true,"code":"limiter = RateLimiter(per_minute=1, burst=2)"}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false},{"id":"b11","name":"allow","qual":"RateLimiter.allow","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":12,"end":17,"lang":"python","sig":"allow(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":6,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,12,"    def allow(self, key):",[[4,7,"kw"],[8,13,"fn"],[14,18,"kw"]]],["a",null,13,"        tokens, last = self._refill(key)",[[23,27,"kw"],[28,35,"fn"]]],["a",null,14,"        if tokens < 1:",[[8,10,"kw"],[20,21,"nu"]]],["a",null,15,"            return False",[[12,18,"kw"],[19,24,"nu"]]],["a",null,16,"        self.buckets[key] = (tokens - 1, last)",[[8,12,"kw"],[38,39,"nu"]]],["a",null,17,"        return True",[[8,14,"kw"],[15,19,"nu"]]]],"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":25,"confidence":"likely","ref":false,"touched":true,"test":false,"code":"if not LIMITER.allow(_client_key(request)):"},{"id":"b13","name":"test_burst_then_block","path":"tests/test_limits.py","line":6,"confidence":"likely","ref":false,"touched":true,"test":true,"code":"assert limiter.allow(\"a\") and limiter.allow(\"a\")"}],"caller_total":2,"callees":[{"id":"b12","name":"RateLimiter._refill","path":"shop/services/limits.py","line":19,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":13,"code":"tokens, last = self._refill(key)"}],"lost_calls":[],"base_side":false},{"id":"b12","name":"_refill","qual":"RateLimiter._refill","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":19,"end":23,"lang":"python","sig":"_refill(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":5,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,19,"    def _refill(self, key):",[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]]],["a",null,20,"        now = time.monotonic()",[[19,28,"fn"]]],["a",null,21,"        tokens, last = self.buckets.get(key, (self.burst, now))",[[23,27,"kw"],[36,39,"fn"],[46,50,"kw"]]],["a",null,22,"        tokens = min(self.burst, tokens + (now - last) * self.rate)",[[17,20,"fn"],[21,25,"kw"],[57,61,"kw"]]],["a",null,23,"        return tokens, now",[[8,14,"kw"]]]],"callers":[{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":13,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"tokens, last = self._refill(key)"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b13","name":"test_burst_then_block","qual":"test_burst_then_block","container":null,"kind":"function","status":"added","path":"tests/test_limits.py","line":4,"end":7,"lang":"python","sig":"test_burst_then_block()","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,4,"def test_burst_then_block():",[[0,3,"kw"],[4,25,"fn"]]],["a",null,5,"    limiter = RateLimiter(per_minute=1, burst=2)",[[14,25,"fn"],[37,38,"nu"],[46,47,"nu"]]],["a",null,6,"    assert limiter.allow(\"a\") and limiter.allow(\"a\")",[[4,10,"kw"],[19,24,"fn"],[25,28,"st"],[30,33,"kw"],[42,47,"fn"],[48,51,"st"]]],["a",null,7,"    assert not limiter.allow(\"a\")",[[4,10,"kw"],[11,14,"kw"],[23,28,"fn"],[29,32,"st"]]]],"callers":[],"caller_total":0,"callees":[{"id":"b10","name":"RateLimiter.__init__","path":"shop/services/limits.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":5,"code":"limiter = RateLimiter(per_minute=1, burst=2)"},{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":6,"code":"assert limiter.allow(\"a\") and limiter.allow(\"a\")"}],"lost_calls":[],"base_side":false},{"id":"b14","name":"test_create_order_is_idempotent","qual":"test_create_order_is_idempotent","container":null,"kind":"function","status":"added","path":"tests/test_orders.py","line":9,"end":12,"lang":"python","sig":"test_create_order_is_idempotent(cart)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,9,"def test_create_order_is_idempotent(cart):",[[0,3,"kw"],[4,35,"fn"]]],["a",null,10,"    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"],[68,72,"st"]]],["a",null,11,"    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")",[[13,25,"fn"],[28,40,"fn"],[47,51,"nu"],[69,73,"st"]]],["a",null,12,"    assert first is second",[[4,10,"kw"],[17,19,"kw"]]]],"callers":[],"caller_total":0,"callees":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":10,"code":"first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"}],"lost_calls":[],"base_side":false},{"id":"b15","name":"LineItem","qual":"LineItem","container":null,"kind":"function","status":"added","path":"web/CartView.tsx","line":3,"end":5,"lang":"tsx","sig":"LineItem({ line }: { line: Line })","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":0,"test":false,"component":"web","diff":[["a",null,3,"function LineItem({ line }: { line: Line }) {",[[0,8,"kw"],[9,17,"fn"],[36,40,"ty"]]],["a",null,4,"  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;",[[2,8,"kw"],[26,37,"fn"]]],["a",null,5,"}",[]]],"callers":[{"id":"b4","name":"CartView","path":"web/CartView.tsx","line":11,"confidence":"sure","ref":false,"touched":true,"test":false,"code":"<LineItem key={l.sku} line={l} />"}],"caller_total":1,"callees":[{"id":"b5","name":"formatPrice","path":"web/format.ts","line":1,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":4,"code":"return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;"}],"lost_calls":[],"base_side":false},{"id":"b16","name":"legacy_lookup","qual":"legacy_lookup","container":null,"kind":"function","status":"deleted","path":"shop/db/queries.py","line":8,"end":10,"lang":"python","sig":"legacy_lookup(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":3,"test":false,"component":"shop/db","diff":[["d",8,null,"def legacy_lookup(user_id):",[[0,3,"kw"],[4,17,"fn"]]],["d",9,null,"    \"\"\"Old reporting path.\"\"\"",[[4,29,"st"]]],["d",10,null,"    return [find_order(i) for i in range(3)]",[[4,10,"kw"],[12,22,"fn"],[26,29,"kw"],[32,34,"kw"],[35,40,"fn"],[41,42,"nu"]]]],"callers":[{"id":"b20","name":"daily_report","path":"shop/cli/report.py","line":6,"confidence":"sure","ref":false,"touched":false,"test":false,"code":"orders = legacy_lookup(user_id)"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":true},{"id":"b17","name":"bulk_import","qual":"bulk_import","container":null,"kind":"function","status":"context","path":"shop/api/admin.py","line":9,"end":11,"lang":"python","sig":"bulk_import(request, carts)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b18","name":"test_create_order","qual":"test_create_order","container":null,"kind":"function","status":"context","path":"tests/test_orders.py","line":4,"end":6,"lang":"python","sig":"test_create_order(cart)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":true,"component":"tests","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b19","name":"(top level)","qual":"(top level)","container":null,"kind":"module","status":"context","path":"shop/api/routes.py","line":1,"end":31,"lang":"python","sig":"","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b20","name":"daily_report","qual":"daily_report","container":null,"kind":"function","status":"context","path":"shop/cli/report.py","line":5,"end":7,"lang":"python","sig":"daily_report(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/cli","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b21","name":"format_price","qual":"format_price","container":null,"kind":"function","status":"context","path":"shop/utils/money.py","line":4,"end":5,"lang":"python","sig":"format_price(amount, currency=\"USD\")","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/utils","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false}],"edges":[{"from":"b17","to":"b1","confidence":"likely","ref":false},{"from":"b0","to":"b1","confidence":"likely","ref":false},{"from":"b18","to":"b1","confidence":"likely","ref":false},{"from":"b14","to":"b1","confidence":"likely","ref":false},{"from":"b0","to":"b11","confidence":"likely","ref":false},{"from":"b13","to":"b11","confidence":"likely","ref":false},{"from":"b0","to":"b8","confidence":"sure","ref":false},{"from":"b19","to":"b10","confidence":"sure","ref":false},{"from":"b13","to":"b10","confidence":"sure","ref":false},{"from":"b20","to":"b16","confidence":"sure","ref":false},{"from":"b11","to":"b12","confidence":"sure","ref":false},{"from":"b1","to":"b9","confidence":"sure","ref":false},{"from":"b1","to":"b2","confidence":"sure","ref":false},{"from":"b1","to":"b3","confidence":"sure","ref":false},{"from":"b1","to":"b7","confidence":"sure","ref":false},{"from":"b2","to":"b6","confidence":"sure","ref":false},{"from":"b21","to":"b6","confidence":"sure","ref":false},{"from":"b15","to":"b5","confidence":"sure","ref":false},{"from":"b4","to":"b15","confidence":"sure","ref":false}],"hints":[{"level":"danger","box":"b16","text":"legacy_lookup is removed, but 1 place still calls it"},{"level":"warn","box":"b1","text":"OrderService.create_order changed its signature, and 2 of its callers are not part of this PR (1 of them tests)"}],"off_map":[{"path":"README.md","added":2,"deleted":0,"reason":"not a supported source file"},{"path":"config/limits.yaml","added":3,"deleted":0,"reason":"not a supported source file"}],"partly_read":{"changed":[],"total":0}}</script>
 <script>
 (() => {
 "use strict";
@@ -437,7 +580,8 @@ function blobUrl(path, line, baseSide) {
 // ---------------------------------------------------------------- header
 (function header() {
   const m = M.meta, s = M.summary;
-  const top = document.getElementById("top");
+  const top = el("div", { class: "info" });
+  document.getElementById("top").append(top);
   const repoLine = el("div", { class: "repo" });
   if (m.url) repoLine.append(el("a", { href: m.url, target: "_blank", rel: "noopener" }, `${m.slug} #${m.pr}`));
   else repoLine.append(m.repo_name || "");
@@ -473,9 +617,83 @@ function blobUrl(path, line, baseSide) {
   top.append(el("p", { class: "caption", text }));
 })();
 
+// ---------------------------------------------------------------- actions: theme, copy notes
+const compLabel = (n) => n === "(root)" ? "(repository root)" : n;
+const store = {
+  get(k, d) { try { return localStorage.getItem("prmap-" + k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("prmap-" + k, v); } catch { /* storage may be off for files */ } },
+};
+const THEMES = ["auto", "light", "dark"];
+const THEME_LABEL = { auto: "Theme: match system", light: "Theme: light", dark: "Theme: dark" };
+let themeBtn;
+function applyTheme(mode) {
+  if (mode === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = mode;
+  if (themeBtn) themeBtn.textContent = THEME_LABEL[mode];
+  paintMarkers();
+}
+
+function reviewNotes() {
+  const m = M.meta, link = (path, line, baseSide) => {
+    const u = blobUrl(path, line, baseSide);
+    return u ? `[${path}:${line}](${u})` : `\`${path}:${line}\``;
+  };
+  const out = [];
+  out.push(`**${m.pr ? `#${m.pr} ` : ""}${m.title}**`, "", document.querySelector(".caption").textContent, "");
+  if (M.hints.length) {
+    out.push("**Worth a look**");
+    for (const h of M.hints) {
+      const b = boxes.get(h.box);
+      out.push(`- ${h.text} (${link(b.path, b.line, b.base_side)})`);
+    }
+    out.push("");
+  }
+  out.push("**Methods by component**");
+  for (const c of [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order)) {
+    const ids = c.files.flatMap(f => f.boxes).map(id => boxes.get(id)).filter(b => b.status !== "context" && !b.test);
+    if (!ids.length) continue;
+    const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} \`${b.qual}\`${b.sig_changed ? " (new signature)" : ""}`);
+    out.push(`- **${compLabel(c.name)}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
+  }
+  out.push("", "_Map made with prmap. + new, ~ changed, − removed. Calls are matched by name, so check a \"probably\" before relying on it._");
+  return out.join("\n");
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const ta = el("textarea", { style: null });
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.className = "offscreen";
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+(function actions() {
+  const box = el("div", { class: "actions" });
+  let mode = store.get("theme", "auto");
+  themeBtn = el("button", { class: "act", type: "button", title: "Switch between light, dark and your system's setting",
+    onclick: () => { mode = THEMES[(THEMES.indexOf(mode) + 1) % THEMES.length]; store.set("theme", mode); applyTheme(mode); } });
+  const copyBtn = el("button", { class: "act", type: "button", title: "Copy the summary and the warnings as Markdown, to paste into the PR",
+    onclick: async () => {
+      const ok = await copyText(reviewNotes());
+      copyBtn.textContent = ok ? "Copied review notes" : "Copy failed: select the text in the console";
+      if (!ok) console.log(reviewNotes());
+      copyBtn.classList.toggle("done", ok);
+      setTimeout(() => { copyBtn.textContent = "Copy review notes"; copyBtn.classList.remove("done"); }, 2200);
+    } }, "Copy review notes");
+  box.append(copyBtn, themeBtn);
+  document.getElementById("top").append(box);
+  themeBtn.textContent = THEME_LABEL[mode];
+  if (mode !== "auto") document.documentElement.dataset.theme = mode;
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => paintMarkers());
+})();
+
 // ---------------------------------------------------------------- bar
 const testCount = M.boxes.filter(b => b.test).length;
-const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "" };
+const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false };
 (function bar() {
   const bar = document.getElementById("bar");
   const counts = { added: 0, modified: 0, deleted: 0, context: 0 };
@@ -539,6 +757,12 @@ const mapEl = document.getElementById("map");
 const boxEl = new Map(), compEl = new Map(), colEls = [];
 const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
 const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires top");
+const markerPaths = {};
+function paintMarkers() {
+  const css = getComputedStyle(document.documentElement);
+  const colour = { base: "--wire", in: "--focus", out: "--ink", dead: "--del" };
+  for (const [id, p] of Object.entries(markerPaths)) p.setAttribute("fill", css.getPropertyValue(colour[id]).trim());
+}
 (function defs() {
   const d = document.createElementNS(SVGNS, "defs");
   const mk = (id, color) => {
@@ -547,6 +771,7 @@ const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("clas
       markerWidth: "8", markerHeight: "8", markerUnits: "userSpaceOnUse", orient: "auto" })) m.setAttribute(k, v);
     const p = document.createElementNS(SVGNS, "path");
     p.setAttribute("d", "M0,0.6 L8,4 L0,7.4 z"); p.setAttribute("fill", color);
+    markerPaths[id] = p;
     m.append(p); d.append(m);
   };
   const css = getComputedStyle(document.documentElement);
@@ -624,7 +849,7 @@ function boxNode(b) {
                                            : `${plural(n.context, "caller")} outside this PR`);
     if (tests) parts.push(plural(tests, "test"));
     const region = el("div", { class: "comp" + (c.test ? " tests" : ""), "data-comp": c.id },
-      el("div", { class: "comp-name", text: c.name }),
+      el("div", { class: "comp-name", text: compLabel(c.name) }),
       el("div", { class: "comp-meta", text: parts.join(", ") }));
     for (const f of c.files) {
       region.append(el("div", { class: "file", "data-file": f.path },
@@ -639,7 +864,21 @@ function boxNode(b) {
 })();
 
 // ---------------------------------------------------------------- filters
+// The selected method, its callers (two levels up) and what it calls.
+let hood = null;
+function neighbourhood(id) {
+  const out = new Set([id]);
+  for (const e of outEdges.get(id) || []) out.add(e.to);
+  let frontier = [id];
+  for (let depth = 0; depth < 3; depth++) {
+    const next = [];
+    for (const f of frontier) for (const e of inEdges.get(f) || []) if (!out.has(e.from)) { out.add(e.from); next.push(e.from); }
+    frontier = next;
+  }
+  return out;
+}
 function isVisible(b) {
+  if (hood && !hood.has(b.id)) return false;
   if (state.hide.has(b.status)) return false;
   if (!state.tests && b.test) return false;
   if (b.status === "context") {
@@ -652,6 +891,15 @@ function isVisible(b) {
   return true;
 }
 function applyFilters() {
+  hood = state.isolate && state.sel ? neighbourhood(state.sel) : null;
+  const banner = document.getElementById("isolated");
+  banner.hidden = !hood;
+  board.classList.toggle("isolating", !!hood);
+  if (hood) {
+    const b = boxes.get(state.sel);
+    banner.replaceChildren(el("span", null, "Showing ", el("code", { text: b.qual }), ", its callers and what it calls"),
+      el("button", { type: "button", onclick: () => setIsolate(false) }, "Show the whole map"));
+  }
   for (const [id, node] of boxEl) node.hidden = !isVisible(boxes.get(id));
   for (const region of compEl.values()) {
     for (const f of region.querySelectorAll(".file")) f.hidden = ![...f.querySelectorAll(".box")].some(n => !n.hidden);
@@ -672,9 +920,12 @@ function applySearch() {
 
 // ---------------------------------------------------------------- wires
 let geo = null;
-function rel(r, o) { return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }
+let zoom = 1;
 function measure() {
-  const o = board.getBoundingClientRect();
+  const o0 = board.getBoundingClientRect();
+  const o = { left: o0.left, top: o0.top };
+  const rel = (r, o) => ({ l: (r.left - o.left) / zoom, r: (r.right - o.left) / zoom,
+                           t: (r.top - o.top) / zoom, b: (r.bottom - o.top) / zoom });
   const cols = [], regions = [];
   colEls.forEach((c, k) => {
     cols[k] = c.hidden ? null : rel(c.getBoundingClientRect(), o);
@@ -801,7 +1052,9 @@ function wire(svg, e, cls, marker, intro) {
 // The wires draw in once, after the fonts settle; re-layouts during that window keep the animation going.
 let fontsReady = false, introStart = null;
 function route() {
+  board.style.minWidth = `${mapEl.clientWidth / zoom}px`;
   const edges = planRoutes();
+  sizeBoard();
   for (const svg of [base, topSvg]) {
     svg.setAttribute("width", geo.w); svg.setAttribute("height", geo.h);
     svg.setAttribute("viewBox", `0 0 ${geo.w} ${geo.h}`);
@@ -850,6 +1103,54 @@ function drawFocus() {
   }
 }
 
+// ---------------------------------------------------------------- zoom
+const sizer = document.getElementById("sizer");
+const zoomLabel = el("button", { class: "pct", type: "button", title: "Back to 100%", onclick: () => setZoom(1) }, "100%");
+function sizeBoard() {
+  sizer.style.width = `${board.offsetWidth * zoom}px`;
+  sizer.style.height = `${board.offsetHeight * zoom}px`;
+}
+function setZoom(z, anchor) {
+  z = Math.min(1.5, Math.max(0.25, z));
+  const r = mapEl.getBoundingClientRect();
+  const ax = anchor ? anchor.x - r.left : mapEl.clientWidth / 2;
+  const ay = anchor ? anchor.y - r.top : mapEl.clientHeight / 2;
+  const px = (mapEl.scrollLeft + ax) / zoom, py = (mapEl.scrollTop + ay) / zoom;
+  zoom = z;
+  board.style.transform = z === 1 ? "" : `scale(${z})`;
+  zoomLabel.textContent = `${Math.round(z * 100)}%`;
+  route();
+  mapEl.scrollLeft = px * z - ax;
+  mapEl.scrollTop = py * z - ay;
+}
+function fitZoom() {
+  board.style.minWidth = "";
+  const w = board.offsetWidth, h = board.offsetHeight;
+  setZoom(Math.min(1, (mapEl.clientWidth - 8) / w, (mapEl.clientHeight - 8) / h));
+  mapEl.scrollLeft = 0; mapEl.scrollTop = 0;
+}
+(function zoombar() {
+  const bar = document.getElementById("zoombar");
+  bar.append(
+    el("button", { type: "button", title: "Zoom out (−)", "aria-label": "Zoom out", onclick: () => setZoom(zoom / 1.25) }, "−"),
+    zoomLabel,
+    el("button", { type: "button", title: "Zoom in (+)", "aria-label": "Zoom in", onclick: () => setZoom(zoom * 1.25) }, "+"),
+    el("button", { type: "button", title: "Fit the map on screen (0)", onclick: fitZoom }, "Fit"));
+  mapEl.addEventListener("wheel", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;  // pinch on a trackpad arrives as ctrl + wheel
+    ev.preventDefault();
+    setZoom(zoom * Math.exp(-ev.deltaY * 0.0025), { x: ev.clientX, y: ev.clientY });
+  }, { passive: false });
+})();
+
+function setIsolate(on) {
+  state.isolate = on && !!state.sel;
+  applyFilters();
+  if (state.sel) renderDetail(boxes.get(state.sel));
+  mapEl.scrollTo(0, 0);
+  if (state.sel) boxEl.get(state.sel).scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 // ---------------------------------------------------------------- panel
 const panel = document.getElementById("panel");
 
@@ -864,8 +1165,10 @@ function relItem(c, kind) {
   if (c.test) tags.push("test");
   if (c.confidence === "likely") tags.push("probably");
   if (c.ref) tags.push("passed as a value");
-  const where = `${c.path}:${c.line}`;
+  const callLine = kind === "callee" ? c.call_line : c.line;
+  const where = kind === "callee" && c.call_line ? `${c.path}:${c.line}, called on line ${c.call_line}` : `${c.path}:${c.line}`;
   const body = [el("span", { class: "nm", text: c.name }), el("span", { class: "wh", text: where }),
+                c.code ? el("code", { class: "cd", title: c.code, text: c.code }) : null,
                 el("span", { class: tagCls, text: tags.join(", ") })];
   if (on) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true) }, body));
   const url = blobUrl(c.path, c.line, false);
@@ -883,13 +1186,27 @@ function relList(items, kind, cap = 10) {
   return [ul, more];
 }
 
+function coloured(text, spans) {
+  if (!spans || !spans.length) return [text];
+  const out = [];
+  let at = 0;
+  for (const [a, b, cls] of spans) {
+    if (a < at || a >= text.length) continue;
+    if (a > at) out.push(text.slice(at, a));
+    out.push(el("span", { class: "hl-" + cls, text: text.slice(a, b) }));
+    at = b;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
 function diffBlock(rows) {
-  const wrap = el("div", { class: "diff", role: "region", "aria-label": "Change to this method", tabindex: "0" });
+  const wrap = el("div", { class: "diff" + (store.get("wrap", "0") === "1" ? " wrap" : ""), role: "region",
+                           "aria-label": "Change to this method", tabindex: "0" });
   const frag = document.createDocumentFragment();
-  for (const [t, o, n, text] of rows) {
+  for (const [t, o, n, text, spans] of rows) {
     frag.append(el("div", { class: "row " + t },
       el("span", { class: "ln", text: o ?? "" }), el("span", { class: "ln", text: n ?? "" }),
-      el("span", { class: "t", text: t === "h" ? text : text })));
+      el("span", { class: "t" }, t === "h" ? text : coloured(text, spans))));
   }
   wrap.append(frag);
   return wrap;
@@ -920,6 +1237,9 @@ function renderOverview() {
       : `None of them is changed by this PR, but calls made from them may be missing.` }));
   }
   kids.push(el("p", { class: "foot", text:
+    "Keys: / to find a method, F to show only the selected method's neighbours, − + 0 to zoom out, in and fit, Esc to go back. " +
+    "Ctrl or ⌘ with the scroll wheel, or a pinch, zooms where you point." }));
+  kids.push(el("p", { class: "foot", text:
     `Calls are found by name, so a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
   panel.replaceChildren(...kids);
 }
@@ -935,7 +1255,7 @@ function renderDetail(b) {
   kids.push(el("div", { class: "ploc" },
     `${b.kind === "module" ? "Top-level code" : b.kind[0].toUpperCase() + b.kind.slice(1)} in `,
     url ? el("a", { href: url, target: "_blank", rel: "noopener", text: locText }) : locText,
-    comp !== "(root)" && !b.path.startsWith(comp + "/") ? `, component ${comp}` : ""));
+    comp !== "(root)" && !b.path.startsWith(comp + "/") ? `, component ${compLabel(comp)}` : ""));
   if (b.sig) {
     kids.push(el("div", { class: "sig" },
       b.old_sig ? el("span", { class: "was", title: "Signature before this PR", text: b.old_sig }) : null,
@@ -944,6 +1264,10 @@ function renderDetail(b) {
   const h = M.hints.filter(x => x.box === b.id);
   for (const x of h) kids.push(el("p", { class: "note " + x.level, text: x.text + "." }));
   if (b.note) kids.push(el("p", { class: "note", text: b.note + "." }));
+  if ((inEdges.get(b.id) || []).length || (outEdges.get(b.id) || []).length) {
+    kids.push(el("button", { class: "act isolate-btn", type: "button", onclick: () => setIsolate(!state.isolate) },
+      state.isolate ? "Show the whole map (F)" : "Show only its neighbours (F)"));
+  }
 
   if (b.status !== "context") {
     const order = (c) => (c.touched ? 0 : 1);
@@ -983,9 +1307,18 @@ function renderDetail(b) {
       b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
   }
   if (b.diff && b.diff.length) {
+    const block = diffBlock(b.diff);
+    const wrapBtn = el("button", { class: "toggle", type: "button", "aria-pressed": String(block.classList.contains("wrap")),
+      onclick: () => {
+        const on = block.classList.toggle("wrap");
+        wrapBtn.setAttribute("aria-pressed", String(on));
+        wrapBtn.textContent = on ? "Don't wrap lines" : "Wrap lines";
+        store.set("wrap", on ? "1" : "0");
+      } }, block.classList.contains("wrap") ? "Don't wrap lines" : "Wrap lines");
     kids.push(el("h2", null, b.status === "added" ? "Code" : b.status === "deleted" ? "Removed code" : "Change",
-      el("span", { class: "ct" }, b.plus ? `+${b.plus}` : "", b.plus && b.minus ? " " : "", b.minus ? `−${b.minus}` : "")));
-    kids.push(diffBlock(b.diff));
+      el("span", { class: "h2tools" }, wrapBtn,
+        el("span", { class: "ct" }, b.plus ? `+${b.plus}` : "", b.plus && b.minus ? " " : "", b.minus ? `−${b.minus}` : ""))));
+    kids.push(block);
   }
   panel.replaceChildren(...kids);
   panel.scrollTop = 0;
@@ -993,6 +1326,8 @@ function renderDetail(b) {
 
 function select(id, reveal) {
   state.sel = id;
+  if (!id) state.isolate = false;
+  if (state.isolate || hood) applyFilters();
   if (id) {
     const b = boxes.get(id);
     if (!isVisible(b)) {
@@ -1013,8 +1348,46 @@ function select(id, reveal) {
 }
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && state.sel) { select(null); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName);
+  if (ev.key === "Escape") {
+    if (typing) { ev.target.blur(); return; }
+    if (state.isolate) setIsolate(false);
+    else if (state.sel) select(null);
+    return;
+  }
+  if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key === "/") { ev.preventDefault(); document.querySelector(".find").focus(); }
+  else if (ev.key === "f" || ev.key === "F") { if (state.sel) setIsolate(!state.isolate); }
+  else if (ev.key === "-" || ev.key === "_") setZoom(zoom / 1.25);
+  else if (ev.key === "+" || ev.key === "=") setZoom(zoom * 1.25);
+  else if (ev.key === "0") fitZoom();
 });
+
+// ---------------------------------------------------------------- resizable side panel
+(function resizer() {
+  const handle = document.getElementById("resizer"), main = document.getElementById("main");
+  const setWidth = (w) => {
+    w = Math.round(Math.min(window.innerWidth * 0.7, Math.max(320, w)));
+    main.style.setProperty("--panel-w", `${w}px`);
+    handle.setAttribute("aria-valuenow", String(w));
+    store.set("panel", String(w));
+  };
+  const saved = parseInt(store.get("panel", ""), 10);
+  if (saved) setWidth(saved);
+  handle.addEventListener("pointerdown", (ev) => {
+    handle.setPointerCapture(ev.pointerId);
+    handle.classList.add("dragging");
+    const move = (e) => setWidth(main.getBoundingClientRect().right - e.clientX);
+    const up = () => { handle.classList.remove("dragging"); handle.removeEventListener("pointermove", move); route(); };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, { once: true });
+  });
+  handle.addEventListener("keydown", (ev) => {
+    const now = document.getElementById("panel").offsetWidth;
+    if (ev.key === "ArrowLeft") { setWidth(now + 24); ev.preventDefault(); }
+    if (ev.key === "ArrowRight") { setWidth(now - 24); ev.preventDefault(); }
+  });
+})();
 
 // ---------------------------------------------------------------- go
 renderOverview();
@@ -1026,6 +1399,7 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
 setTimeout(settle, 1200);
 let raf = 0;
 new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(board);
+new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(mapEl);
 })();
 </script>
 </body>

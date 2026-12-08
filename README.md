@@ -103,6 +103,21 @@ than 15 minutes, stops with a message instead of hanging.
 
 ## On the page
 
+- **Select a box** to see who calls it, with the calling line itself
+  (`order = service.create_order(cart, None)`), what it calls, and its diff,
+  coloured by the same parser prmap uses to read the code.
+- **Show only its neighbours** (`F`): the map shrinks to the selected method,
+  its callers (three levels up) and what it calls. Selecting another box in
+  this view moves the view to that box, so you can walk up the call chain.
+- **Zoom** with `−` `+` and Fit (`0`), or Ctrl/⌘ + scroll, or a pinch.
+- **Copy review notes** puts the summary, the warnings and the changed
+  methods on your clipboard as Markdown, ready to paste into the PR.
+- **Theme** follows your system, or pick light or dark. The side panel can be
+  dragged wider, and long diff lines can wrap.
+- **Keys:** `/` find, `F` neighbours, `−` `+` `0` zoom, `Esc` back.
+
+What the boxes and lines mean:
+
 - `+` new, `~` changed, `−` removed, dashed box: unchanged code outside the PR
   that calls something the PR changed.
 - Columns run from callers (left) to what they call (right).
