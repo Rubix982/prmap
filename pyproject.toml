@@ -15,6 +15,7 @@ dependencies = [
   "tree-sitter-go",
   "tree-sitter-java",
   "tree-sitter-rust",
+  "tree-sitter-c-sharp",
 ]
 
 [project.scripts]

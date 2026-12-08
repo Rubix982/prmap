@@ -12,7 +12,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import gitio
-from .langs import CONSTRUCTOR_NAMES, Call, Def, extract, extract_with_health, highlight, lang_for
+from .imports import EXTERNAL, Imported, RepoLayout, parse_imports
+from .langs import CONSTRUCTOR_NAMES, FAMILY, Call, Def, extract, extract_with_health, fit, highlight, lang_for
 
 SKIP_DIRS = {
     "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
@@ -34,11 +35,18 @@ lower upper startswith endswith encode decode sort sorted reverse index count co
 length slice splice concat include includes indexOf entries assign create build make new
 unwrap expect clone into from as_ref to_string iter_mut collect len is_empty Println Printf
 Sprintf Errorf Error String Close Write Read Lock Unlock Add Done Wait Get Set
+Dispose DisposeAsync ToString Equals GetHashCode GetType Invoke InvokeAsync Contains ContainsKey Remove Clear
+TryGetValue Select Where First FirstOrDefault Any All ToList ToArray ToDictionary Append Build Configure
+GetService GetRequiredService CreateLogger LogInformation LogWarning LogError LogDebug LogTrace Log WaitAsync
+ConfigureAwait Result Map Run RunAsync Start Stop Execute ExecuteAsync SetResult Cancel Register
+toString equals hashCode getClass size isEmpty iterator stream forEach getName getValue
+into_inner as_str as_bytes as_mut to_owned borrow borrow_mut lock strip_prefix strip_suffix trim_start
+trim_end split_at starts_with ends_with parse unwrap_or unwrap_or_else ok_or map_err and_then poll ready
 """.split())
 
-TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|testing|e2e)(/|$)")
+TEST_DIR = re.compile(r"(^|/)(tests?|Tests?|__tests__|specs?|testing|e2e|[^/]+\.(Unit|Integration)?Tests?)(/|$)")
 TEST_FILE = re.compile(
-    r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go)|[^/]*\.(test|spec)\.[jt]sx?|[^/]*Tests?\.java|conftest\.py)$"
+    r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go)|[^/]*\.(test|spec)\.[jt]sx?|[^/]*Tests?\.(java|cs)|conftest\.py)$"
 )
 
 
@@ -76,6 +84,32 @@ class Index:
     by_name: dict[tuple[str, str], list[Def]]
     ctors: dict[tuple[str, str], list[Def]]
     classes: set[tuple[str, str]]
+    crate_roots: list[str] = field(default_factory=list)  # folders holding a Cargo.toml, deepest first
+    imports: dict[str, dict[str, Imported]] = field(default_factory=dict)  # file -> local name -> import
+    by_file: dict[tuple[str, str], list[Def]] = field(default_factory=dict)  # (file, name) -> defs
+
+    def lookup(self, files: list[str], symbol: str, depth: int = 3) -> list[Def]:
+        """Defs named `symbol` in these files, following re-exports (index.ts, __init__.py)."""
+        out = [d for f in files for d in self.by_file.get((f, symbol), []) if not d.container]
+        if out or depth == 0:
+            return out
+        for f in files:
+            imp = self.imports.get(f, {})
+            i = imp.get(symbol)
+            if i is not None and i.files:
+                out += self.lookup(i.files, i.symbol or symbol, depth - 1)
+            for k, star in imp.items():
+                if k.startswith("*") and star.files:
+                    out += self.lookup(star.files, symbol, depth - 1)
+        return out
+
+    def ctor_in(self, files: list[str], cls: str) -> list[Def]:
+        return [d for f in files for d in self.by_file.get((f, cls), []) if d.kind == "constructor"] or \
+               [d for f in files for (ff, _n), ds in self.by_file.items() if ff == f
+                for d in ds if d.kind == "constructor" and d.container == cls]
+
+    def crate_of(self, path: str) -> str:
+        return next((r for r in self.crate_roots if r == "" or path.startswith(r + "/")), "")
 
 
 def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
@@ -87,15 +121,17 @@ def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
     by_name: dict[tuple[str, str], list[Def]] = defaultdict(list)
     ctors: dict[tuple[str, str], list[Def]] = defaultdict(list)
     classes: set[tuple[str, str]] = set()
+    by_file: dict[tuple[str, str], list[Def]] = defaultdict(list)
     for d in defs:
         if d.kind in ("module", "test"):
             continue
         by_name[(d.family, d.name)].append(d)
+        by_file[(d.path, d.name)].append(d)
         if d.container:
             classes.add((d.family, d.container))
         if d.kind == "constructor" and d.container:
             ctors[(d.family, d.container)].append(d)
-    return Index(by_name, ctors, classes)
+    return Index(by_name, ctors, classes, by_file=dict(by_file))
 
 
 def _stem(path: str) -> str:
@@ -120,14 +156,83 @@ def _nearest(cands: list[Def], caller: Def) -> list[Def]:
     return [d for d in cands if shared(d) == best]
 
 
+def _overload_key(d: Def) -> tuple:
+    # C# partial classes spread one class over several files (Polly's ResiliencePipeline).
+    return (d.container, d.name) if d.family == "csharp" else (d.path, d.container, d.name)
+
+
+def _drop_receiver(call: Call, d: Def) -> bool:
+    # Class.method(obj, x) in Python, Type::method(value, x) in Rust: the receiver is an argument.
+    return (call.kind == "other" and bool(call.hint) and call.hint == d.container and not call.typed_receiver
+            and call.receiver == call.hint and d.family in ("python", "rust"))
+
+
 def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
+    """Best guess at which definitions a call refers to, then narrowed when there are several:
+    a method of the caller's own type wins, then the ones the arguments fit; overloads that
+    still tie are only 'likely'."""
+    found = _resolve_raw(call, caller, idx)
+    # Rule out what the caller cannot reach: a private member of another class, a Rust item
+    # without `pub` in another crate (axum's examples cannot call PathRouter's methods).
+    reach = [x for x in found if not (x[0].private and x[0].container != caller.container and x[0].path != caller.path)
+             and not (x[0].crate_only and idx.crate_of(x[0].path) != idx.crate_of(caller.path))]
+    if reach or found:
+        found = reach
+    if len(found) < 2:
+        return found
+    if call.kind == "other" and caller.container and call.receiver and "." not in call.receiver:
+        same = [x for x in found if x[0].container == caller.container]
+        if same and len(same) < len(found):
+            found = same
+    if call.args is not None:
+        overloads = len({_overload_key(d) for d, _ in found}) == 1
+        fitting = [x for x in found if fit(x[0].params, call, _drop_receiver(call, x[0]))[0] is not False]
+        if fitting and len(fitting) < len(found):
+            found = fitting
+            if overloads and len(found) == 1:
+                found = [(found[0][0], "sure")]  # the argument count picked the one overload
+    if len(found) > 1 and len({_overload_key(d) for d, _ in found}) == 1:
+        found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
+    return found[:3]
+
+
+def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
+    """What the caller's own imports say. None when they say nothing about this call;
+    [] when the name comes from outside the repo."""
+    imp = idx.imports.get(caller.path)
+    if not imp:
+        return None
+    if call.kind in ("bare", "ctor", "ref") and call.name in imp:
+        i = imp[call.name]
+        if i.files is EXTERNAL:
+            return []
+        if i.files and i.symbol and i.symbol not in ("default", "*"):
+            ds = idx.lookup(i.files, i.symbol) or idx.ctor_in(i.files, i.symbol)
+            if ds:
+                return [(d, "sure") for d in ds[:2]]
+        return None
+    if call.kind == "other" and call.receiver and call.receiver in imp:
+        i = imp[call.receiver]
+        if i.files is EXTERNAL:
+            return []
+        if i.files and i.symbol is None:  # module alias: utils.helper(), pkg.Func()
+            ds = idx.lookup(i.files, call.name) or idx.ctor_in(i.files, call.name)
+            if ds:
+                return [(d, "sure") for d in ds[:2]]
+    return None
+
+
+def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
     fam = caller.family
+    by_import = _via_imports(call, caller, idx)
+    if by_import is not None:
+        return by_import
     cands = idx.by_name.get((fam, call.name), [])
 
     if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
         c = _nearest(idx.ctors.get((fam, call.name), []), caller)
-        return [(d, "sure" if len(c) == 1 else "likely") for d in c[:2]]
+        return [(d, "sure" if len(c) == 1 else "likely") for d in c]
     if not cands:
         return []
 
@@ -135,15 +240,15 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         same = [d for d in cands if d.container and d.container == caller.container]
         if same:
             local = [d for d in same if d.path == caller.path] or same
-            return [(d, "sure") for d in local[:2]]
+            return [(d, "sure") for d in local]
         # Inherited, or (Java) a static import.
         meths = [d for d in cands if d.container]
         return [(d, "likely") for d in meths] if 0 < len(meths) <= 2 else []
 
     if call.hint:
-        hinted = [d for d in cands if d.container == call.hint]
+        hinted = _nearest([d for d in cands if d.container == call.hint], caller)
         if hinted:
-            return [(d, "sure") for d in hinted[:2]]
+            return [(d, "sure") for d in hinted]
         # module.function() / pkg.Func()
         by_module = [d for d in cands if not d.container and
                      (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
@@ -184,6 +289,8 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     # kind == "other": receiver type unknown.
     if call.name in COMMON or call.name.startswith("__"):
         return []
+    if fam in ("rust", "java", "csharp"):
+        cands = [d for d in cands if d.container]  # x.f() can only reach a method in these languages
     cands = _nearest(cands, caller)
     if len(cands) == 1:
         return [(cands[0], "likely")]
@@ -434,7 +541,12 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     changes = gitio.changed_files(repo, mb, head_sha)
     log(f"{len(changes)} files changed between {mb[:8]} and {head_sha[:8]}")
 
-    head_paths = [p for p in gitio.list_tree(repo, head_sha) if lang_for(p) and not skip_path(p)]
+    tree_paths = gitio.list_tree(repo, head_sha)
+    head_paths = [p for p in tree_paths if lang_for(p) and not skip_path(p)]
+    layout = RepoLayout(set(tree_paths),
+                        crate_roots=sorted({posixpath.dirname(p) for p in tree_paths if p.endswith("Cargo.toml")},
+                                           key=len, reverse=True))
+    imports_by_path: dict[str, dict[str, Imported]] = {}
     head_defs: dict[str, list[Def]] = {}
     old_defs: dict[str, list[Def]] = {}
     partly_read: list[str] = []  # files where some code could not be parsed, so methods may be missing
@@ -442,12 +554,35 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     hl_base: dict[str, dict] = {}
     changed_new = {c.new_path for c in changes if c.new_path}
     with gitio.BlobReader(repo) as blobs:
+        gomod = blobs.read(head_sha, "go.mod") if "go.mod" in layout.paths else None
+        if gomod:
+            m = re.search(r"^module\s+(\S+)", gomod.decode("utf-8", "replace"), re.M)
+            layout.go_module = m.group(1) if m else None
+        # Packages that live in this repo: imports of them are not "outside the repo".
+        for manifest in [p for p in layout.paths if posixpath.basename(p) in ("package.json", "Cargo.toml", "go.mod",
+                                                                                "pyproject.toml", "setup.cfg")]:
+            if skip_path(manifest):
+                continue
+            raw = blobs.read(head_sha, manifest)
+            text = raw.decode("utf-8", "replace") if raw else ""
+            if manifest.endswith("package.json"):
+                m = re.search(r'"name"\s*:\s*"([^"]+)"', text)
+            elif manifest.endswith("go.mod"):
+                m = re.search(r"^module\s+(\S+)", text, re.M)
+            else:
+                m = re.search(r'^name\s*=\s*["\']([^"\']+)["\']', text, re.M)
+            if m:
+                layout.local_packages.add(m.group(1).replace("-", "_") if not manifest.endswith(("package.json", "go.mod")) else m.group(1))
         for p in head_paths:
             src = blobs.read(head_sha, p)
             if src is None or len(src) > MAX_FILE_BYTES:
                 continue
             if p in changed_new:
                 hl_head[p] = highlight(p, src)
+            try:
+                imports_by_path[p] = parse_imports(p, src.decode("utf-8", "replace"), FAMILY[lang_for(p)], layout)
+            except Exception as e:  # a strange import line costs that file its imports, nothing more
+                log(f"could not read imports of {p}: {e}")
             try:
                 head_defs[p], health = extract_with_health(p, src)
                 if health == "partial":
@@ -534,6 +669,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     # ---- call graph (only edges that start or end at a touched method)
     all_head = [d for ds in head_defs.values() for d in ds]
     idx = build_index(all_head, deleted)
+    idx.crate_roots = layout.crate_roots
+    idx.imports = imports_by_path
     head_box = {b.d.key: b for b in boxes.values() if b.status != "deleted"}
     del_box = {id(b.d): b for b in boxes.values() if b.status == "deleted"}
 
@@ -562,7 +699,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 if tbox is not None:
                     info = callers_of[tbox.id].setdefault(d.key, {
                         "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind,
-                        "hint": call.hint})
+                        "hint": call.hint, "call": call})
                     if conf == "sure":
                         info["confidence"] = "sure"
                     caller_defs[d.key] = d
@@ -661,13 +798,18 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         sig_changed = bool(b.status == "modified" and b.old is not None and
                            re.sub(r"\s+", "", _params(b.old)) != re.sub(r"\s+", "", _params(d)))
         callers = []
+        check_fit = sig_changed and d.typed and d.params is not None
         for c in sorted(callers_of.get(b.id, {}).values(), key=lambda c: (c["box"] is None, c["def"].path, c["line"])):
             cb = c["box"]
+            verdict, why = (None, "")
+            if check_fit and c["kind"] != "ref":
+                verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d))
             callers.append({
                 "id": cb.id if cb else None, "name": c["def"].qual, "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
                 "touched": bool(cb and cb.status != "context"), "test": is_test_path(c["def"].path),
                 "code": c["def"].code_at(c["line"]),
+                "fit": None if verdict is None else ("ok" if verdict else "breaks"), "fit_reason": why,
             })
         callees = []
         if b.status != "context":
@@ -723,7 +865,20 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     for b in out_boxes:
         if b["sig_changed"]:
             outside = [c for c in b["callers"] if not c["touched"]]
-            if outside:
+            broken = [c for c in b["callers"] if c["fit"] == "breaks"]
+            if broken:
+                left = sum(1 for c in broken if not c["touched"])
+                n = len(broken)
+                hints.append({"level": "danger", "box": b["id"],
+                              "text": f"{b['qual']} changed its signature, and {n} {'call' if n == 1 else 'calls'} "
+                                      f"no longer {'fits' if n == 1 else 'fit'} it"
+                                      + (f" ({left} outside this PR)" if left else "")})
+            elif outside and all(c["fit"] == "ok" for c in outside):
+                hints.append({"level": "info", "box": b["id"],
+                              "text": f"{b['qual']} changed its signature; its {len(outside)} "
+                                      f"{'caller' if len(outside) == 1 else 'callers'} outside this PR still "
+                                      f"{'fits' if len(outside) == 1 else 'fit'} it"})
+            elif outside:
                 tests = sum(1 for c in outside if c["test"])
                 note = "" if not tests else (" (it is a test)" if len(outside) == 1 else
                                              f" ({'all' if tests == len(outside) else tests} of them tests)")
@@ -742,7 +897,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 and not b["name"].startswith(("__", "test", "Test")) and b["name"] not in ("main", "init")):
             hints.append({"level": "info", "box": b["id"],
                           "text": f"{b['qual']} is new, and nothing in the repo calls it yet"})
-    hints = hints[:14]
+    order = {"danger": 0, "warn": 1, "info": 2}
+    hints = sorted(hints, key=lambda h: order[h["level"]])[:14]
 
     def count(status, tests):
         return sum(1 for b in out_boxes if b["status"] == status and b["test"] == tests)

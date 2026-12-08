@@ -166,3 +166,75 @@ def test_an_import_of_a_removed_function_is_still_a_caller(tmp_path):
     m = run(make_repo(tmp_path / "r", base, head))
     assert [c["name"] for c in box(m, "getQueryStrings", "deleted")["callers"]] == ["run"]
     assert m["hints"][0]["level"] == "danger"
+
+
+def test_a_new_required_parameter_breaks_the_callers_that_do_not_pass_it(tmp_path):
+    base = {"svc.py": "def charge(amount):\n    return amount\n",
+            "api.py": "from svc import charge\n\n\ndef pay():\n    return charge(10)\n\n\ndef refund():\n    return charge(amount=5)\n"}
+    head = dict(base, **{"svc.py": "def charge(amount, currency):\n    return amount, currency\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    b = box(m, "charge")
+    assert {c["name"]: (c["fit"], c["fit_reason"]) for c in b["callers"]} == {
+        "pay": ("breaks", "leaves out currency"), "refund": ("breaks", "leaves out currency")}
+    assert m["hints"][0]["level"] == "danger" and "no longer fit" in m["hints"][0]["text"]
+
+
+def test_overloads_are_told_apart_by_argument_count(tmp_path):
+    # MediatR: new LicenseAccessor(factory) was linked to both constructors.
+    cls = ("class LicenseAccessor {\n"
+           "    public LicenseAccessor(Factory f) { _f = f; }\n"
+           "    public LicenseAccessor(Config c, Container k, Logger l) { _c = c; }\n}\n")
+    base = {"src/LicenseAccessor.cs": cls,
+            "src/Use.cs": "class Use {\n    void One() { var a = new LicenseAccessor(factory); }\n"
+                          "    void Three() { var a = new LicenseAccessor(c, k, l); }\n}\n"}
+    head = dict(base, **{"src/LicenseAccessor.cs": cls.replace("_f = f;", "_f = f; Init();").replace("_c = c;", "_c = c; Init();")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    one = box(m, "LicenseAccessor.LicenseAccessor")
+    three = box(m, "LicenseAccessor.LicenseAccessor #2")
+    assert [c["name"] for c in one["callers"]] == ["Use.One"]
+    assert [c["name"] for c in three["callers"]] == ["Use.Three"]
+
+
+def test_rust_method_syntax_never_reaches_a_free_function(tmp_path):
+    # axum: `capture.strip_prefix('*')` (the standard library) was linked to axum's fn strip_prefix.
+    base = {"src/strip.rs": "pub fn strip_rest(uri: &str, p: &str) -> Option<String> { None }\n",
+            "src/path.rs": "fn parse(capture: &str) -> &str { capture.strip_rest(\"*\") }\n"}
+    head = dict(base, **{"src/strip.rs": "pub fn strip_rest(uri: &str, p: &str) -> Option<String> { Some(uri.into()) }\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert box(m, "strip_rest")["callers"] == []
+
+
+def test_a_method_of_the_callers_own_type_wins(tmp_path):
+    # axum: `other.into_inner()` inside Router.merge, where other: Self.
+    base = {"src/router.rs": "struct Router;\nimpl Router {\n    fn unwrap_all(self) -> u8 { 1 }\n"
+                             "    fn merge(self, other: Self) -> u8 { other.unwrap_all() }\n}\n",
+            "src/nested.rs": "struct Nested;\nimpl Nested {\n    fn unwrap_all(self) -> u8 { 2 }\n}\n"}
+    head = dict(base, **{"src/router.rs": base["src/router.rs"].replace("{ 1 }", "{ 3 }"),
+                         "src/nested.rs": base["src/nested.rs"].replace("{ 2 }", "{ 4 }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert [c["name"] for c in box(m, "Router.unwrap_all")["callers"]] == ["Router.merge"]
+    assert box(m, "Nested.unwrap_all")["callers"] == []
+
+
+def test_a_rust_item_without_pub_is_out_of_reach_from_another_crate(tmp_path):
+    # axum: examples called Router::nest_service, not the crate-private PathRouter::nest_service.
+    files = {
+        "axum/Cargo.toml": "[package]\nname = 'axum'\n",
+        "axum/src/router.rs": "pub struct Router;\nimpl Router {\n    pub fn nest_one(self, p: &str) -> Self { self }\n}\n",
+        "axum/src/path_router.rs": "struct PathRouter;\nimpl PathRouter {\n    fn nest_one(&mut self, p: &str) {}\n}\n",
+        "examples/demo/Cargo.toml": "[package]\nname = 'demo'\n",
+        "examples/demo/src/main.rs": "fn main() { let app = make().nest_one(\"/x\"); }\n",
+    }
+    head = dict(files, **{"axum/src/router.rs": files["axum/src/router.rs"].replace("{ self }", "{ let _ = p; self }"),
+                          "axum/src/path_router.rs": files["axum/src/path_router.rs"].replace("{}", "{ let _ = p; }")})
+    m = run(make_repo(tmp_path / "r", files, head))
+    assert [c["path"] for c in box(m, "Router.nest_one")["callers"]] == ["examples/demo/src/main.rs"]
+    assert box(m, "PathRouter.nest_one")["callers"] == []
+
+
+def test_an_overload_picked_by_argument_count_is_sure(tmp_path):
+    cls = ("class Acc {\n    public Acc(F f) { }\n    public Acc(C c, F f) { }\n    public Acc(C c, K k, L l) { }\n}\n")
+    base = {"src/Acc.cs": cls, "src/Use.cs": "class Use {\n    void Go() { var a = new Acc(c, f); }\n}\n"}
+    head = dict(base, **{"src/Acc.cs": cls.replace("public Acc(C c, F f) { }", "public Acc(C c, F f) { Init(); }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert [(c["name"], c["confidence"]) for c in box(m, "Acc.Acc #2")["callers"]] == [("Use.Go", "sure")]

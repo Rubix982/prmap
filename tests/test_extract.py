@@ -115,3 +115,80 @@ export class Factory {
     assert health == "recovered"
     assert {"Factory.defineMiddleware", "Factory.createApp"} <= {d.qual for d in found}
     assert next(d for d in found if d.qual == "Factory.createApp").start == 8  # line numbers stay true
+
+
+def test_csharp_classes_properties_and_calls():
+    found = defs("Shop/OrderService.cs", '''
+public class OrderService {
+    public OrderService(IRepo repo) { _repo = repo; }
+    public int Count => _repo.Count();
+    public string Plain { get; set; }
+    public Order Create(Cart cart, string? coupon = null) {
+        Validate(cart);
+        var o = new Order<Line>(cart);
+        this.Save(o);
+        OrderService.Helper(1);
+        items.ForEach(Process);
+        return o;
+    }
+    private static int Helper(int x) => x * 2;
+}
+''')
+    assert {"OrderService.OrderService", "OrderService.Count", "OrderService.Create", "OrderService.Helper"} == set(found)
+    assert found["OrderService.OrderService"].kind == "constructor"
+    assert {("Validate", "self", None), ("Order", "ctor", None), ("Save", "self", None),
+            ("Helper", "other", "OrderService"), ("Process", "ref", None)} <= calls(found["OrderService.Create"])
+    assert found["OrderService.Create"].signature == "Create(Cart cart, string? coupon = null)"
+
+
+def test_java_enum_constants_and_anonymous_classes_name_their_methods():
+    # gson: methods in enum constant bodies and anonymous TypeAdapters came out as "read #15".
+    found = defs("TypeAdapters.java", '''
+public final class TypeAdapters {
+  public static final TypeAdapter<Number> LONG = new TypeAdapter<Number>() {
+    public Number read(JsonReader in) { return in.nextLong(); }
+  };
+  enum Policy {
+    DOUBLE { public Double readNumber(JsonReader in) { return in.nextDouble(); } },
+    LAZY { public Number readNumber(JsonReader in) { return parse(in); } };
+  }
+  class Inner { void go() {} }
+}
+''')
+    assert {"TypeAdapters.LONG.read", "TypeAdapters.Policy.DOUBLE.readNumber",
+            "TypeAdapters.Policy.LAZY.readNumber", "TypeAdapters.Inner.go"} <= set(found)
+
+
+def _kinds(path, src, qual):
+    d = defs(path, src)[qual]
+    return [(p.name, p.kind) for p in d.params]
+
+
+def test_parameters_are_read_in_every_language():
+    assert _kinds("a.py", "class C:\n    def f(self, a, b=1, *args, c, d=2, **kw):\n        pass\n", "C.f") == [
+        ("a", "req"), ("b", "opt"), ("args", "var"), ("c", "kwreq"), ("d", "kwopt"), ("kw", "kwvar")]
+    assert _kinds("a.ts", "function f(a: string, b?: number, c = 3, ...rest: string[]) {}\n", "f") == [
+        ("a", "req"), ("b", "opt"), ("c", "opt"), ("rest", "var")]
+    assert _kinds("a.go", "package p\nfunc F(a, b int, c string, d ...int) {}\n", "F") == [
+        ("a", "req"), ("b", "req"), ("c", "req"), ("d", "var")]
+    assert _kinds("A.java", "class A { void f(int a, String... more) {} }\n", "A.f") == [("a", "req"), ("more", "var")]
+    assert _kinds("a.rs", "struct S;\nimpl S { fn f(&self, a: u8, b: &str) {} }\n", "S.f") == [("a", "req"), ("b", "req")]
+    assert _kinds("A.cs", "class A { void F(int a, string? b = null, params int[] ids) {} }\n", "A.F") == [
+        ("a", "req"), ("b", "opt"), ("ids", "var")]
+
+
+def test_a_call_fits_a_signature_or_says_why_not():
+    from prmap.langs import Call, Param, fit
+    sig = [Param("cart", "req"), Param("coupon", "req"), Param("idempotency_key", "opt")]
+    assert fit(sig, Call("f", "other", None, 1, args=2)) == (True, "")
+    assert fit(sig, Call("f", "other", None, 1, args=1)) == (False, "leaves out coupon")
+    assert fit(sig, Call("f", "other", None, 1, args=4))[0] is False
+    assert fit(sig, Call("f", "other", None, 1, args=1, kwargs=("coupon",))) == (True, "")
+    assert fit(sig, Call("f", "other", None, 1, args=2, kwargs=("idem",)))[1].startswith("passes idem=")
+    assert fit(sig, Call("f", "other", None, 1, args=None)) == (None, "")
+
+
+def test_calls_record_their_arguments_and_the_line_of_the_name():
+    found = defs("a.py", "def g(x):\n    return (builder\n        .make(1, 2, key=3))\n")
+    c = next(c for c in found["g"].calls if c.name == "make")
+    assert (c.args, c.kwargs, c.line) == (2, ("key",), 3)

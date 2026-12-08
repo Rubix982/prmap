@@ -25,7 +25,10 @@ def test_signature_change_with_untouched_callers(demo_model):
     assert b["sig"] == "create_order(self, cart, coupon, idempotency_key=None)"
     untouched = sorted(c["name"] for c in b["callers"] if not c["touched"])
     assert untouched == ["bulk_import", "test_create_order"]
-    assert any(h["box"] == b["id"] and h["level"] == "warn" for h in demo_model["hints"])
+    # The new parameter is optional, so the untouched callers still fit the new signature.
+    assert all(c["fit"] == "ok" for c in b["callers"])
+    hint = next(h for h in demo_model["hints"] if h["box"] == b["id"])
+    assert hint["level"] == "info" and "still fit" in hint["text"]
 
 
 def test_rename_and_move_are_one_changed_box(demo_model):
