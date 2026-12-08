@@ -1,0 +1,122 @@
+"""Types the code writes down, used to pick the right definition and to check signatures."""
+
+from conftest import make_repo, run
+
+TWO_SAVES = "class Repo:\n    def save(self, x):\n        return x\n\n\nclass Cache:\n    def save(self, x):\n        return x\n"
+
+
+def _callers(m, qual):
+    b = next(b for b in m["boxes"] if b["qual"] == qual)
+    return sorted((c["name"], c["confidence"]) for c in b["callers"])
+
+
+def _changed(base: dict, edit) -> dict:
+    return {k: edit(v) if k in edit.__dict__.get("files", base) else v for k, v in base.items()}
+
+
+def test_a_chain_is_typed_by_what_the_first_call_returns(tmp_path):
+    base = {"store.py": TWO_SAVES,
+            "app.py": "from store import Repo\n\n\ndef get_repo() -> Repo:\n    return Repo()\n\n\n"
+                      "def make_repo():\n    return Repo()\n\n\n"
+                      "def a():\n    get_repo().save(1)\n\n\ndef b():\n    make_repo().save(2)\n\n\n"
+                      "def c():\n    repo = get_repo()\n    repo.save(3)\n"}
+    head = dict(base, **{"store.py": TWO_SAVES.replace("return x\n", "return x, 1\n")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Repo.save") == [("a", "sure"), ("b", "sure"), ("c", "sure")]
+    assert _callers(m, "Cache.save") == []
+
+
+def test_typescript_return_types_type_the_chain(tmp_path):
+    cls = "export class Repo { save(x: number) { return x } }\nexport class Cache { save(x: number) { return x } }\n"
+    base = {"src/store.ts": cls,
+            "src/app.ts": "import { Repo } from './store'\nfunction getRepo(): Repo { return new Repo() }\n"
+                          "export function go() { getRepo().save(1) }\n"}
+    head = dict(base, **{"src/store.ts": cls.replace("return x", "return x + 1")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Repo.save") == [("go", "sure")]
+    assert _callers(m, "Cache.save") == []
+
+
+def test_rust_new_returns_self_so_router_and_path_router_part(tmp_path):
+    # axum: Router::new().nest_service(...) went to both Router and PathRouter.
+    src = ("pub struct Router;\npub struct PathRouter;\n"
+           "impl Router {\n    pub fn new() -> Self { Router }\n    pub fn nest_one(self, p: &str) -> Self { self }\n}\n"
+           "impl PathRouter {\n    pub fn new() -> Self { PathRouter }\n    pub fn nest_one(&mut self, p: &str) {}\n}\n")
+    base = {"Cargo.toml": "[package]\nname='x'\n", "src/lib.rs": src,
+            "src/app.rs": "use crate::Router;\npub fn build() { Router::new().nest_one(\"/x\"); }\n"}
+    head = dict(base, **{"src/lib.rs": src.replace("{ self }", "{ let _ = p; self }").replace("p: &str) {}", "p: &str) { let _ = p; }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Router.nest_one") == [("build", "sure")]
+    assert _callers(m, "PathRouter.nest_one") == []
+
+
+def test_go_variable_from_a_constructor_function(tmp_path):
+    src = ("package store\ntype Repo struct{}\ntype Cache struct{}\n"
+           "func NewRepo() (*Repo, error) { return &Repo{}, nil }\n"
+           "func (r *Repo) Save(x int) {}\nfunc (c *Cache) Save(x int) {}\n")
+    base = {"go.mod": "module ex.com/m\n", "store/store.go": src,
+            "app/app.go": "package app\nimport \"ex.com/m/store\"\nfunc Run() {\n\trepo, _ := store.NewRepo()\n\trepo.Save(1)\n}\n"}
+    head = dict(base, **{"store/store.go": src.replace("Save(x int) {}", "Save(x int) { _ = x }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Repo.Save") == [("Run", "sure")]
+    assert _callers(m, "Cache.Save") == []
+
+
+CS_OVERLOADS = ("class Pipe {\n"
+                "    public void Exec(Func<CancellationToken, ValueTask> cb) { }\n"
+                "    public void Exec(Func<Context, State, ValueTask> cb) { }\n"
+                "    public void Put(string key) { }\n"
+                "    public void Put(int id) { }\n}\n")
+
+
+def test_csharp_overloads_by_argument_type_and_lambda_parameters(tmp_path):
+    base = {"src/Pipe.cs": CS_OVERLOADS,
+            "src/Use.cs": "class Use {\n    void A(Pipe p) { p.Exec(static async token => { }); }\n"
+                          "    void B(Pipe p) { p.Exec((ctx, st) => default); }\n"
+                          "    void C(Pipe p) { p.Put(\"k\"); }\n    void D(Pipe p) { p.Put(7); }\n}\n"}
+    head = dict(base, **{"src/Pipe.cs": CS_OVERLOADS.replace("{ }", "{ Log(); }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Pipe.Exec") == [("Use.A", "sure")]
+    assert _callers(m, "Pipe.Exec #2") == [("Use.B", "sure")]
+    assert _callers(m, "Pipe.Put") == [("Use.C", "sure")]
+    assert _callers(m, "Pipe.Put #2") == [("Use.D", "sure")]
+
+
+def test_csharp_generic_class_is_not_its_non_generic_namesake(tmp_path):
+    src = "class Pipe {\n    public void Run() { }\n}\nclass Pipe<T> {\n    public void Run() { }\n}\n"
+    base = {"src/Pipe.cs": src, "src/Use.cs": "class Use {\n    void A(Pipe<int> p) { p.Run(); }\n    void B(Pipe q) { q.Run(); }\n}\n"}
+    head = dict(base, **{"src/Pipe.cs": src.replace("{ }", "{ Log(); }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Pipe<T>.Run") == [("Use.A", "sure")]
+    assert _callers(m, "Pipe.Run") == [("Use.B", "sure")]
+
+
+def test_signature_check_catches_a_wrong_argument_type(tmp_path):
+    base = {"pay.py": "def charge(amount: int) -> int:\n    return amount\n",
+            "api.py": "from pay import charge\n\n\ndef good():\n    return charge(10, \"USD\")\n\n\n"
+                      "def bad():\n    return charge(10, 20)\n"}
+    head = dict(base, **{"pay.py": "def charge(amount: int, currency: str) -> int:\n    return amount\n"})
+    m = run(make_repo(tmp_path / "r", base, head))
+    b = next(b for b in m["boxes"] if b["qual"] == "charge")
+    verdicts = {c["name"]: (c["fit"], c["fit_reason"]) for c in b["callers"]}
+    assert verdicts["good"] == ("ok", "")
+    assert verdicts["bad"] == ("breaks", "passes a number as currency, which takes str")
+
+
+def test_a_guessed_receiver_type_never_makes_an_overload_certain(tmp_path):
+    # Polly: `var resiliencePipeline = ResiliencePipeline.Empty` has no written type; prmap guessed the
+    # class from the name, kept only two of four overloads, and called the survivor certain.
+    cls = ("class Pipe {\n    public void Exec(Func<Ctx, State, ValueTask> cb, Ctx c, State s) { }\n"
+           "    public void Exec(Func<Ctx, ValueTask> cb, Ctx c) { }\n"
+           "    public void Exec(Func<State, Token, ValueTask> cb, State s, Token t) { }\n"
+           "    public void Exec(Func<Token, ValueTask> cb, Token t = default) { }\n}\n")
+    base = {"src/Pipe.cs": cls,
+            "src/Use.cs": "class Use {\n    void A() { var pipe = Pipe.Empty; var token = Token.None;\n"
+                          "        pipe.Exec(t => Get(t), token); }\n"
+                          "    void B(Pipe pipe, Token token) { pipe.Exec(async t => { }, token); }\n}\n"}
+    head = dict(base, **{"src/Pipe.cs": cls.replace("{ }", "{ Log(); }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    a = {b["qual"]: [(c["name"], c["confidence"]) for c in b["callers"] if c["name"] == "Use.A"] for b in m["boxes"]}
+    assert a["Pipe.Exec #2"] == [("Use.A", "likely")] and a["Pipe.Exec #4"] == [("Use.A", "likely")]
+    assert [(c["name"], c["confidence"]) for c in next(b for b in m["boxes"] if b["qual"] == "Pipe.Exec #4")["callers"]
+            if c["name"] == "Use.B"] == [("Use.B", "sure")]

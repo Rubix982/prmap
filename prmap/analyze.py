@@ -13,7 +13,8 @@ from pathlib import Path
 
 from . import gitio
 from .imports import EXTERNAL, Imported, RepoLayout, parse_imports
-from .langs import CONSTRUCTOR_NAMES, FAMILY, Call, Def, extract, extract_with_health, fit, highlight, lang_for
+from .langs import (CONSTRUCTOR_NAMES, FAMILY, Call, Def, arg_compat, extract, extract_with_health, fit,
+                    highlight, lang_for)
 
 SKIP_DIRS = {
     "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
@@ -86,6 +87,22 @@ class Index:
     classes: set[tuple[str, str]]
     crate_roots: list[str] = field(default_factory=list)  # folders holding a Cargo.toml, deepest first
     imports: dict[str, dict[str, Imported]] = field(default_factory=dict)  # file -> local name -> import
+    bases: dict[tuple[str, str], set] = field(default_factory=dict)  # (family, class) -> direct bases
+    _anc: dict = field(default_factory=dict)
+
+    def ancestors(self, family: str, cls: str) -> set:
+        key = (family, cls)
+        if key not in self._anc:
+            self._anc[key] = set()  # guards cycles
+            out: set = set()
+            for b in self.bases.get(key, ()):
+                out |= {b} | self.ancestors(family, b)
+            self._anc[key] = out
+        return self._anc[key]
+
+    def compat(self, family: str, lang: str):
+        names = {c for f, c in self.classes if f == family}
+        return lambda info, param: arg_compat(info, param, lang, names, lambda t: self.ancestors(family, t))
     by_file: dict[tuple[str, str], list[Def]] = field(default_factory=dict)  # (file, name) -> defs
 
     def lookup(self, files: list[str], symbol: str, depth: int = 3) -> list[Def]:
@@ -122,6 +139,10 @@ def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
     ctors: dict[tuple[str, str], list[Def]] = defaultdict(list)
     classes: set[tuple[str, str]] = set()
     by_file: dict[tuple[str, str], list[Def]] = defaultdict(list)
+    bases: dict[tuple[str, str], set] = {}
+    for d in defs:
+        if d.container and d.bases:
+            bases.setdefault((d.family, d.container), set()).update(d.bases)
     for d in defs:
         if d.kind in ("module", "test"):
             continue
@@ -131,7 +152,7 @@ def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
             classes.add((d.family, d.container))
         if d.kind == "constructor" and d.container:
             ctors[(d.family, d.container)].append(d)
-    return Index(by_name, ctors, classes, by_file=dict(by_file))
+    return Index(by_name, ctors, classes, by_file=dict(by_file), bases=bases)
 
 
 def _stem(path: str) -> str:
@@ -156,6 +177,14 @@ def _nearest(cands: list[Def], caller: Def) -> list[Def]:
     return [d for d in cands if shared(d) == best]
 
 
+def pretty(name: str) -> str:
+    """C#'s Pipe`1 (the generic Pipe<T>) as a reader writes it."""
+    def arity(m):
+        n = int(m.group(1))
+        return "<T>" if n == 1 else "<" + ", ".join(f"T{i + 1}" for i in range(n)) + ">"
+    return re.sub(r"`(\d+)", arity, name)
+
+
 def _overload_key(d: Def) -> tuple:
     # C# partial classes spread one class over several files (Polly's ResiliencePipeline).
     return (d.container, d.name) if d.family == "csharp" else (d.path, d.container, d.name)
@@ -172,6 +201,10 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     a method of the caller's own type wins, then the ones the arguments fit; overloads that
     still tie are only 'likely'."""
     found = _resolve_raw(call, caller, idx)
+    # Only a known type lets argument checks make a pick certain; a naming habit
+    # (`resiliencePipeline` holds a ResiliencePipeline) stays a guess.
+    type_known = (call.kind in ("self", "ctor") or call.typed_receiver
+                  or bool(call.hint and any(d.container == call.hint for d, _ in found)))
     # Rule out what the caller cannot reach: a private member of another class, a Rust item
     # without `pub` in another crate (axum's examples cannot call PathRouter's methods).
     reach = [x for x in found if not (x[0].private and x[0].container != caller.container and x[0].path != caller.path)
@@ -189,11 +222,70 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         fitting = [x for x in found if fit(x[0].params, call, _drop_receiver(call, x[0]))[0] is not False]
         if fitting and len(fitting) < len(found):
             found = fitting
-            if overloads and len(found) == 1:
+            if overloads and len(found) == 1 and type_known:
                 found = [(found[0][0], "sure")]  # the argument count picked the one overload
+    if len(found) > 1 and any(a is not None for a in call.arg_info):
+        overloads = len({_overload_key(d) for d, _ in found}) == 1
+        scored = []
+        for d, conf in found:
+            compat = idx.compat(d.family, d.lang)
+            slots = [p for p in (d.params or []) if p.kind in ("req", "opt")]
+            infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
+            verdicts = [compat(i, p) for i, p in zip(infos, slots)]
+            if False not in verdicts:
+                scored.append((sum(1 for v in verdicts if v), d, conf))
+        if scored:
+            best = max(x[0] for x in scored)
+            top = [x for x in scored if x[0] == best]
+            if len(top) < len(found):
+                found = [(d, c) for _, d, c in top]
+                if overloads and len(found) == 1 and type_known:
+                    found = [(found[0][0], "sure")]  # the argument types picked the one overload
     if len(found) > 1 and len({_overload_key(d) for d, _ in found}) == 1:
         found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
     return found[:3]
+
+
+class Typer:
+    """Resolves calls with what other calls return: get_repo().save() is Repo.save once get_repo is
+    known to return a Repo, and so is repo.save() after `repo = get_repo()`."""
+
+    def __init__(self, idx: Index):
+        self.idx = idx
+        self.memo: dict[int, list] = {}
+
+    def targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
+        key = id(call)
+        if key in self.memo:
+            return self.memo[key]
+        self.memo[key] = []  # a call chain that loops back resolves to nothing
+        self._prepare(call, caller)
+        out = resolve(call, caller, self.idx)
+        self.memo[key] = out
+        return out
+
+    def returns(self, call: Call, caller: Def) -> str | None:
+        found = self.targets(call, caller)
+        types = {d.returns for d, _ in found if d.returns}
+        if len(types) == 1:
+            return types.pop()
+        if not found and call.kind in ("bare", "ctor") and (caller.family, call.name) in self.idx.classes:
+            return call.name  # Repo() for a class with no constructor of its own
+        return None
+
+    def _prepare(self, call: Call, caller: Def):
+        if call.kind == "other" and not call.typed_receiver:
+            t = None
+            if call.recv_call is not None:
+                t = self.returns(call.recv_call, caller)
+            elif call.receiver and call.receiver in caller.var_calls:
+                t = self.returns(caller.var_calls[call.receiver], caller)
+            if t:
+                call.hint, call.typed_receiver = t, True
+        for i, a in enumerate(call.arg_info):
+            if a is not None and a[0] in ("call", "held"):
+                t = self.returns(a[1], caller) if a[1] is not None else None
+                call.arg_info[i] = ("type", t) if t else None
 
 
 def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
@@ -257,7 +349,7 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         # factory.make() where the class is Factory: a common naming habit, not proof.
         loose = [d for d in cands if d.container and d.container.lower() == call.hint.lower().lstrip("_")]
         if loose:
-            return [(d, "likely") for d in _nearest(loose, caller)[:2]]
+            return [(d, "likely") for d in _nearest(loose, caller)]
 
     if call.kind == "ref":
         # A name passed as a value: only trust it in the same file, or for one top-level function.
@@ -682,10 +774,11 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
 
     callers_of: dict[str, dict[str, dict]] = defaultdict(dict)  # target box id -> caller key -> info
     caller_defs: dict[str, Def] = {}
+    typer = Typer(idx)
     for d in all_head:
         src_box = box_for(d)
         for call in d.calls:
-            for target, conf in resolve(call, d, idx):
+            for target, conf in typer.targets(call, d):
                 if target is d:
                     continue
                 tbox = box_for(target)
@@ -694,14 +787,15 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 if src_box is not None:
                     e = src_box.callees.setdefault(target.key if tbox is None or tbox.status != "deleted" else "old:" + target.key, {
                         "def": target, "box": tbox, "confidence": conf, "line": call.line, "kind": call.kind})
-                    if conf == "sure":
-                        e["confidence"] = "sure"
+                    if conf == "sure" and e["confidence"] != "sure":
+                        e.update(confidence="sure", line=call.line, kind=call.kind)
                 if tbox is not None:
                     info = callers_of[tbox.id].setdefault(d.key, {
                         "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind,
                         "hint": call.hint, "call": call})
-                    if conf == "sure":
-                        info["confidence"] = "sure"
+                    if conf == "sure" and info["confidence"] != "sure":
+                        # Show the call that earned "sure", not the first one that was only a guess.
+                        info.update(confidence="sure", line=call.line, kind=call.kind, hint=call.hint, call=call)
                     caller_defs[d.key] = d
 
     # A call only reaches a removed definition with evidence (same file, an import, a qualifier):
@@ -722,6 +816,25 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             src = dropped["box"]
             if src is not None:
                 src.callees.pop("old:" + rb.d.key, None)
+
+    # A link found only by name, whose call fits neither the method's old signature nor its new
+    # one, is not a call to that method (Python's ContextVar.reset(token) is not HTTPParser.reset()).
+    for tid, callers in callers_of.items():
+        tb = boxes[tid]
+        if tb.status == "deleted" or tb.d.params is None:
+            continue
+        compat = idx.compat(tb.d.family, tb.d.lang)
+        for key in [k for k, c in callers.items() if c["confidence"] == "likely" and c["kind"] != "ref"]:
+            c = callers[key]
+            now_ok = fit(tb.d.params, c["call"], _drop_receiver(c["call"], tb.d), compat)[0]
+            if now_ok is not False:
+                continue
+            old_ok = (fit(tb.old.params, c["call"], _drop_receiver(c["call"], tb.old), compat)[0]
+                      if tb.old is not None and tb.old.params is not None else False)
+            if old_ok is False:
+                dropped = callers.pop(key)
+                if dropped["box"] is not None:
+                    dropped["box"].callees.pop(tb.d.key, None)
 
     # Calls a changed method gained or lost, by name.
     for b in boxes.values():
@@ -803,9 +916,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             cb = c["box"]
             verdict, why = (None, "")
             if check_fit and c["kind"] != "ref":
-                verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d))
+                verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d), idx.compat(d.family, d.lang))
             callers.append({
-                "id": cb.id if cb else None, "name": c["def"].qual, "path": c["def"].path,
+                "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
                 "touched": bool(cb and cb.status != "context"), "test": is_test_path(c["def"].path),
                 "code": c["def"].code_at(c["line"]),
@@ -816,7 +929,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             for c in sorted(b.callees.values(), key=lambda c: c["line"]):
                 cb = c["box"]
                 callees.append({
-                    "id": cb.id if cb else None, "name": c["def"].qual, "path": c["def"].path,
+                    "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                     "line": c["def"].start, "confidence": c["confidence"], "ref": c["kind"] == "ref",
                     "touched": bool(cb and cb.status != "context"),
                     "new": c["def"].name in b.gained,
@@ -824,7 +937,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                     "call_line": c["line"], "code": d.code_at(c["line"]),
                 })
         out_boxes.append({
-            "id": b.id, "name": d.name, "qual": d.qual, "container": d.container, "kind": d.kind,
+            "id": b.id, "name": d.name, "qual": pretty(d.qual), "container": pretty(d.container or "") or None, "kind": d.kind,
             "status": b.status, "path": d.path, "line": d.start, "end": d.end, "lang": d.lang,
             "sig": d.signature, "old_sig": b.old.signature if sig_changed and b.old else None,
             "sig_changed": sig_changed, "note": b.note, "plus": plus, "minus": minus,

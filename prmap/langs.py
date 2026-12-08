@@ -13,7 +13,7 @@ from functools import lru_cache
 import tree_sitter as ts
 
 
-@dataclass
+@dataclass(eq=False)
 class Call:
     name: str
     kind: str  # bare | self | other | ctor | ref
@@ -23,12 +23,15 @@ class Call:
     kwargs: tuple = ()  # names of keyword / named arguments
     receiver: str | None = None  # `other` in other.f(); None for chains like a.b().f()
     typed_receiver: bool = False  # the receiver's type was read from a declaration
+    recv_call: "Call | None" = None  # get_repo() in get_repo().save(): typed by what it returns
+    arg_info: list = field(default_factory=list)  # per positional argument, see describe_arg()
 
 
 @dataclass
 class Param:
     name: str
     kind: str  # req | opt | var (*args, ...rest, params) | kwreq | kwopt (keyword-only) | kwvar (**kwargs)
+    type_text: str | None = None  # as written: "int", "Func<CancellationToken, ValueTask>", "&mut Self"
 
 
 @dataclass
@@ -50,6 +53,9 @@ class Def:
     typed: bool = True  # do wrong argument counts fail? (not in plain JavaScript)
     private: bool = False  # `private`: callable only from its own class (Java, C#, TypeScript)
     crate_only: bool = False  # Rust without `pub`: callable only inside its own crate
+    returns: str | None = None  # the type it returns, when declared or plainly built in a return
+    bases: set = field(default_factory=set)  # the container's base classes and interfaces
+    var_calls: dict = field(default_factory=dict)  # repo = get_repo(): variable -> the Call it holds
 
     def code_at(self, line: int) -> str:
         """The source line a call sits on, trimmed."""
@@ -165,6 +171,8 @@ class Extractor:
                           1, src.count(b"\n") + 1, "", "")
         self.lines = src.decode("utf-8", "replace").split("\n")
         self.field_types: dict[str, dict[str, str]] = {}  # class -> field -> type
+        self._calls_at: dict[tuple, Call] = {}  # (start, end) of a call node -> its Call
+        self.bases: dict[str, set] = {}  # class -> what it extends or implements
 
     # ---- per-language hooks
     def container_name(self, node: ts.Node) -> str | None:
@@ -184,7 +192,27 @@ class Extractor:
     def _type_receivers(self, d: Def, node: ts.Node):
         """x.f() where x's type is written down (a parameter, a local, a field): f is that type's."""
         types: dict[str, str] = dict(self.field_types.get(d.container or "", {}))
-        _decls(self.lang, node, d.container, types)
+        held: dict[str, tuple] = {}
+        _decls(self.lang, node, d.container, types, held)
+        d.var_calls = {v: self._calls_at[k] for v, k in held.items() if k in self._calls_at and v not in types}
+        for c in d.calls:
+            key = getattr(c, "_recv_key", None)
+            if key is not None:
+                c.recv_call = self._calls_at.get(key)
+            info = []
+            for a in getattr(c, "_arg_desc", []):
+                if a is None:
+                    info.append(None)
+                elif a[0] == "var":
+                    info.append(("type", types[a[1]]) if types.get(a[1]) else ("held", d.var_calls[a[1]]) if a[1] in d.var_calls else None)
+                elif a[0] == "new":
+                    tn = type_name(a[1], d.container, self.lang)
+                    info.append(("type", tn) if tn else None)
+                elif a[0] == "call":
+                    info.append(("call", self._calls_at.get(a[1])))
+                else:
+                    info.append(a)
+            c.arg_info = info
         if self.lang == "python" and d.container:  # self.repo assigned in __init__
             types.update(self.field_types.get(d.container, {}))
         for c in d.calls:
@@ -242,6 +270,7 @@ class Extractor:
             for k, v in list(fields.items()):
                 if v and not k.startswith("self."):
                     self.field_types[cname].setdefault("self." + k, v)
+            self.bases.setdefault(cname, set()).update(class_bases(self.lang, node))
             for child in node.children:
                 self._walk(child, scope + [cname], None, None)
             return
@@ -262,6 +291,8 @@ class Extractor:
                 d.params = parse_params(self.lang, params_node(node), bool(container) or kind == "constructor")
                 d.typed = self.lang != "javascript"
                 d.private, d.crate_only = visibility(self.lang, node)
+                d.returns = returns_of(self.lang, node, container, kind)
+                d.bases = self.bases.setdefault(container, set()) if container else set()
                 self.defs.append(d)
                 for child in node.children:
                     self._walk(child, scope, d, recv_var)
@@ -276,6 +307,19 @@ class Extractor:
                     c.args, c.kwargs, line = call_shape(node)
                     c.line = line or c.line
                     c.receiver = receiver_of(node)
+                    self._calls_at[(node.start_byte, node.end_byte)] = c
+                    obj = receiver_node(node)
+                    obj = _unwrap(obj) if obj is not None else None
+                    if obj is not None and obj.type in CALL_NODES:
+                        c._recv_key = (obj.start_byte, obj.end_byte)  # a.b().c(): typed once b is known
+                    elif obj is not None and obj.type in NEW_NODES and not c.hint:
+                        c.hint = type_name(_text(obj.child_by_field_name("constructor") or obj.child_by_field_name("type")),
+                                           None, self.lang)
+                        c.typed_receiver = bool(c.hint)
+                    args = node.child_by_field_name("arguments")
+                    c._arg_desc = [describe_arg(a) for a in (args.named_children if args is not None else [])
+                                   if a.type not in ("comment", "keyword_argument", "line_comment", "block_comment")
+                                   and not (a.type == "argument" and any(x.type == "name_colon" for x in a.children))]
             target.calls.extend(found)
             if current is None:
                 for c in found:
@@ -643,7 +687,11 @@ class JavaExtractor(Extractor):
 class RustExtractor(Extractor):
     def container_name(self, node):
         if node.type == "impl_item":
-            return _strip_generics(_text(_field(node, "type")))
+            tr = _field(node, "trait")
+            name = _strip_generics(_text(_field(node, "type")))
+            if tr is not None:
+                self.bases.setdefault(name, set()).add(type_name(_text(tr), None) or _text(tr))
+            return name
         if node.type == "trait_item":
             return _text(_field(node, "name"))
         return None
@@ -752,32 +800,98 @@ WRAPPERS = {"Optional", "Option", "Box", "Rc", "Arc", "Ref", "RefMut", "Cell", "
             "Nullable", "Lazy", "Task", "ValueTask"}
 
 
-def type_name(text: str, container: str | None) -> str | None:
+def _top_args(inner: str) -> list[str]:
+    out, depth, cur = [], 0, ""
+    for ch in inner:
+        if ch in "<[(":
+            depth += 1
+        elif ch in ">])":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+def type_name(text: str, container: str | None, lang: str | None = None) -> str | None:
     """`&mut Self` -> the container, `Optional[Repo]` -> Repo, `*pkg.Server` -> Server."""
     t = re.sub(r"\b(mut|const|readonly|ref|out|in|dyn|impl)\b|[&*?]", " ", text).strip()
+    arity = 0
     while True:
         m = re.match(r"^([\w.:]+)\s*[<\[](.*)[>\]]\s*$", t)
         if not m:
             break
         outer = re.split(r"[.:]+", m.group(1))[-1]
         if outer in WRAPPERS:
-            t = m.group(2).split(",")[0].strip()
+            t = _top_args(m.group(2))[0] if m.group(2).strip() else outer
             continue
+        arity = len(_top_args(m.group(2)))
         t = m.group(1)
         break
+    if lang == "csharp" and arity:
+        base = re.split(r"[.:]+", t.split("|")[0].strip())[-1].strip()
+        return f"{base}`{arity}" if re.fullmatch(r"[A-Za-z_]\w*", base or "") else None
     t = re.split(r"[.:]+", t.split("|")[0].strip())[-1].strip()
     if t == "Self":
         return container
     return t if re.fullmatch(r"[A-Za-z_]\w*", t or "") else None
 
 
-def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str]):
-    """Fill `out` with variable -> type from declarations under `node` (parameters, locals, fields)."""
+def _note_held(lang: str, n: ts.Node, held: dict):
+    t = n.type
+    if t == "assignment" and lang == "python":
+        left = n.child_by_field_name("left")
+        k = _held_call(n.child_by_field_name("right"))
+        if left is not None and left.type == "identifier" and k:
+            held[_text(left)] = k
+    elif t == "variable_declarator" and lang in ("javascript", "typescript", "tsx"):
+        name = n.child_by_field_name("name")
+        k = _held_call(n.child_by_field_name("value"))
+        if name is not None and name.type == "identifier" and k:
+            held[_text(name)] = k
+    elif t == "let_declaration":
+        pat = n.child_by_field_name("pattern")
+        k = _held_call(n.child_by_field_name("value"))
+        if pat is not None and pat.type == "identifier" and k:
+            held[_text(pat)] = k
+    elif t == "short_var_declaration":
+        left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+        if left is not None and right is not None and left.named_children and right.named_children:
+            k = _held_call(right.named_children[0])
+            if k:
+                held[_text(left.named_children[0])] = k  # repo, err := getRepo()
+    elif t in ("local_variable_declaration", "variable_declaration") and lang in ("java", "csharp"):
+        for d in n.named_children:
+            if d.type == "variable_declarator":
+                name = d.child_by_field_name("name")
+                val = d.child_by_field_name("value") or next((c for c in d.named_children if c.type in CALL_NODES), None)
+                k = _held_call(val)
+                if name is not None and k:
+                    held[_text(name)] = k
+
+
+def _held_call(value: ts.Node | None) -> tuple | None:
+    v = _unwrap(value) if value is not None else None
+    return (v.start_byte, v.end_byte) if v is not None and v.type in CALL_NODES else None
+
+
+def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str], held: dict | None = None):
+    """Fill `out` with variable -> type from declarations under `node` (parameters, locals, fields).
+    Variables assigned straight from a call go into `held` (variable -> call position), to be typed
+    by what that call returns."""
+    held = {} if held is None else held
     stack = [node]
     while stack:
         n = stack.pop()
         t = n.type
         name = typ = None
+        if t in ("assignment", "variable_declarator", "let_declaration", "short_var_declaration",
+                 "local_variable_declaration", "variable_declaration"):
+            _note_held(lang, n, held)
         if lang == "python":
             if t in ("typed_parameter", "typed_default_parameter"):
                 name = next((c for c in n.named_children if c.type == "identifier"), None)
@@ -792,7 +906,7 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str])
                 if left is not None and left.type == "attribute" and _text(left.child_by_field_name("object")) == "self":
                     name = left  # self.repo = Repo()
                     if typ is not None:
-                        out["self." + _text(left.child_by_field_name("attribute"))] = type_name(_text(typ), container) or ""
+                        out["self." + _text(left.child_by_field_name("attribute"))] = type_name(_text(typ), container, lang) or ""
                     name = None
                 elif left is not None and left.type == "identifier":
                     name = left
@@ -811,13 +925,15 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str])
         elif lang == "java":
             if t in ("formal_parameter", "local_variable_declaration", "field_declaration"):
                 typ = n.child_by_field_name("type")
+                if typ is not None and _text(typ) == "var":
+                    typ = None
                 if t == "formal_parameter":
                     name = n.child_by_field_name("name")
                 else:
                     for d in n.named_children:
                         if d.type == "variable_declarator" and typ is not None:
                             key = _text(d.child_by_field_name("name"))
-                            out[("self." + key) if t == "field_declaration" else key] = type_name(_text(typ), container) or ""
+                            out[("self." + key) if t == "field_declaration" else key] = type_name(_text(typ), container, lang) or ""
                             if t == "field_declaration":
                                 out.setdefault(key, out["self." + key])
                     typ = None
@@ -836,7 +952,7 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str])
                         val = next((c for c in d.named_children if c.type == "object_creation_expression"), None)
                         tt = val.child_by_field_name("type") if val is not None else None
                     if tt is not None:
-                        out[key] = type_name(_text(tt), container) or ""
+                        out[key] = type_name(_text(tt), container, lang) or ""
                         if field:
                             out["self." + key] = out[key]
                 typ = None
@@ -847,7 +963,7 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str])
                 typ = n.child_by_field_name("type")
                 for c in n.children:
                     if c.type == "identifier" and typ is not None:
-                        out[_text(c)] = type_name(_text(typ), container) or ""
+                        out[_text(c)] = type_name(_text(typ), container, lang) or ""
                 typ = None
             elif t == "short_var_declaration":
                 left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
@@ -869,10 +985,263 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str])
                 if name is not None and name.type != "identifier":
                     name = next((c for c in name.named_children if c.type == "identifier"), None)
         if name is not None and typ is not None:
-            tn = type_name(_text(typ), container)
+            tn = type_name(_text(typ), container, lang)
             if tn:
                 out[_text(name)] = tn
         stack.extend(n.children)
+
+
+RETURN_FIELDS = {"python": "return_type", "javascript": "return_type", "typescript": "return_type", "tsx": "return_type",
+                 "go": "result", "java": "type", "rust": "return_type", "csharp": "returns"}
+CALL_NODES = {"call", "call_expression", "invocation_expression", "method_invocation"}
+NEW_NODES = {"new_expression", "object_creation_expression"}
+LAMBDAS = {"lambda", "arrow_function", "function_expression", "func_literal", "lambda_expression", "closure_expression"}
+TEXT_LITS = {"string", "string_literal", "interpreted_string_literal", "raw_string_literal", "template_string",
+             "verbatim_string_literal", "interpolated_string_expression", "concatenated_string", "char_literal",
+             "character_literal", "rune_literal"}
+NUM_LITS = {"integer", "float", "number", "int_literal", "float_literal", "integer_literal", "decimal_integer_literal",
+            "decimal_floating_point_literal", "hex_integer_literal", "real_literal", "imaginary_literal"}
+BOOL_LITS = {"true", "false", "boolean_literal"}
+NULL_LITS = {"none", "null", "nil", "null_literal", "undefined"}
+
+
+def returns_of(lang: str, node: ts.Node, container: str | None, kind: str) -> str | None:
+    if kind == "constructor":
+        return container
+    f = RETURN_FIELDS.get(lang)
+    rt = node.child_by_field_name(f) if f else None
+    if rt is None and node.type == "variable_declarator":
+        v = node.child_by_field_name("value")
+        rt = v.child_by_field_name("return_type") if v is not None else None
+    if rt is not None:
+        if rt.type == "type_annotation" and rt.named_children:
+            rt = rt.named_children[0]
+        if rt.type == "parameter_list":  # Go (Repo, error)
+            first = next((c for c in rt.named_children if c.type == "parameter_declaration"), None)
+            rt = first.child_by_field_name("type") if first is not None else None
+        if rt is not None:
+            t = type_name(_text(rt), container, lang)
+            return None if t in ("void", "None", "Unit") else t
+    # No declared type: look for an obvious `return Repo(...)`, `return new Repo()`, `return &Repo{}`.
+    stack = [node.child_by_field_name("body") or node]
+    while stack:
+        n = stack.pop()
+        if n.type in LAMBDAS and n is not node:
+            continue
+        if n.type == "return_statement" and n.named_children:
+            e = n.named_children[0]
+            if e.type == "expression_list" and e.named_children:
+                e = e.named_children[0]
+            if e.type == "unary_expression":
+                e = e.child_by_field_name("operand") or e
+            if e.type in NEW_NODES:
+                return type_name(_text(e.child_by_field_name("constructor") or e.child_by_field_name("type")), container, lang)
+            if e.type == "composite_literal":
+                return type_name(_text(e.child_by_field_name("type")), container, lang)
+            if e.type == "call" and lang == "python":
+                fn = e.child_by_field_name("function")
+                if fn is not None and fn.type == "identifier" and _text(fn)[:1].isupper():
+                    return _text(fn)
+        stack.extend(n.children)
+    return None
+
+
+def _unwrap(node: ts.Node) -> ts.Node:
+    while node is not None and node.type in ("await_expression", "parenthesized_expression", "await", "try_expression",
+                                              "non_null_expression"):
+        kids = node.named_children
+        if not kids:
+            break
+        node = kids[-1]
+    return node
+
+
+def receiver_node(node: ts.Node) -> ts.Node | None:
+    fn = node.child_by_field_name("function")
+    if fn is None and node.type == "method_invocation":
+        return node.child_by_field_name("object")
+    if fn is None:
+        return None
+    return (fn.child_by_field_name("object") or fn.child_by_field_name("operand")
+            or fn.child_by_field_name("value") or fn.child_by_field_name("expression"))
+
+
+def _lambda_gives_value(lam: ts.Node) -> bool | None:
+    """Does this lambda produce a value? True for `x => 42` or a block with `return expr`, False for a
+    block with no `return expr`, None when the body is a call (it may or may not return something)."""
+    body = lam.child_by_field_name("body")
+    if body is None:
+        return None
+    if body.type not in ("block", "statement_block"):
+        # `x => 42` gives a value; `x => default`, `x => task`, `x => Run()` may be a Task themselves.
+        e = _unwrap(body)
+        return True if e is not None and e.type in TEXT_LITS | NUM_LITS | BOOL_LITS else None
+    stack = list(body.children)
+    while stack:
+        n = stack.pop()
+        if n.type in LAMBDAS or n.type in ("local_function_statement", "function_declaration"):
+            continue
+        if n.type == "return_statement":
+            return bool(n.named_children)
+        stack.extend(n.children)
+    return False
+
+
+def _delegate_gives_value(text: str) -> bool | None:
+    """Func<…, ValueTask> and Action produce nothing; Func<…, ValueTask<T>> and Func<…, int> produce a value."""
+    t = text.strip()
+    if re.match(r"^(?:System\.)?Action\b", t):
+        return False
+    m = re.match(r"^(?:System\.)?Func\s*<(.*)>$", t)
+    if m:
+        ret = _top_args(m.group(1))[-1].strip()
+        if re.fullmatch(r"(?:System\.Threading\.Tasks\.)?(Task|ValueTask)", ret):
+            return False
+        return True
+    return None
+
+
+def describe_arg(a: ts.Node):
+    """What an argument is, as far as the syntax says: ("lit", text|number|bool|null), ("var", name),
+    ("type", T) for new T(...), ("lambda", n parameters), ("call", key) or None."""
+    if a.type == "argument" and a.named_children:  # C#
+        a = a.named_children[-1]
+    a = _unwrap(a)
+    if a is None:
+        return None
+    t = a.type
+    if t in TEXT_LITS:
+        return ("lit", "text")
+    if t in NUM_LITS:
+        return ("lit", "number")
+    if t in BOOL_LITS:
+        return ("lit", "bool")
+    if t in NULL_LITS:
+        return ("lit", "null")
+    if t == "identifier":
+        return ("var", _text(a))
+    if t in NEW_NODES:
+        return ("new", _text(a.child_by_field_name("constructor") or a.child_by_field_name("type")))
+    if t in LAMBDAS:
+        ps = a.child_by_field_name("parameters") or a.child_by_field_name("parameter")
+        if ps is None:
+            n = 1 if any(c.type in ("implicit_parameter", "identifier") for c in a.children[:3]) else 0
+        elif ps.type in ("identifier", "implicit_parameter"):
+            n = 1
+        else:
+            n = len([c for c in ps.named_children if c.type not in ("comment",)])
+        return ("lambda", n, _lambda_gives_value(a))
+    if t in CALL_NODES:
+        return ("call", (a.start_byte, a.end_byte))
+    return None
+
+
+def class_bases(lang: str, node: ts.Node) -> set[str]:
+    names: set[str] = set()
+    for c in node.children:
+        if c.type in ("argument_list", "class_heritage", "superclass", "super_interfaces", "base_list",
+                      "extends_clause", "implements_clause", "extends_interfaces"):
+            for t in re.findall(r"[A-Za-z_][\w.]*(?:<[^<>]*>)?", _text(c)):
+                tn = type_name(t, None, lang)
+                if tn and tn not in ("extends", "implements", "object", "Object"):
+                    names.add(tn)
+    return names
+
+
+TEXT_T = {"str", "string", "String", "char", "CharSequence", "Text", "rune"}
+NUM_T = {"int", "float", "double", "long", "short", "byte", "decimal", "number", "bigint", "complex",
+         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
+         "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+         "float32", "float64", "Integer", "Long", "Double", "Float", "Short", "Byte", "BigInteger", "BigDecimal",
+         "Decimal", "sbyte", "ushort", "ulong", "nint", "nuint"}
+BOOL_T = {"bool", "boolean", "Boolean"}
+
+
+def type_family(t: str | None) -> str | None:
+    if t in TEXT_T:
+        return "text"
+    if t in NUM_T:
+        return "number"
+    if t in BOOL_T:
+        return "bool"
+    return None
+
+
+def delegate_arity(text: str) -> int | None:
+    """How many parameters a function-typed parameter takes: Func<A, R>, Action<A>, Callable[[A], R],
+    (a: A) => R, impl Fn(A) -> R, func(a int) error."""
+    t = text.strip()
+    m = re.match(r"^(?:System\.)?(Func|Action)\s*(?:<(.*)>)?$", t)
+    if m:
+        args = _top_args(m.group(2)) if m.group(2) else []
+        return len(args) - 1 if m.group(1) == "Func" else len(args)
+    m = re.match(r"^(?:typing\.)?Callable\[\s*\[(.*?)\]\s*,", t)
+    if m:
+        return len(_top_args(m.group(1)))
+    m = re.match(r"^\((.*)\)\s*=>", t)
+    if m:
+        return len(_top_args(m.group(1)))
+    m = re.search(r"\b(?:Fn|FnMut|FnOnce)\((.*?)\)", t)
+    if m:
+        return len(_top_args(m.group(1)))
+    m = re.match(r"^func\s*\((.*?)\)", t)
+    if m:
+        return len(_top_args(m.group(1)))
+    return None
+
+
+def arg_compat(info, param: Param, lang: str, classes: set, ancestors) -> bool | None:
+    """Can this argument go into this parameter? True, False, or None when the syntax cannot tell.
+    `classes` are the repo's class names; `ancestors(T)` gives T's bases, transitively."""
+    if info is None or not param.type_text:
+        return None
+    raw = param.type_text
+    if "|" in raw or raw.startswith(("Union", "Any", "any", "object", "Object", "unknown", "dynamic", "interface{}")):
+        return None
+    pt = type_name(raw, None, lang)
+    if not pt:
+        return None
+    pfam = type_family(pt)
+    kind = info[0]
+    if kind == "lit":
+        fam = info[1]
+        if fam == "null":
+            return None
+        if pfam:
+            return fam == pfam or (lang == "python" and fam == "bool" and pfam == "number")
+        return False if pt in classes else None
+    if kind == "type":
+        at = info[1]
+        afam = type_family(at)
+        if afam or pfam:
+            if afam and pfam:
+                return afam == pfam
+            other = pt if afam else at
+            return False if other in classes else None
+        if at == pt or pt in ancestors(at):
+            return True
+        if at in classes and pt in classes and lang not in ("go", "rust", "javascript"):
+            return False
+        return None
+    if kind == "lambda":
+        n = delegate_arity(raw)
+        if n is not None and n != info[1]:
+            return False
+        gives, wants = (info[2] if len(info) > 2 else None), _delegate_gives_value(raw)
+        if gives is not None and wants is not None and gives != wants:
+            return False
+        return True if n is not None else None
+    return None
+
+
+def describe_for_reason(info) -> str:
+    if info[0] == "lit":
+        return {"text": "a string", "number": "a number", "bool": "true or false"}.get(info[1], "a value")
+    if info[0] == "type":
+        return f"a {info[1].split('`')[0]}"
+    if info[0] == "lambda":
+        return f"a function of {info[1]} parameter{'s' if info[1] != 1 else ''}"
+    return "a value"
 
 
 def params_node(node: ts.Node) -> ts.Node | None:
@@ -891,7 +1260,27 @@ def params_node(node: ts.Node) -> ts.Node | None:
     return node.child_by_field_name("parameter")
 
 
+_pending_type: list = [None, 0]
+
+
+def _set_types(out: list, before: int, ttext: str | None, _step: bool = False):
+    # Give the parameters added for the previous child its type text, then remember this child's.
+    prev_text, prev_before = _pending_type
+    for p in out[prev_before:]:
+        if p.type_text is None:
+            p.type_text = prev_text
+    _pending_type[0], _pending_type[1] = ttext, before
+
+
 def parse_params(lang: str, node: ts.Node | None, method: bool) -> list[Param] | None:
+    _pending_type[0], _pending_type[1] = None, 0
+    result = _parse_params(lang, node, method)
+    if result is not None:
+        _set_types(result, len(result), None)
+    return result
+
+
+def _parse_params(lang: str, node: ts.Node | None, method: bool) -> list[Param] | None:
     if node is None:
         return None
     if node.type == "identifier":  # x => …
@@ -900,6 +1289,12 @@ def parse_params(lang: str, node: ts.Node | None, method: bool) -> list[Param] |
     kw_only = False
     kids = [c for c in node.named_children if c.type not in ("comment", "line_comment", "block_comment")]
     for i, c in enumerate(kids):
+        before = len(out)
+        tnode = c.child_by_field_name("type")
+        if tnode is not None and tnode.type == "type_annotation" and tnode.named_children:
+            tnode = tnode.named_children[0]
+        ttext = _text(tnode) if tnode is not None else None
+        _set_types(out, before, ttext, _step=True)
         t = c.type
         name = _text(c.child_by_field_name("name") or c.child_by_field_name("pattern") or c)
         name = re.sub(r"^[*.]+", "", name.split(":")[0].split("=")[0].strip())
@@ -979,8 +1374,9 @@ def visibility(lang: str, node: ts.Node) -> tuple[bool, bool]:
     return False, False
 
 
-def fit(params: list[Param] | None, call: Call, drop_receiver: bool = False) -> tuple[bool | None, str]:
-    """Would this call be accepted by these parameters? (True, ""), (False, why) or (None, "")."""
+def fit(params: list[Param] | None, call: Call, drop_receiver: bool = False, compat=None) -> tuple[bool | None, str]:
+    """Would this call be accepted by these parameters? (True, ""), (False, why) or (None, "").
+    With `compat(info, param)`, the argument types are checked as well as their number."""
     if params is None or call.args is None:
         return None, ""
     pos = call.args - (1 if drop_receiver else 0)
@@ -997,6 +1393,11 @@ def fit(params: list[Param] | None, call: Call, drop_receiver: bool = False) -> 
     unknown = [k for k in call.kwargs if k not in names and not any_kw]
     if unknown:
         return False, "passes " + ", ".join(f"{k}=" for k in unknown) + ", which the signature does not have"
+    if compat is not None:
+        infos = call.arg_info[1:] if drop_receiver else call.arg_info
+        for info, p in zip(infos, slots):
+            if compat(info, p) is False:
+                return False, f"passes {describe_for_reason(info)} as {p.name}, which takes {p.type_text}"
     return True, ""
 
 
@@ -1114,7 +1515,10 @@ class CSharpExtractor(Extractor):
 
     def container_name(self, node):
         if node.type in self.CONTAINERS:
-            return _text(_field(node, "name"))
+            name = _text(_field(node, "name"))
+            tp = next((c for c in node.children if c.type == "type_parameter_list"), None)
+            # ResiliencePipeline and ResiliencePipeline<T> are two classes; .NET writes the second `1.
+            return f"{name}`{len(tp.named_children)}" if tp is not None else name
         return None
 
     def def_info(self, node, container):

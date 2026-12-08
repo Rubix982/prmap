@@ -164,24 +164,33 @@ Or open `examples/demo.html` directly.
 
 ## How accurate the lines are
 
-prmap matches calls by name, the caller's imports, and declared variable types
-(`IRepo repo`, `other: Self`, `s *Server`, `const app = new Hono()`,
-`self.repo = Repo()`). It picks among overloads by argument count, and rules out
-what the caller cannot reach (`private` members of other classes, Rust items
-without `pub` in another crate). I checked the lines by drawing random caller
-links, at most two per method, and reading each call site.
+prmap matches a call to a definition using, in order: the caller's imports,
+the type written down for the receiver (`IRepo repo`, `other: Self`,
+`s *Server`, `const app = new Hono()`, `self.repo = Repo()`), the type the
+previous call in a chain returns (`get_repo().save()`, `Router::new().nest()`,
+`repo = get_repo(); repo.save()`), and finally the name. Among overloads it
+picks by the number of arguments, then by their types: literals, typed
+variables, `new X()`, and a lambda's parameter count and whether it returns a
+value, compared with `Func<…>`, `Action<…>`, `Callable[…]`, `Fn(…)`,
+`(a) => b` and `func(…)` parameters. It rules out what the caller cannot reach
+(`private` members of other classes, Rust items without `pub` in another
+crate).
 
-- **Python, TypeScript, Go** (hono #5693, cobra #2356, flask #5928,
-  httpx #3673): solid lines 45 of 45 correct. Dashed lines 17 of 19 on a
-  fresh sample.
-- **Java, Rust, C#** (gson #3185, commons-lang #1927, axum #3981,
-  Polly #3313, MediatR #1192): solid lines 30 of 30 on a fresh sample.
-  Dashed lines 15 of 20. The five wrong ones were C# overloads that differ
-  only in a generic type, and axum's `Router` and `PathRouter`, which both
-  have the same methods.
-- **Imports and declared types**: on those nine PRs they took solid lines
-  from 224 to 277 (44 new, 9 that were dashed). A sample of 24 of the new
-  ones was all correct.
+I checked the lines by drawing random caller links, at most two per method,
+from nine real PRs (hono #5693, cobra #2356, flask #5928, httpx #3673,
+gson #3185, commons-lang #1927, axum #3981, Polly #3313, MediatR #1192) and
+reading each call site.
+
+- **Solid lines**: 30 of 30 correct in the latest sample, after 45 of 45 and
+  30 of 30 in earlier rounds.
+- **Dashed lines**: of 20 sampled, 10 were right, 1 was wrong, and 9 were
+  overloads the call could not tell apart (one of the linked overloads is
+  the real one), mostly Polly calls whose arguments have no written type
+  (`var token = CancellationToken.None`).
+- **Over the last rounds**, on the same nine PRs, solid lines went from 224 to
+  398 and dashed lines from 173 to 113 as these rules were added.
+- **Signature checks**: on those nine merged PRs, which compile, every one of
+  108 caller checks said "fits", so the check raised no false alarms there.
 - **Missed callers**: for four methods, prmap found every call site that a
   text search for `name(` finds. A text search cannot see functions passed
   as values, so this is not a full count of what it misses.
@@ -191,17 +200,14 @@ to check, not a fact.
 
 ## Known rough edges
 
-- There is no full type inference: a call on a value whose type is not
-  written down (`get_repo().save()`, `x.into().into_inner()`) is matched by
-  name, and common names on such values (`get`, `save`, `Dispose`, …) are
-  skipped instead of guessed.
-- The signature check counts arguments and named arguments; it does not
-  check their types. Plain JavaScript is not checked at all, since it allows
-  any number of arguments.
-- The TypeScript grammar cannot read some valid code. prmap repairs the
-  common case (generic call signatures with no `;` between them) and reads
-  the rest of the file block by block; files it still cannot fully read are
-  named in the side panel. In hono, 2 of 415 files stay partly read.
+- There is no full type inference. A value whose type is not written
+  anywhere prmap reads (`var x = Pipe.Empty`, a delegate's result, a generic
+  `T`) is matched by name, and common names on such values (`get`, `save`,
+  `Dispose`, …) are skipped instead of guessed.
+- The signature check counts arguments and compares the types it can see
+  (literals, declared types, class bases, lambda shape). It does not follow
+  generics, conversions or union types, so it says nothing rather than guess
+  there. Plain JavaScript is not checked at all.
 - No links between languages (a TS frontend calling a Python API).
 - Changes outside any method (imports, constants, config) aren't boxes; those
   files are listed under "Changed files not on the map".
