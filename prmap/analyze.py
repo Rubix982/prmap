@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import gitio
-from .langs import CONSTRUCTOR_NAMES, Call, Def, extract, lang_for
+from .langs import CONSTRUCTOR_NAMES, Call, Def, extract, extract_with_health, lang_for
 
 SKIP_DIRS = {
     "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
@@ -21,6 +21,7 @@ SKIP_DIRS = {
 }
 MAX_FILE_BYTES = 400_000
 MAX_DIFF_ROWS = 400
+MAX_CONTEXT_BOXES = 300  # outside callers drawn in total; the rest are listed in the side panel
 
 # Method names too common to resolve when the receiver's type is unknown (x.get(), list.append()).
 COMMON = set("""
@@ -101,13 +102,31 @@ def _stem(path: str) -> str:
     return posixpath.splitext(posixpath.basename(path))[0]
 
 
+def _nearest(cands: list[Def], caller: Def) -> list[Def]:
+    """Of several same-named defs, keep the ones sharing the most leading folders with the caller.
+    (httpx keeps a sync and an async package with the same class names side by side.)"""
+    if len(cands) < 2:
+        return cands
+    mine = caller.path.split("/")[:-1]
+
+    def shared(d: Def) -> int:
+        theirs = d.path.split("/")[:-1]
+        n = 0
+        while n < min(len(mine), len(theirs)) and mine[n] == theirs[n]:
+            n += 1
+        return n
+
+    best = max(shared(d) for d in cands)
+    return [d for d in cands if shared(d) == best]
+
+
 def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
     fam = caller.family
     cands = idx.by_name.get((fam, call.name), [])
 
     if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
-        c = idx.ctors.get((fam, call.name), [])
+        c = _nearest(idx.ctors.get((fam, call.name), []), caller)
         return [(d, "sure" if len(c) == 1 else "likely") for d in c[:2]]
     if not cands:
         return []
@@ -130,6 +149,10 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                      (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
         if by_module:
             return [(d, "sure" if len(by_module) == 1 else "likely") for d in by_module[:2]]
+        # factory.make() where the class is Factory: a common naming habit, not proof.
+        loose = [d for d in cands if d.container and d.container.lower() == call.hint.lower().lstrip("_")]
+        if loose:
+            return [(d, "likely") for d in _nearest(loose, caller)[:2]]
 
     if call.kind == "ref":
         # A name passed as a value: only trust it in the same file, or for one top-level function.
@@ -151,6 +174,7 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             same_pkg = [d for d in funcs if posixpath.dirname(d.path) == posixpath.dirname(caller.path)]
             if same_pkg:
                 return [(same_pkg[0], "sure")]
+        funcs = _nearest(funcs, caller)
         if len(funcs) == 1:
             return [(funcs[0], "sure")]
         if len(funcs) == 2:
@@ -160,6 +184,7 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     # kind == "other": receiver type unknown.
     if call.name in COMMON or call.name.startswith("__"):
         return []
+    cands = _nearest(cands, caller)
     if len(cands) == 1:
         return [(cands[0], "likely")]
     if len(cands) == 2:
@@ -255,22 +280,51 @@ def _auto_depth(dirs: list[list[str]], limit: int) -> int:
     return max(1, common + best)
 
 
-def assign_components(touched: list[str], others: list[str], depth: int | None) -> dict[str, str]:
-    def key(p: str, k: int) -> str:
-        return "/".join(p.split("/")[:-1][:k]) or "(root)"
+MAX_COMPONENT_BOXES = 40
 
-    if depth is None:
-        depth = _auto_depth([p.split("/")[:-1] for p in touched] or [p.split("/")[:-1] for p in others], 8)
-    out = {p: key(p, depth) for p in touched}
-    homes = set(out.values())
+
+def assign_components(touched: dict[str, int], others: list[str], depth: int | None) -> dict[str, str]:
+    """Map each file to a component (a folder). `touched` maps the files the PR changed to how
+    many boxes each holds; `others` are files of outside callers."""
+
+    def parts(p: str) -> list[str]:
+        return p.split("/")[:-1]
+
+    def key(p: str, k: int) -> str:
+        return "/".join(parts(p)[:k]) or "(root)"
+
+    auto = depth is None
+    if auto:
+        depth = _auto_depth([parts(p) for p in touched] or [parts(p) for p in others], 8)
+    level = {p: depth for p in touched}
+    # A crowded component splits into its subfolders (hono v5 put 855 boxes in `src`).
+    for _ in range(8 if auto else 0):
+        sizes: dict[str, int] = defaultdict(int)
+        for p, n in touched.items():
+            sizes[key(p, level[p])] += n
+        deeper = [p for p in touched if sizes[key(p, level[p])] > MAX_COMPONENT_BOXES and len(parts(p)) > level[p]]
+        if not deeper:
+            break
+        for p in deeper:
+            level[p] += 1
+    out = {p: key(p, level[p]) for p in touched}
+
+    homes = sorted({c for c in out.values() if c != "(root)"}, key=len, reverse=True)
+
+    def home(p: str) -> str | None:
+        d = "/".join(parts(p))
+        if not d:
+            return "(root)" if "(root)" in out.values() else None
+        return next((h for h in homes if d == h or d.startswith(h + "/")), None)
+
     rest = [p for p in others if p not in out]
-    # Outside callers join a touched component when they live in it; the rest are grouped
-    # coarser and coarser until they fit in a handful of extra components.
+    # Outside callers join the touched component they live in; the rest are grouped coarser
+    # and coarser until they fit in a handful of extra components.
     for k in range(depth, 0, -1):
-        strays = {key(p, k) for p in rest if key(p, depth) not in homes}
+        strays = {key(p, k) for p in rest if home(p) is None}
         if len(strays) <= 4 or k == 1:
             for p in rest:
-                out[p] = key(p, depth) if key(p, depth) in homes else key(p, k)
+                out[p] = home(p) or key(p, k)
             break
     return out
 
@@ -342,21 +396,26 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     head_paths = [p for p in gitio.list_tree(repo, head_sha) if lang_for(p) and not skip_path(p)]
     head_defs: dict[str, list[Def]] = {}
     old_defs: dict[str, list[Def]] = {}
+    partly_read: list[str] = []  # files where some code could not be parsed, so methods may be missing
     with gitio.BlobReader(repo) as blobs:
         for p in head_paths:
             src = blobs.read(head_sha, p)
             if src is None or len(src) > MAX_FILE_BYTES:
                 continue
             try:
-                head_defs[p] = extract(p, src)
+                head_defs[p], health = extract_with_health(p, src)
+                if health == "partial":
+                    partly_read.append(p)
             except Exception as e:  # a grammar hiccup should not sink the whole map
                 log(f"skipped {p}: {e}")
+                partly_read.append(p)
         for c in changes:
             if c.old_path and lang_for(c.old_path) and not skip_path(c.old_path):
                 src = blobs.read(mb, c.old_path)
                 if src is not None and len(src) <= MAX_FILE_BYTES:
                     old_defs[c.old_path] = extract(c.old_path, src)
-    log(f"parsed {len(head_defs)} source files in {time.time() - t0:.1f}s")
+    log(f"parsed {len(head_defs)} source files in {time.time() - t0:.1f}s"
+        + (f"; {len(partly_read)} only partly (methods there may be missing)" if partly_read else ""))
 
     # ---- what the PR touched
     added: list[Def] = []
@@ -475,14 +534,20 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         for c in outside[:max_callers]:
             k = c["def"].key
             if k not in context:
+                if len(context) >= MAX_CONTEXT_BOXES:
+                    c["box"] = None
+                    continue
                 context[k] = add_box(c["def"], "context")
             c["box"] = context[k]
         for c in outside[max_callers:]:
             c["box"] = None
 
     # ---- components
-    comp_of_path = assign_components(sorted({b.d.path for b in boxes.values() if b.status != "context"}),
-                                     sorted({b.d.path for b in boxes.values()}), depth)
+    per_file: dict[str, int] = defaultdict(int)
+    for b in boxes.values():
+        if b.status != "context":
+            per_file[b.d.path] += 1
+    comp_of_path = assign_components(dict(per_file), sorted({b.d.path for b in boxes.values()}), depth)
     for b in boxes.values():
         b.component = comp_of_path[b.d.path]
 
@@ -584,9 +649,12 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         if b["sig_changed"]:
             outside = [c for c in b["callers"] if not c["touched"]]
             if outside:
+                tests = sum(1 for c in outside if c["test"])
+                note = "" if not tests else (" (it is a test)" if len(outside) == 1 else
+                                             f" ({'all' if tests == len(outside) else tests} of them tests)")
                 hints.append({"level": "warn", "box": b["id"],
                               "text": f"{b['qual']} changed its signature, and {len(outside)} of its callers "
-                                      f"{'is' if len(outside) == 1 else 'are'} not part of this PR"})
+                                      f"{'is' if len(outside) == 1 else 'are'} not part of this PR{note}"})
     busy = sorted((b for b in out_boxes if b["status"] == "modified" and not b["sig_changed"]),
                   key=lambda b: -sum(1 for c in b["callers"] if not c["touched"]))
     for b in busy[:3]:
@@ -627,4 +695,6 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         "edges": edges,
         "hints": hints,
         "off_map": off_map,
+        "partly_read": {"changed": sorted(set(partly_read) & {c.path for c in changes}),
+                        "total": len(partly_read)},
     }

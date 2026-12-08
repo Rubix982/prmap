@@ -146,10 +146,34 @@ class Extractor:
     def call_info(self, node: ts.Node, current: Def, receiver_var: str | None) -> list[Call]:
         return []
 
+    def repair(self, lines: list[str]) -> list[str] | None:
+        """A same-length copy of the lines that a grammar bug will not trip on, or None."""
+        return None
+
     # ---- walk
     def run(self) -> list[Def]:
         tree = parser(self.lang).parse(self.src)
-        self._walk(tree.root_node, [], None, None)
+        self.health = "ok"
+        fixed = self.repair(self.lines) if tree.root_node.has_error else None
+        if fixed is not None:
+            t2 = parser(self.lang).parse("\n".join(fixed).encode())
+            if not t2.root_node.has_error:
+                tree, self.health = t2, "recovered"
+        if not tree.root_node.has_error:
+            self._walk(tree.root_node, [], None, None)
+        else:
+            # One construct the grammar cannot read (hono's multi-line generic call signatures)
+            # turns the rest of the file into an error node. Read the file one top-level block
+            # at a time instead, so the damage stays inside that block. Each block is padded with
+            # blank lines so line numbers stay true.
+            self.health = "recovered"
+            source = fixed or self.lines
+            for start, end in top_level_blocks(source):
+                chunk = ("\n" * start + "\n".join(source[start:end])).encode()
+                t = parser(self.lang).parse(chunk)
+                if t.root_node.has_error:
+                    self.health = "partial"
+                self._walk(t.root_node, [], None, None)
         # Overloads, property setters etc. share a name: keep each one addressable.
         seen: dict[str, int] = {}
         for d in self.defs:
@@ -322,6 +346,24 @@ class JSExtractor(Extractor):
                 name = _text(n)
                 return name, owner, "method", node, name + self._params(value), None
         return None
+
+    def repair(self, lines):
+        """TypeScript: consecutive generic call signatures with no `;` between them
+        (`<K>(k: K): V` on one line, `<K>(k: K): W` on the next) make the grammar read the second
+        `<` as "less than" and give up on the rest of the file. A `;` there is valid TypeScript."""
+        if self.lang != "typescript":
+            return None
+        out, prev, changed = list(lines), None, False
+        for i, line in enumerate(lines):
+            st = line.strip()
+            if not st or st.startswith(("//", "/*", "*")):
+                continue
+            if st.startswith("<") and prev is not None and \
+                    not out[prev].rstrip().endswith((";", "{", ",", "(", "[", "<", "|", "&", "=", "=>", ":", "?")):
+                out[prev] = out[prev].rstrip() + ";"
+                changed = True
+            prev = i
+        return out if changed else None
 
     @staticmethod
     def _params(fn: ts.Node) -> str:
@@ -508,6 +550,20 @@ class RustExtractor(Extractor):
         return []
 
 
+BLOCK_START = re.compile(
+    r"^(export|function|class|const|let|var|async|interface|type|abstract|declare|enum|namespace|@|"
+    r"def|func|public|private|protected|static|final|impl|fn|pub|struct|trait|mod|describe|it|test)\b"
+)
+
+
+def top_level_blocks(lines: list[str]) -> list[tuple[int, int]]:
+    """Split a file at lines that start a top-level declaration (no indentation)."""
+    starts = [i for i, l in enumerate(lines) if BLOCK_START.match(l)]
+    if not starts or starts[0] != 0:
+        starts = [0] + starts
+    return [(a, b) for a, b in zip(starts, starts[1:] + [len(lines)])]
+
+
 EXTRACTORS = {
     "python": PythonExtractor,
     "javascript": JSExtractor,
@@ -520,7 +576,15 @@ EXTRACTORS = {
 
 
 def extract(path: str, src: bytes) -> list[Def]:
+    return extract_with_health(path, src)[0]
+
+
+def extract_with_health(path: str, src: bytes) -> tuple[list[Def], str]:
+    """Defs, and how well the file was read: ok, recovered (read block by block) or partial
+    (some block still could not be read, so methods in it may be missing)."""
     lang = lang_for(path)
     if lang is None:
-        return []
-    return EXTRACTORS[lang](path, lang, src).run()
+        return [], "ok"
+    ex = EXTRACTORS[lang](path, lang, src)
+    defs = ex.run()
+    return defs, ex.health

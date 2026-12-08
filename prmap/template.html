@@ -911,6 +911,14 @@ function renderOverview() {
       el("span", { class: "p", text: f.path }), el("span", { class: "r", text: f.reason }),
       el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted }))))));
   }
+  const pr = M.partly_read || { changed: [], total: 0 };
+  if (pr.total) {
+    kids.push(el("h2", null, "Files prmap could only partly read", el("span", { class: "ct", text: pr.total })));
+    kids.push(el("p", { class: "more", text: pr.changed.length
+      ? `Methods in these changed files may be missing from the map, and so may calls from them: ${pr.changed.join(", ")}.` +
+        (pr.total > pr.changed.length ? ` ${pr.total - pr.changed.length} more such files elsewhere in the repo may hide callers.` : "")
+      : `None of them is changed by this PR, but calls made from them may be missing.` }));
+  }
   kids.push(el("p", { class: "foot", text:
     `Calls are found by name, so a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
   panel.replaceChildren(...kids);

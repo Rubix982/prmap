@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import webbrowser
 from pathlib import Path
+from typing import Callable
 
 from . import gitio
 from .analyze import analyze
@@ -39,15 +41,23 @@ def main(argv: list[str] | None = None) -> int:
                     help="outside callers drawn per method; the rest are listed in the side panel (default 12)")
     ap.add_argument("--json", action="store_true", help="also write the analysis as JSON next to the HTML")
     ap.add_argument("--no-open", action="store_true", help="don't open the result in a browser")
+    ap.add_argument("--clear-cache", action="store_true",
+                    help=f"delete the clones prmap keeps in {CACHE} and exit")
     args = ap.parse_args(argv)
 
+    if args.clear_cache:
+        return clear_cache()
+    cleanup = None
     try:
-        repo, base, head, meta = resolve_target(args)
+        repo, base, head, meta, cleanup = resolve_target(args)
         print(f"prmap: {meta['title']}", file=sys.stderr)
         model = analyze(repo, base, head, meta, depth=args.depth, max_callers=args.max_callers)
     except gitio.GitError as e:
         print(f"prmap: {e}", file=sys.stderr)
         return 1
+    finally:
+        if cleanup:
+            cleanup()
 
     out = args.out or Path.cwd() / default_name(meta)
     out.write_text(render(model), encoding="utf-8")
@@ -59,6 +69,16 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def clear_cache() -> int:
+    if not CACHE.exists():
+        print(f"prmap: nothing to clear ({CACHE} does not exist)", file=sys.stderr)
+        return 0
+    size = sum(f.stat().st_size for f in CACHE.rglob("*") if f.is_file() and not f.is_symlink())
+    shutil.rmtree(CACHE)
+    print(f"prmap: deleted {CACHE} ({size / 1e6:.0f} MB)", file=sys.stderr)
+    return 0
+
+
 def default_name(meta: dict) -> str:
     if meta.get("pr"):
         slug = meta.get("slug", "").replace("/", "-")
@@ -67,7 +87,8 @@ def default_name(meta: dict) -> str:
     return f"prmap-{safe or 'head'}.html"
 
 
-def resolve_target(args) -> tuple[Path, str, str, dict]:
+def resolve_target(args) -> tuple[Path, str, str, dict, "Callable[[], None] | None"]:
+    """Repo, base ref, head ref, page metadata, and what to clean up afterwards."""
     cwd_repo = gitio.repo_root(args.repo or Path.cwd())
     if args.repo and cwd_repo is None:
         raise gitio.GitError(f"{args.repo} is not a git repository")
@@ -76,22 +97,26 @@ def resolve_target(args) -> tuple[Path, str, str, dict]:
     if target and (m := gitio.PR_URL.search(target)):
         slug, number = f"{m.group(1)}/{m.group(2)}", int(m.group(3))
         repo = cwd_repo if cwd_repo and (gitio.remote_slug(cwd_repo) or "").lower() == slug.lower() else None
+        print(f"prmap: asking GitHub about {slug} #{number}", file=sys.stderr)
         pr = gitio.pr_info(number, slug, repo)
         if repo is None:
-            print(f"prmap: using a cached clone of {slug} in {CACHE}", file=sys.stderr)
+            fresh = not (CACHE / slug).exists()
+            print(f"prmap: {'cloning' if fresh else 'updating the cached clone of'} {slug} in {CACHE}", file=sys.stderr)
             repo = gitio.ensure_clone(slug, CACHE)
             base, head = gitio.fetch_pr_refs(repo, pr)
             gitio.prefetch(repo, head)
-        else:
-            base, head = gitio.fetch_pr_refs(repo, pr)
-        return repo, base, head, pr_meta(pr)
+            return repo, base, head, pr_meta(pr), None
+        print(f"prmap: fetching #{number} into {repo}", file=sys.stderr)
+        base, head = gitio.fetch_pr_refs(repo, pr)
+        return repo, base, head, pr_meta(pr), lambda: gitio.drop_pr_refs(repo, pr)
 
     if target and target.lstrip("#").isdigit():
         if cwd_repo is None:
             raise gitio.GitError("Run this inside a clone of the repo, or pass the full PR URL.")
+        print(f"prmap: asking GitHub about #{target.lstrip('#')}", file=sys.stderr)
         pr = gitio.pr_info(int(target.lstrip("#")), gitio.remote_slug(cwd_repo), cwd_repo)
         base, head = gitio.fetch_pr_refs(cwd_repo, pr)
-        return cwd_repo, base, head, pr_meta(pr)
+        return cwd_repo, base, head, pr_meta(pr), lambda: gitio.drop_pr_refs(cwd_repo, pr)
 
     if target:
         raise gitio.GitError(f"Don't know how to read {target!r}. Give a PR number, a PR URL, or --base/--head.")
@@ -111,7 +136,7 @@ def resolve_target(args) -> tuple[Path, str, str, dict]:
         "pr": None, "url": None, "author": None, "slug": gitio.remote_slug(cwd_repo),
         "base_label": base, "head_label": head_label, "repo_name": cwd_repo.name,
     }
-    return cwd_repo, base, head, meta
+    return cwd_repo, base, head, meta, None
 
 
 def pr_meta(pr: gitio.PullRequest) -> dict:

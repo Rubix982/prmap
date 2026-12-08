@@ -21,9 +21,10 @@ Reads Python, JavaScript, TypeScript (including TSX/JSX), Go, Java and Rust.
 
 ```bash
 cd ~/code/code-ref
-python3 -m venv .venv            # already done
+python3 -m venv .venv                 # already done
 source .venv/bin/activate
-pip install -e .
+pip install -r requirements.txt       # the exact versions prmap was tested with
+pip install -e . --no-deps
 ```
 
 To use it from any folder without activating, add this to `~/.zshrc`:
@@ -31,6 +32,49 @@ To use it from any folder without activating, add this to `~/.zshrc`:
 ```bash
 alias prmap=~/code/code-ref/.venv/bin/prmap
 ```
+
+## What it reads and talks to
+
+prmap runs on your machine. It asks GitHub about the pull request, reads the
+code from git without checking anything out, and writes one HTML file. The
+page it writes fetches nothing except its fonts.
+
+```mermaid
+---
+title: System context diagram for prmap
+config:
+  flowchart:
+    wrappingWidth: 260
+---
+flowchart TB
+  dev(["<b>Developer</b><br/>[Person]<br/>Runs prmap on a pull request"]):::person
+  prmap["<b>prmap</b><br/>[Software system]<br/>Maps the methods a PR touches and who calls them"]:::system
+  gh["<b>GitHub</b><br/>[External system]<br/>Holds the pull request and its commits"]:::external
+  git["<b>Git repository</b><br/>[External system]<br/>Your clone, or prmap's cached clone"]:::external
+  page["<b>Map page</b><br/>[File: one HTML page]<br/>The map, with the code of every changed method"]:::system
+  reviewer(["<b>Reviewer</b><br/>[Person]<br/>Reads the map in a browser"]):::person
+  fonts["<b>Google Fonts</b><br/>[External system]<br/>Serves the page's two typefaces"]:::external
+  dev -->|"runs it with a PR link, a PR number or two branches"| prmap
+  prmap -->|"asks for the PR's title and branches, and fetches its commits"| gh
+  prmap -->|"reads files at the two commits, without a checkout"| git
+  prmap -->|"writes the map, with the diff of each changed method"| page
+  reviewer -->|"opens it in a browser"| page
+  page -->|"loads fonts, and nothing else"| fonts
+  subgraph key[Key]
+    k1(["Person"]):::person
+    k2["prmap and what it makes"]:::system
+    k3["System outside prmap's control"]:::external
+  end
+  fonts ~~~ key
+  style key fill:#ffffff,stroke:#aaaaaa,stroke-dasharray:4 3
+  classDef person fill:#08427b,color:#fff,stroke:#052e56
+  classDef system fill:#1168bd,color:#fff,stroke:#0b4884
+  classDef external fill:#8a8a8a,color:#fff,stroke:#5c5c5c
+```
+*Figure 1. Only prmap talks to GitHub; the page it writes holds the PR's code and loads nothing but fonts.*
+
+Because the page contains the code of every changed method, share it only
+with people who may see the repository.
 
 ## Use
 
@@ -50,9 +94,12 @@ many folder levels make a component (default picks one automatically),
 the rest are listed in the side panel), `--json` to also save the analysis.
 
 **PR mode needs the GitHub CLI** (`gh`, logged in). For a PR from a repo you
-haven't cloned, prmap makes a blobless clone in `~/.cache/prmap/`. In a repo you
-have cloned, it fetches the PR into `refs/prmap/…` and never touches your
-branches or working tree. Delete `~/.cache/prmap` any time.
+haven't cloned, prmap makes a blobless clone in `~/.cache/prmap/`, which it
+keeps so the next run is quick; `prmap --clear-cache` deletes it. In a repo you
+have cloned, it fetches the PR into `refs/prmap/…` for the run, removes those
+refs afterwards, and never touches your branches or working tree. A GitHub
+question that gets no answer in a minute, or a clone or fetch that takes more
+than 15 minutes, stops with a message instead of hanging.
 
 ## On the page
 
@@ -89,12 +136,37 @@ cd /tmp/demo-shop && prmap --base main --head rate-limit-checkout
 
 Or open `examples/demo.html` directly.
 
+## How accurate the lines are
+
+prmap matches calls by name, so I checked how often the lines are right. On
+four real PRs (hono #5693 in TypeScript, cobra #2356 in Go, flask #5928 and
+httpx #3673 in Python), I drew random caller links, at most two per method,
+and read each call site:
+
+- **Solid lines** (prmap is sure): 45 of 45 correct, over two samples.
+- **Dashed lines** (matched by name only): 16 of 25 correct at first. Most
+  errors linked a call in httpx's sync package to the async package's class of
+  the same name. After the fix that prefers the nearest definition, a fresh
+  sample had 17 of 19 correct. The two wrong ones: a test whose `p.reset()`
+  could be either parser, and Python's own `ContextVar.reset()` matched to a
+  parser method with the same name.
+- **Missed callers**: for four methods, prmap found every call site that a
+  text search for `name(` finds (1, 1, 11 and 2 sites). A text search cannot
+  see functions passed as values, so this is not a full count of what it
+  misses.
+
+These are small samples from four repositories. Treat a dashed line as a
+lead to check, not a fact.
+
 ## Known rough edges
 
-- Calls are matched by name, not by types or imports. It works well inside a
-  class and a file, and for unique names. Common names called on an unknown
-  object (`get`, `save`, `run`, …) are skipped instead of guessed. A
-  "probably" line can be wrong.
+- Calls are matched by name, not by types or imports (see above). Common
+  names called on an unknown object (`get`, `save`, `run`, …) are skipped
+  instead of guessed.
+- The TypeScript grammar cannot read some valid code. prmap repairs the
+  common case (generic call signatures with no `;` between them) and reads
+  the rest of the file block by block; files it still cannot fully read are
+  named in the side panel. In hono, 2 of 415 files stay partly read.
 - No links between languages (a TS frontend calling a Python API).
 - Changes outside any method (imports, constants, config) aren't boxes; those
   files are listed under "Changed files not on the map".

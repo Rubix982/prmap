@@ -95,3 +95,23 @@ impl Limiter {
 def test_unsupported_files_yield_nothing():
     assert extract("notes.md", b"# hi") == []
     assert extract("types.d.ts", b"export declare function f(): void;") == []
+
+
+def test_typescript_call_signatures_without_semicolons_do_not_hide_the_rest_of_the_file():
+    # hono's factory file: consecutive generic call signatures made the grammar give up, and the
+    # Factory class after them vanished (with it, the right target of factory.defineMiddleware()).
+    from prmap.langs import extract_with_health
+    src = b'''interface Get<E> {
+  <K extends keyof E>(key: K): E[K]
+  <K extends string>(key: K): unknown
+}
+
+export class Factory {
+  defineMiddleware = <I>(m: I): I => m
+  createApp() { return new App() }
+}
+'''
+    found, health = extract_with_health("src/factory.ts", src)
+    assert health == "recovered"
+    assert {"Factory.defineMiddleware", "Factory.createApp"} <= {d.qual for d in found}
+    assert next(d for d in found if d.qual == "Factory.createApp").start == 8  # line numbers stay true

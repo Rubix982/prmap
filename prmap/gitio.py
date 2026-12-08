@@ -14,15 +14,25 @@ class GitError(RuntimeError):
     pass
 
 
-def run(args: list[str], cwd: Path | None = None, check: bool = True) -> str:
-    proc = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+NETWORK_TIMEOUT = 900  # seconds for a clone or fetch; a big repo can take minutes
+GH_TIMEOUT = 60        # seconds for a GitHub API question
+
+
+def run(args: list[str], cwd: Path | None = None, check: bool = True, timeout: float | None = None) -> str:
+    try:
+        proc = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise GitError(f"{' '.join(args[:3])} … gave no answer in {int(timeout)}s. "
+                       "Check your connection or GitHub's status, then try again.") from None
     if check and proc.returncode != 0:
         raise GitError(f"{' '.join(args)} failed:\n{proc.stderr.strip()}")
     return proc.stdout
 
 
-def git(repo: Path, *args: str, check: bool = True) -> str:
-    return run(["git", "-C", str(repo), *args], check=check)
+def git(repo: Path, *args: str, check: bool = True, timeout: float | None = None) -> str:
+    if timeout is None and args and args[0] in ("fetch", "clone"):
+        timeout = NETWORK_TIMEOUT
+    return run(["git", "-C", str(repo), *args], check=check, timeout=timeout)
 
 
 def repo_root(path: Path) -> Path | None:
@@ -207,7 +217,7 @@ def pr_info(number: int, slug: str | None, repo: Path | None) -> PullRequest:
     args = ["gh", "pr", "view", str(number), "--json", "number,title,url,author,baseRefName,headRefName,baseRefOid,mergeCommit"]
     if slug:
         args += ["-R", slug]
-    data = json.loads(run(args, cwd=repo))
+    data = json.loads(run(args, cwd=repo, timeout=GH_TIMEOUT))
     url = data["url"]
     m = PR_URL.search(url)
     return PullRequest(
@@ -229,13 +239,15 @@ def ensure_clone(slug: str, cache: Path) -> Path:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     # Blobless clone: history and trees now, file contents on demand.
-    run(["gh", "repo", "clone", slug, str(dest), "--", "--filter=blob:none", "--quiet", "--no-checkout"])
+    run(["gh", "repo", "clone", slug, str(dest), "--", "--filter=blob:none", "--quiet", "--no-checkout"],
+        timeout=NETWORK_TIMEOUT)
     return dest
 
 
 def prefetch(repo: Path, rev: str) -> None:
     """In the cache clone, check out rev so git downloads its blobs in one batch."""
-    git(repo, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", "--detach", rev)
+    git(repo, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", "--detach", rev,
+        timeout=NETWORK_TIMEOUT)
 
 
 def fetch_pr_refs(repo: Path, pr: PullRequest) -> tuple[str, str]:
@@ -262,6 +274,12 @@ def fetch_pr_refs(repo: Path, pr: PullRequest) -> tuple[str, str]:
         if ref_exists(repo, fallback):
             git(repo, "update-ref", f"{ns}/base", rev_parse(repo, fallback))
     return f"{ns}/base", f"{ns}/head"
+
+
+def drop_pr_refs(repo: Path, pr: PullRequest) -> None:
+    """Remove refs/prmap/pr-N/* so a repo of the user's own does not keep them (and their objects)."""
+    for side in ("head", "base"):
+        git(repo, "update-ref", "-d", f"refs/prmap/pr-{pr.number}/{side}", check=False)
 
 
 def is_ancestor(repo: Path, a: str, b: str) -> bool:
