@@ -13,8 +13,9 @@ from pathlib import Path
 
 from . import gitio
 from .imports import EXTERNAL, Imported, RepoLayout, parse_imports
-from .langs import (CONSTRUCTOR_NAMES, FAMILY, Call, Def, arg_compat, extract, extract_with_health, fit,
+from .langs import (CONSTRUCTOR_NAMES, FAMILY, Call, Ctx, Def, Param, arg_compat, extract, extract_full, fit,
                     highlight, lang_for)
+from .typetext import args_of, delegate_return, element, mentions, split, substitute, type_name, unify, unify_class
 
 SKIP_DIRS = {
     "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
@@ -88,7 +89,13 @@ class Index:
     crate_roots: list[str] = field(default_factory=list)  # folders holding a Cargo.toml, deepest first
     imports: dict[str, dict[str, Imported]] = field(default_factory=dict)  # file -> local name -> import
     bases: dict[tuple[str, str], set] = field(default_factory=dict)  # (family, class) -> direct bases
+    by_file: dict[tuple[str, str], list[Def]] = field(default_factory=dict)  # (file, name) -> defs
+    members: dict[tuple[str, str], dict] = field(default_factory=dict)  # (family, class) -> member -> type text
+    class_tparams: dict[tuple[str, str], list] = field(default_factory=dict)  # (family, class) -> [T, ...]
+    globals: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (file, name) -> (expression, module def)
+    aliases: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (family, name) -> (type params, text)
     _anc: dict = field(default_factory=dict)
+    _names: dict = field(default_factory=dict)
 
     def ancestors(self, family: str, cls: str) -> set:
         key = (family, cls)
@@ -100,10 +107,60 @@ class Index:
             self._anc[key] = out
         return self._anc[key]
 
-    def compat(self, family: str, lang: str):
-        names = {c for f, c in self.classes if f == family}
-        return lambda info, param: arg_compat(info, param, lang, names, lambda t: self.ancestors(family, t))
-    by_file: dict[tuple[str, str], list[Def]] = field(default_factory=dict)  # (file, name) -> defs
+    def lineage(self, family: str, cls: str) -> list[str]:
+        """The class, then its bases nearest first (breadth first)."""
+        out, todo = [], [cls]
+        while todo:
+            c = todo.pop(0)
+            if c in out:
+                continue
+            out.append(c)
+            todo += sorted(self.bases.get((family, c), ()))
+        return out
+
+    def class_names(self, family: str) -> set:
+        if family not in self._names:
+            self._names[family] = {c for f, c in self.classes if f == family}
+        return self._names[family]
+
+    def alias_text(self, family: str, text: str | None) -> str | None:
+        """A named function type (C# delegate, Go `type F func`, TS `type F = () => R`) as its text."""
+        s = split(text)
+        if not s:
+            return None
+        key = f"{s[0]}`{len(s[1])}" if family == "csharp" and s[1] else s[0]
+        a = self.aliases.get((family, key)) or self.aliases.get((family, s[0]))
+        if not a:
+            return None
+        tps, body = a
+        return substitute(body, dict(zip(tps, s[1]))) if tps and len(tps) == len(s[1]) else body
+
+    def compat(self, d: Def, call: Call | None = None):
+        """compat(info, param) for calls to `d`. With the call, its receiver's type arguments fill in the
+        class's: Box<Repo>.put(x) checks x against Repo, not T."""
+        tparams = dict(d.tparams)
+        for p in d.ctparams:
+            tparams.setdefault(p, None)
+        ctx = Ctx(d.lang, self.class_names(d.family), lambda t: self.ancestors(d.family, t), tparams,
+                  lambda t: self.alias_text(d.family, t))
+        mapping: dict[str, str] = {}
+        if call is not None and d.ctparams and call.recv_type:
+            args = args_of(call.recv_type, d.lang)
+            if len(args) == len(d.ctparams):
+                mapping = {k: v for k, v in zip(d.ctparams, args) if v not in d.ctparams}
+
+        def check(info, param: Param):
+            if mapping and param.type_text:
+                param = Param(param.name, param.kind, substitute(param.type_text, mapping))
+            return arg_compat(info, param, ctx)
+
+        def shown(param: Param) -> str:
+            # What the reader should see the parameter take: Store for Box<Store>'s T, "R, a kind of Store".
+            t = substitute(param.type_text, mapping) if mapping and param.type_text else param.type_text
+            bound = tparams.get(t or "")
+            return f"{t}, a kind of {pretty(type_name(bound, None, d.lang) or bound)}" if bound else (t or "")
+        check.shown = shown
+        return check
 
     def lookup(self, files: list[str], symbol: str, depth: int = 3) -> list[Def]:
         """Defs named `symbol` in these files, following re-exports (index.ts, __init__.py)."""
@@ -129,8 +186,9 @@ class Index:
         return next((r for r in self.crate_roots if r == "" or path.startswith(r + "/")), "")
 
 
-def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
-    """Removed defs are only reachable by a name that nothing live still has."""
+def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = None) -> Index:
+    """Removed defs are only reachable by a name that nothing live still has. `types` holds what each
+    file says about fields, module variables and named function types (langs.FileTypes)."""
     live = {(d.family, d.name) for d in defs if d.kind not in ("module", "test")}
     live_ctor = {(d.family, d.container) for d in defs if d.kind == "constructor"}
     defs = list(defs) + [d for d in removed if (d.family, d.name) not in live
@@ -152,7 +210,26 @@ def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
             classes.add((d.family, d.container))
         if d.kind == "constructor" and d.container:
             ctors[(d.family, d.container)].append(d)
-    return Index(by_name, ctors, classes, by_file=dict(by_file), bases=bases)
+    idx = Index(by_name, ctors, classes, by_file=dict(by_file), bases=bases)
+    for path, ft in (types or {}).items():
+        lang = lang_for(path)
+        if lang is None:
+            continue
+        fam = FAMILY[lang]
+        for cls, mem in ft.members.items():
+            classes.add((fam, cls))  # a class with fields only (a dataclass, a Go struct) is still a class
+            if mem:
+                idx.members.setdefault((fam, cls), {}).update({k: v for k, v in mem.items()
+                                                                if k not in idx.members.get((fam, cls), {})})
+        for cls, tps in ft.class_tparams.items():
+            idx.class_tparams.setdefault((fam, cls), tps)
+        for name, e in ft.globals.items():
+            idx.globals[(path, name)] = (e, ft.module)
+        for name, a in ft.aliases.items():
+            idx.aliases.setdefault((fam, name), a)
+        for cls, bs in ft.bases.items():
+            bases.setdefault((fam, cls), set()).update(bs)
+    return idx
 
 
 def _stem(path: str) -> str:
@@ -190,16 +267,51 @@ def _overload_key(d: Def) -> tuple:
     return (d.container, d.name) if d.family == "csharp" else (d.path, d.container, d.name)
 
 
+def _class_identity(d: Def, idx: Index) -> tuple:
+    """Which class a method belongs to: same-named classes in different places are different classes,
+    except a C# partial class, Go's methods spread over a package, and Rust's impls within one crate."""
+    if d.family == "csharp":
+        return (d.container,)
+    if d.family == "go":
+        return (posixpath.dirname(d.path), d.container)
+    if d.family == "rust":
+        return (idx.crate_of(d.path), d.container)
+    return (d.path, d.container)
+
+
 def _drop_receiver(call: Call, d: Def) -> bool:
     # Class.method(obj, x) in Python, Type::method(value, x) in Rust: the receiver is an argument.
     return (call.kind == "other" and bool(call.hint) and call.hint == d.container and not call.typed_receiver
             and call.receiver == call.hint and d.family in ("python", "rust"))
 
 
+def _extensions(cands: list[Def], hint: str, fam: str, idx: Index) -> list[tuple[Def, str]]:
+    """C# extension methods a value of type `hint` can call: `this IServiceProvider sp`, or
+    `this TBuilder b` where TBuilder : ResiliencePipelineBuilderBase."""
+    line = {hint} | idx.ancestors(fam, hint)
+    out = []
+    for d in cands:
+        if not d.this_type:
+            continue
+        tn = type_name(d.this_type, None, d.lang)
+        if tn in line:
+            out.append((d, "sure"))
+        elif tn in d.tparams:
+            bound = d.tparams[tn]
+            if bound is None:
+                out.append((d, "likely"))
+            elif type_name(bound, None, d.lang) in line:
+                out.append((d, "sure"))
+    return out
+
+
 def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to, then narrowed when there are several:
     a method of the caller's own type wins, then the ones the arguments fit; overloads that
     still tie are only 'likely'."""
+    # f() or g(f) where f is a parameter or a local: that value is called or passed, not a def elsewhere.
+    if (call.plain or (call.kind == "ref" and not call.hint)) and caller.kind != "module" and call.name in caller.locals:
+        return []
     found = _resolve_raw(call, caller, idx)
     # Only a known type lets argument checks make a pick certain; a naming habit
     # (`resiliencePipeline` holds a ResiliencePipeline) stays a guess.
@@ -228,7 +340,7 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         overloads = len({_overload_key(d) for d, _ in found}) == 1
         scored = []
         for d, conf in found:
-            compat = idx.compat(d.family, d.lang)
+            compat = idx.compat(d, call)
             slots = [p for p in (d.params or []) if p.kind in ("req", "opt")]
             infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
             verdicts = [compat(i, p) for i, p in zip(infos, slots)]
@@ -246,13 +358,32 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     return found[:3]
 
 
+SINGLETONS = {"Empty", "None", "Default", "Instance", "Shared", "Zero", "One", "MaxValue", "MinValue", "Infinite",
+              "EMPTY", "NONE", "DEFAULT", "INSTANCE", "ZERO", "ONE"}
+# Library methods that hand back the value they were called on (or a view of the same collection),
+# and ones that hand back one item of it. Only used when the method is not defined in the repo.
+SAME_VALUE = {"unwrap", "expect", "clone", "to_owned", "as_ref", "as_mut", "borrow", "borrow_mut", "unwrap_or_default",
+              "ConfigureAwait", "lock", "iter", "iter_mut", "into_iter", "ToList", "ToArray", "AsEnumerable",
+              "Where", "OrderBy", "OrderByDescending", "ToImmutableArray", "ToImmutableList", "filter", "slice",
+              "stream", "toList", "copy", "Distinct", "Skip", "Take"}
+ONE_ITEM = {"First", "FirstOrDefault", "Single", "SingleOrDefault", "Last", "LastOrDefault", "ElementAt", "find",
+            "pop", "first", "last", "get", "next", "peek", "popleft", "front", "back", "at"}
+SAME_AS_ARG = {"list", "sorted", "tuple", "reversed", "iter", "set", "frozenset"}
+
+
 class Typer:
-    """Resolves calls with what other calls return: get_repo().save() is Repo.save once get_repo is
-    known to return a Repo, and so is repo.save() after `repo = get_repo()`."""
+    """Types what the code does not write down, from what it does: get_repo().save() is Repo.save once
+    get_repo is known to return a Repo; so is repo.save() after `repo = get_repo()`, `for repo in
+    self.repos`, `Pipe.Empty.Run()` once Empty is declared a Pipe, and `factory()` when factory is a
+    Func<Repo>. A returned T is filled in from the call: Get<Repo>(), get(Repo.class), box.get() on a
+    Box<Repo>, b.AddX() on an extension method `this TBuilder b`."""
 
     def __init__(self, idx: Index):
         self.idx = idx
         self.memo: dict[int, list] = {}
+        self.gmemo: dict[tuple, str | None] = {}
+        self.rmemo: dict[int, str | None] = {}
+        self.active: set[int] = set()  # calls being typed right now: `x = x.strip()` refers to itself
 
     def targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
         key = id(call)
@@ -264,28 +395,179 @@ class Typer:
         self.memo[key] = out
         return out
 
-    def returns(self, call: Call, caller: Def) -> str | None:
-        found = self.targets(call, caller)
-        types = {d.returns for d, _ in found if d.returns}
-        if len(types) == 1:
-            return types.pop()
-        if not found and call.kind in ("bare", "ctor") and (caller.family, call.name) in self.idx.classes:
-            return call.name  # Repo() for a class with no constructor of its own
+    # ---- what an expression is
+    def type_of(self, e, caller: Def, depth: int = 0) -> str | None:
+        if e is None or depth > 10:
+            return None
+        k = e[0]
+        if k == "type":
+            return e[1]
+        if k == "call":
+            return self.returns(e[1], caller)
+        if k == "name":
+            return self.global_type(e[1], caller)
+        if k in ("iter", "index"):
+            bt = self.type_of(e[1], caller, depth + 1)
+            return element(bt, k, caller.lang) if bt else None
+        if k == "member":
+            base, name = e[1], e[2]
+            if base[0] == "name":
+                x = base[1]
+                g = self.global_type(x, caller)
+                if g:
+                    return self.member_of(g, name, caller)
+                files = self.module_files(x, caller)
+                if files:
+                    return self.global_in(files, name)
+                if (caller.family, x) in self.idx.classes:  # a static member: Pipe.Empty, as the class declares it
+                    return self.member_of(x, name, caller)
+                if x[:1].isupper() and name in SINGLETONS and caller.lang in ("csharp", "java", "rust"):
+                    return x  # CancellationToken.None, TimeSpan.Zero, BigDecimal.ZERO
+                return None
+            bt = self.type_of(base, caller, depth + 1)
+            return self.member_of(bt, name, caller) if bt else None
         return None
 
-    def _prepare(self, call: Call, caller: Def):
-        if call.kind == "other" and not call.typed_receiver:
-            t = None
-            if call.recv_call is not None:
-                t = self.returns(call.recv_call, caller)
-            elif call.receiver and call.receiver in caller.var_calls:
-                t = self.returns(caller.var_calls[call.receiver], caller)
+    def member_of(self, owner: str, name: str, caller: Def) -> str | None:
+        """The type of `name` on a value of type `owner`, looking through its bases."""
+        cls = type_name(owner, caller.container, caller.lang)
+        if not cls:
+            return None
+        fam = caller.family
+        for c in self.idx.lineage(fam, cls):
+            t = self.idx.members.get((fam, c), {}).get(name)
             if t:
-                call.hint, call.typed_receiver = t, True
+                tps = self.idx.class_tparams.get((fam, c))
+                if tps and c == cls:
+                    args = args_of(owner, caller.lang)
+                    if len(args) == len(tps):
+                        t = substitute(t, dict(zip(tps, args)))
+                return re.sub(r"\bSelf\b", c, t)
+        return None
+
+    def global_type(self, name: str, caller: Def) -> str | None:
+        """A module-level variable seen from the caller: its own file's, its Go package's, or imported."""
+        hits = []
+        if (caller.path, name) in self.idx.globals:
+            hits.append((caller.path, name))
+        elif caller.family == "go":
+            here = posixpath.dirname(caller.path)
+            hits += [k for k in self.idx.globals if k[1] == name and posixpath.dirname(k[0]) == here]
+        else:
+            imp = self.idx.imports.get(caller.path, {}).get(name)
+            if imp is not None and imp.files and imp.symbol and imp.symbol not in ("default", "*"):
+                hits += [(f, imp.symbol) for f in imp.files if (f, imp.symbol) in self.idx.globals]
+        if len(hits) != 1:
+            return None
+        key = hits[0]
+        if key not in self.gmemo:
+            self.gmemo[key] = None  # guards a = b; b = a
+            expr, owner = self.idx.globals[key]
+            self.gmemo[key] = self.type_of(expr, owner)
+        return self.gmemo[key]
+
+    def module_files(self, name: str, caller: Def) -> list[str] | None:
+        imp = self.idx.imports.get(caller.path, {}).get(name)
+        return imp.files if imp is not None and imp.files and imp.symbol is None else None
+
+    def global_in(self, files: list[str], name: str) -> str | None:
+        found = {t for f in files if (f, name) in self.idx.globals
+                 for t in [self.global_type(name, self.idx.globals[(f, name)][1])] if t}
+        return found.pop() if len(found) == 1 else None
+
+    # ---- what a call gives back
+    def returns(self, call: Call, caller: Def) -> str | None:
+        key = id(call)
+        if key in self.rmemo:
+            return self.rmemo[key]
+        if key in self.active:
+            return None
+        self.active.add(key)
+        try:
+            out = self._returns(call, caller)
+        finally:
+            self.active.discard(key)
+        self.rmemo[key] = out
+        return out
+
+    def _returns(self, call: Call, caller: Def) -> str | None:
+        fam = caller.family
+        if call.plain and caller.kind != "module" and call.name in caller.var_types:
+            # factory() where factory is a Func<Repo>, a Callable[[], Repo], a () => Repo
+            t = caller.var_types[call.name]
+            r = delegate_return(self.idx.alias_text(fam, t) or t)
+            return None if r in (None, "void", "()", "None") else r
+        found = self.targets(call, caller)
+        types = set()
+        for d, _ in found:
+            if d.returns:
+                t = self.instantiate(d, call)
+                if t:
+                    types.add(t)
+        if len(types) == 1:
+            return types.pop()
+        if found:
+            return None
+        if (fam, call.name) in self.idx.classes and (call.kind in ("bare", "ctor")
+                                                     or (fam == "python" and call.name[:1].isupper())):
+            return call.name  # Repo() for a class with no constructor of its own; httpx.Client()
+        if call.kind == "other" and (call.recv_type or call.recv_expr is not None):
+            recv = call.recv_type or self.type_of(call.recv_expr, caller)
+            if recv and call.name in SAME_VALUE:
+                return recv
+            if recv and call.name in ONE_ITEM:
+                return element(recv, "index", caller.lang)
+        if call.plain and call.name in SAME_AS_ARG and call.arg_info and call.arg_info[0] is not None \
+                and call.arg_info[0][0] == "type":
+            return call.arg_info[0][1]
+        return None
+
+    def instantiate(self, d: Def, call: Call) -> str | None:
+        """d's return type with its type parameters filled in from this call, or None if some stay open."""
+        rt = d.returns
+        names = set(d.tparams) | set(d.ctparams)
+        if not names or not mentions(rt, names):
+            return rt
+        m: dict[str, str] = {}
+        if d.ctparams and call.recv_type:
+            args = args_of(call.recv_type, d.lang)
+            if len(args) == len(d.ctparams):
+                m.update(zip(d.ctparams, args))
+        own = [n for n in d.tparams if n not in d.ctparams]
+        if own and call.type_args and len(call.type_args) == len(own):
+            m.update(zip(own, call.type_args))
+        if d.this_type and call.recv_type:
+            unify(d.this_type, call.recv_type, names, m)
+        slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
+        infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
+        for p, info in zip(slots, infos):
+            if info is None or not p.type_text:
+                continue
+            if info[0] == "type":
+                unify(p.type_text, info[1], names, m)
+            elif info[0] == "classref":
+                unify_class(p.type_text, info[1], names, m)
+        out = substitute(rt, {k: v for k, v in m.items() if v not in names})
+        if not mentions(out, names):
+            return out
+        # Hono<E, S, MergePath<BasePath, SubPath>>: the arguments stay open, but the class is known.
+        outer = type_name(out, d.container, d.lang)
+        return out if outer and outer not in names else None
+
+    def _prepare(self, call: Call, caller: Def):
+        if call.kind == "other" and not call.typed_receiver and call.recv_expr is not None:
+            t = self.type_of(call.recv_expr, caller)
+            tn = type_name(t, caller.container, caller.lang) if t else None
+            if tn:
+                call.hint, call.typed_receiver, call.recv_type = tn, True, t
         for i, a in enumerate(call.arg_info):
-            if a is not None and a[0] in ("call", "held"):
-                t = self.returns(a[1], caller) if a[1] is not None else None
-                call.arg_info[i] = ("type", t) if t else None
+            if a is not None and a[0] == "expr":
+                e = a[1]
+                if e[0] == "name" and (caller.family, e[1]) in self.idx.classes and not self.global_type(e[1], caller):
+                    call.arg_info[i] = ("classref", e[1])  # get(Repo) in Python passes the class itself
+                else:
+                    t = self.type_of(e, caller)
+                    call.arg_info[i] = ("type", t) if t else None
 
 
 def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
@@ -333,14 +615,31 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         if same:
             local = [d for d in same if d.path == caller.path] or same
             return [(d, "sure") for d in local]
-        # Inherited, or (Java) a static import.
+        # Inherited from a base the repo defines: sure. Otherwise (Java's static imports) a guess.
+        if caller.container:
+            for base in idx.lineage(fam, caller.container)[1:]:
+                inherited = _nearest([d for d in cands if d.container == base], caller)
+                if inherited:
+                    return [(d, "sure" if len({_class_identity(x, idx) for x in inherited}) == 1 else "likely")
+                            for d in inherited]
         meths = [d for d in cands if d.container]
         return [(d, "likely") for d in meths] if 0 < len(meths) <= 2 else []
 
     if call.hint:
         hinted = _nearest([d for d in cands if d.container == call.hint], caller)
+        if not hinted and call.typed_receiver:
+            for base in idx.lineage(fam, call.hint)[1:]:  # inherited, or a Go embedded struct's
+                hinted = _nearest([d for d in cands if d.container == base], caller)
+                if hinted:
+                    break
+            if not hinted and fam == "csharp":
+                ext = _extensions(cands, call.hint, fam, idx)
+                if ext:
+                    return ext
         if hinted:
-            return [(d, "sure") for d in hinted]
+            # Two classes of that name in different places (httpx's sync and async twins): not sure which.
+            one = len({_class_identity(d, idx) for d in hinted}) == 1
+            return [(d, "sure" if one else "likely") for d in hinted]
         # module.function() / pkg.Func()
         by_module = [d for d in cands if not d.container and
                      (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
@@ -350,6 +649,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         loose = [d for d in cands if d.container and d.container.lower() == call.hint.lower().lstrip("_")]
         if loose:
             return [(d, "likely") for d in _nearest(loose, caller)]
+        if call.typed_receiver and (fam, call.hint) in idx.classes:
+            return []  # a repo class without it, nor its bases: the method comes from a library base
 
     if call.kind == "ref":
         # A name passed as a value: only trust it in the same file, or for one top-level function.
@@ -627,6 +928,7 @@ def log(msg: str):
 def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = None,
             max_callers: int = 12) -> dict:
     t0 = time.time()
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 8000))  # long call chains are typed link by link
     base_sha = gitio.rev_parse(repo, base)
     head_sha = gitio.rev_parse(repo, head)
     mb = gitio.git(repo, "merge-base", base_sha, head_sha).strip() or base_sha
@@ -640,6 +942,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                                            key=len, reverse=True))
     imports_by_path: dict[str, dict[str, Imported]] = {}
     head_defs: dict[str, list[Def]] = {}
+    file_types: dict = {}
     old_defs: dict[str, list[Def]] = {}
     partly_read: list[str] = []  # files where some code could not be parsed, so methods may be missing
     hl_head: dict[str, dict] = {}
@@ -676,7 +979,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             except Exception as e:  # a strange import line costs that file its imports, nothing more
                 log(f"could not read imports of {p}: {e}")
             try:
-                head_defs[p], health = extract_with_health(p, src)
+                head_defs[p], health, file_types[p] = extract_full(p, src)
                 if health == "partial":
                     partly_read.append(p)
             except Exception as e:  # a grammar hiccup should not sink the whole map
@@ -760,7 +1063,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
 
     # ---- call graph (only edges that start or end at a touched method)
     all_head = [d for ds in head_defs.values() for d in ds]
-    idx = build_index(all_head, deleted)
+    idx = build_index(all_head, deleted, file_types)
     idx.crate_roots = layout.crate_roots
     idx.imports = imports_by_path
     head_box = {b.d.key: b for b in boxes.values() if b.status != "deleted"}
@@ -823,13 +1126,12 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         tb = boxes[tid]
         if tb.status == "deleted" or tb.d.params is None:
             continue
-        compat = idx.compat(tb.d.family, tb.d.lang)
         for key in [k for k, c in callers.items() if c["confidence"] == "likely" and c["kind"] != "ref"]:
             c = callers[key]
-            now_ok = fit(tb.d.params, c["call"], _drop_receiver(c["call"], tb.d), compat)[0]
+            now_ok = fit(tb.d.params, c["call"], _drop_receiver(c["call"], tb.d), idx.compat(tb.d, c["call"]))[0]
             if now_ok is not False:
                 continue
-            old_ok = (fit(tb.old.params, c["call"], _drop_receiver(c["call"], tb.old), compat)[0]
+            old_ok = (fit(tb.old.params, c["call"], _drop_receiver(c["call"], tb.old), idx.compat(tb.old, c["call"]))[0]
                       if tb.old is not None and tb.old.params is not None else False)
             if old_ok is False:
                 dropped = callers.pop(key)
@@ -916,7 +1218,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             cb = c["box"]
             verdict, why = (None, "")
             if check_fit and c["kind"] != "ref":
-                verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d), idx.compat(d.family, d.lang))
+                verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d), idx.compat(d, c["call"]))
             callers.append({
                 "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",

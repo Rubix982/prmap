@@ -165,30 +165,65 @@ Or open `examples/demo.html` directly.
 ## How accurate the lines are
 
 prmap matches a call to a definition using, in order: the caller's imports,
-the type written down for the receiver (`IRepo repo`, `other: Self`,
-`s *Server`, `const app = new Hono()`, `self.repo = Repo()`), the type the
-previous call in a chain returns (`get_repo().save()`, `Router::new().nest()`,
-`repo = get_repo(); repo.save()`), and finally the name. Among overloads it
-picks by the number of arguments, then by their types: literals, typed
-variables, `new X()`, and a lambda's parameter count and whether it returns a
-value, compared with `Func<…>`, `Action<…>`, `Callable[…]`, `Fn(…)`,
-`(a) => b` and `func(…)` parameters. It rules out what the caller cannot reach
-(`private` members of other classes, Rust items without `pub` in another
-crate).
+the type of the receiver, and finally the name. The receiver's type can come
+from:
+
+- a declaration: `IRepo repo`, `other: Self`, `s *Server`, `const app = new Hono()`
+- a field: `self.repo = Repo()`, or `self.app = app` where `app: Flask`
+- what a call returns: `get_repo().save()`, `Router::new().nest()`,
+  `repo = get_repo(); repo.save()`
+- a static property or constant: `Pipe.Empty`, declared `static Pipe Empty`.
+  A library type's `CancellationToken.None` and `TimeSpan.Zero` count as that type.
+- a module-level variable, in the same file, an imported one, or one from the
+  same Go package: `LIMITER = RateLimiter()`
+- a loop over a typed collection: `for c in self.conns`, `for (const c of conns)`,
+  `for _, c := range conns`, `foreach (var c in conns)`
+- calling a function-typed value: `factory()` where `factory: Callable[[], Repo]`,
+  `Func<Repo>`, or a named delegate type
+- a generic return filled in from the call. That covers an explicit type
+  argument (`Resolve<Repo>()`), a class argument (`get(Repo)`,
+  `make(Repo.class)`), the receiver's type arguments (`Box<Repo>.get()`), and
+  C# extension methods (`static TB AddTimeout<TB>(this TB b)`, so
+  `new Builder().AddTimeout(5).Build()` stays a builder)
+
+A method the receiver's class inherits counts as its own, and so do a Go
+struct's embedded structs. A call to a parameter or local (`callback()`) is
+not a call to some function elsewhere with that name. When two classes of the
+same name live in different places (httpx's sync and async twins) and the
+type doesn't say which, the line stays dashed.
+
+Among overloads, prmap picks by the number of arguments, then by their types.
+For literals, typed values and `new X()` it compares the types, generics
+included: `new ValueTask<int>(…)` takes the generic overload. For lambdas it
+compares the parameter count, and in C# what the lambda gives back. An async
+lambda that returns nothing is a Task. A plain lambda that returns a call may
+be returning that Task itself, so it decides nothing. These are checked against
+`Func<…>`, `Action<…>`, `Callable[…]`, `Fn(…)`, `(a) => b`, `func(…)` and
+named delegate types. prmap also rules out what the caller cannot reach:
+`private` members of other classes, and Rust items without `pub` in another
+crate.
+
+The signature check uses the same comparison. Union types (`int | None`,
+`Optional[X]`, `A | B`) fit if any member fits. A class's type parameters are
+filled in from the receiver, so `Box<Store>.Put("text")` breaks. A method's
+bounded type parameter takes only what its bound takes (`where R : Store`).
+Unbounded type parameters say nothing. TypeScript and Go compare shapes, not
+names, so passing a different class is not called a break there.
 
 I checked the lines by drawing random caller links, at most two per method,
 from nine real PRs (hono #5693, cobra #2356, flask #5928, httpx #3673,
 gson #3185, commons-lang #1927, axum #3981, Polly #3313, MediatR #1192) and
 reading each call site.
 
-- **Solid lines**: 30 of 30 correct in the latest sample, after 45 of 45 and
-  30 of 30 in earlier rounds.
-- **Dashed lines**: of 20 sampled, 10 were right, 1 was wrong, and 9 were
-  overloads the call could not tell apart (one of the linked overloads is
-  the real one), mostly Polly calls whose arguments have no written type
-  (`var token = CancellationToken.None`).
-- **Over the last rounds**, on the same nine PRs, solid lines went from 224 to
-  398 and dashed lines from 173 to 113 as these rules were added.
+- **Solid lines**: in the latest round, 28 lines turned solid, and I read all
+  28: all correct. Earlier samples were 30 of 30, 45 of 45 and 30 of 30.
+- **Dashed lines**: of 20 sampled, none was wrong. One was the only, correct
+  link. The other 19 were ties where one of the linked methods is the real one:
+  Polly's generic and plain overloads, or httpx's sync and async twins.
+- **Over the rounds**, on the same nine PRs, solid lines went from 224 to 398
+  to 425. Dashed lines went from 173 to 113 to 131. The last rise is 61 new
+  links, mostly from Polly calls whose receiver now has a type and that
+  previously had no line at all. Outside Polly, dashed lines fell from 23 to 13.
 - **Signature checks**: on those nine merged PRs, which compile, every one of
   108 caller checks said "fits", so the check raised no false alarms there.
 - **Missed callers**: for four methods, prmap found every call site that a
@@ -200,14 +235,19 @@ to check, not a fact.
 
 ## Known rough edges
 
-- There is no full type inference. A value whose type is not written
-  anywhere prmap reads (`var x = Pipe.Empty`, a delegate's result, a generic
-  `T`) is matched by name, and common names on such values (`get`, `save`,
-  `Dispose`, …) are skipped instead of guessed.
-- The signature check counts arguments and compares the types it can see
-  (literals, declared types, class bases, lambda shape). It does not follow
-  generics, conversions or union types, so it says nothing rather than guess
-  there. Plain JavaScript is not checked at all.
+- There is no full type inference. A value whose type comes only from a
+  library (`cts.Token`, `client.GetAsync()`), a lambda parameter typed by the
+  call it is passed to (Polly's `state(context)`), a tuple, or a
+  `with … as x` block is matched by name. Common names on such values (`get`,
+  `save`, `Dispose`, …) are skipped instead of guessed.
+- A call through an interface or base class links to that interface's method,
+  not to the classes that implement it.
+- Overloads that differ only in what a lambda returns still tie when the
+  lambda returns a call or `default`, or is a method group (`ExecuteAsync(DoSomething)`).
+- The signature check does not know conversions (C# `implicit operator`,
+  `int` to `long` counts as fine), does not judge variance inside generics
+  (`List<Derived>` for `List<Base>`), and says nothing about unbounded type
+  parameters. Plain JavaScript is not checked at all.
 - No links between languages (a TS frontend calling a Python API).
 - Changes outside any method (imports, constants, config) aren't boxes; those
   files are listed under "Changed files not on the map".

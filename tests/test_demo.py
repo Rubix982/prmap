@@ -51,6 +51,12 @@ def test_jsx_element_counts_as_a_call(demo_model):
     assert box(demo_model, "CartView")["lost_calls"] == ["formatPrice"]
 
 
+def test_a_module_variable_types_its_calls(demo_model):
+    # LIMITER = RateLimiter(...) at the top of routes.py; checkout() calls LIMITER.allow(...).
+    allow = box(demo_model, "RateLimiter.allow")
+    assert ("checkout", "sure") in {(c["name"], c["confidence"]) for c in allow["callers"]}
+
+
 def test_top_level_code_is_a_caller(demo_model):
     init = box(demo_model, "RateLimiter.__init__")
     assert ("(top level)", "shop/api/routes.py") in {(c["name"], c["path"]) for c in init["callers"]}
@@ -76,4 +82,5 @@ def test_a_caller_left_behind_by_a_new_required_parameter(demo_model):
     assert b["sig_changed"]
     (c,) = b["callers"]
     assert (c["name"], c["touched"], c["fit"], c["fit_reason"]) == ("add_item", False, "breaks", "leaves out price")
+    assert c["confidence"] == "sure"  # cart = Cart.load(...), and load is a classmethod returning cls()
     assert any(h["box"] == b["id"] and h["level"] == "danger" for h in demo_model["hints"])

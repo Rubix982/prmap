@@ -111,7 +111,7 @@ def test_a_guessed_receiver_type_never_makes_an_overload_certain(tmp_path):
            "    public void Exec(Func<State, Token, ValueTask> cb, State s, Token t) { }\n"
            "    public void Exec(Func<Token, ValueTask> cb, Token t = default) { }\n}\n")
     base = {"src/Pipe.cs": cls,
-            "src/Use.cs": "class Use {\n    void A() { var pipe = Pipe.Empty; var token = Token.None;\n"
+            "src/Use.cs": "class Use {\n    void A() { var pipe = Pipe.Empty; var token = MakeToken();\n"
                           "        pipe.Exec(t => Get(t), token); }\n"
                           "    void B(Pipe pipe, Token token) { pipe.Exec(async t => { }, token); }\n}\n"}
     head = dict(base, **{"src/Pipe.cs": cls.replace("{ }", "{ Log(); }")})
@@ -120,3 +120,60 @@ def test_a_guessed_receiver_type_never_makes_an_overload_certain(tmp_path):
     assert a["Pipe.Exec #2"] == [("Use.A", "likely")] and a["Pipe.Exec #4"] == [("Use.A", "likely")]
     assert [(c["name"], c["confidence"]) for c in next(b for b in m["boxes"] if b["qual"] == "Pipe.Exec #4")["callers"]
             if c["name"] == "Use.B"] == [("Use.B", "sure")]
+
+
+def _verdicts(m, qual):
+    b = next(b for b in m["boxes"] if b["qual"] == qual)
+    return {c["name"]: (c["fit"], c["fit_reason"]) for c in b["callers"]}
+
+
+def test_signature_check_reads_union_types(tmp_path):
+    base = {"pay.py": "def charge(amount: int | None) -> int:\n    return amount or 0\n",
+            "api.py": "from pay import charge\n\n\ndef a():\n    return charge(5)\n\n\ndef b():\n    return charge(None)\n\n\n"
+                      "def c():\n    return charge(\"5\")\n"}
+    head = dict(base, **{"pay.py": "def charge(amount: int | None, note: str = \"\") -> int:\n    return amount or 0\n"})
+    v = _verdicts(run(make_repo(tmp_path / "r", base, head)), "charge")
+    assert v["a"] == ("ok", "") and v["b"] == ("ok", "")
+    assert v["c"] == ("breaks", "passes a string as amount, which takes int | None")
+
+
+def test_signature_check_fills_in_generics(tmp_path):
+    lib = ("class Store { }\nclass Memo { }\nclass Box<T> {\n    public void Put(T x) { }\n"
+           "    public void Keep<R>(R r) where R : Store { }\n}\n")
+    base = {"src/Lib.cs": lib,
+            "src/Use.cs": "class Use {\n    void A(Box<Store> b) { b.Put(new Store()); }\n"
+                          "    void B(Box<Store> b) { b.Put(\"text\"); }\n"
+                          "    void C(Box<Store> b) { b.Keep(new Store()); }\n"
+                          "    void D(Box<Store> b) { b.Keep(new Memo()); }\n}\n"}
+    head = dict(base, **{"src/Lib.cs": lib.replace("(T x)", "(T x, int n = 0)").replace("(R r)", "(R r, int n = 0)")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    put, keep = _verdicts(m, "Box<T>.Put"), _verdicts(m, "Box<T>.Keep")
+    assert put["Use.A"] == ("ok", "")
+    assert put["Use.B"] == ("breaks", "passes a string as x, which takes Store")  # Box<Store>: T is Store
+    assert keep["Use.C"] == ("ok", "")
+    assert keep["Use.D"] == ("breaks", "passes a Memo as r, which takes R, a kind of Store")
+
+
+def test_typescript_checks_shapes_so_another_class_is_not_a_break(tmp_path):
+    base = {"src/m.ts": "export class Named { name = '' }\nexport class Person { name = '' }\n"
+                        "export function greet(n: Named) { return n.name }\n",
+            "src/u.ts": "import { greet, Person } from './m'\nexport function hi() { return greet(new Person()) }\n"}
+    head = dict(base, **{"src/m.ts": base["src/m.ts"].replace("greet(n: Named)", "greet(n: Named, loud = false)")})
+    v = _verdicts(run(make_repo(tmp_path / "r", base, head)), "greet")
+    assert v["hi"] == ("ok", "")
+
+
+def test_csharp_lambdas_async_and_plain(tmp_path):
+    # Polly: `ct => { Before(); return Run(ct); }` may return a ValueTask itself, so it does not pick the
+    # generic overload; `async ct => { }` returns nothing and `async ct => { return 1; }` returns a value.
+    cls = ("class Pipe {\n    public void Exec(Func<CancellationToken, ValueTask> cb, CancellationToken t) { }\n"
+           "    public void Exec<TResult>(Func<CancellationToken, ValueTask<TResult>> cb, CancellationToken t) { }\n}\n")
+    base = {"src/Pipe.cs": cls,
+            "src/Use.cs": "class Use {\n    void A(Pipe p) { p.Exec(async t => { }, CancellationToken.None); }\n"
+                          "    void B(Pipe p) { p.Exec(async t => { return 1; }, CancellationToken.None); }\n"
+                          "    void C(Pipe p) { p.Exec(t => { Before(); return Run(t); }, CancellationToken.None); }\n"
+                          "    void D(Pipe p) { p.Exec(t => { return default; }, CancellationToken.None); }\n}\n"}
+    head = dict(base, **{"src/Pipe.cs": cls.replace("{ }", "{ Log(); }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Pipe.Exec") == [("Use.A", "sure"), ("Use.C", "likely"), ("Use.D", "likely")]
+    assert _callers(m, "Pipe.Exec #2") == [("Use.B", "sure"), ("Use.C", "likely"), ("Use.D", "likely")]
