@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prmap"
+version = "0.1.0"
+description = "An interactive map of the methods a pull request adds, changes or removes, grouped by component, with who calls them."
+requires-python = ">=3.10"
+dependencies = [
+  "tree-sitter>=0.25",
+  "tree-sitter-python",
+  "tree-sitter-javascript",
+  "tree-sitter-typescript",
+  "tree-sitter-go",
+  "tree-sitter-java",
+  "tree-sitter-rust",
+]
+
+[project.scripts]
+prmap = "prmap.cli:main"
+
+[tool.setuptools]
+packages = ["prmap"]
+
+[tool.setuptools.package-data]
+prmap = ["template.html"]

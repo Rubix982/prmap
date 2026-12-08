@@ -1,0 +1,630 @@
+"""Turn a git range into the map model: touched methods, their callers, components, hints."""
+
+from __future__ import annotations
+
+import posixpath
+import re
+import sys
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from . import gitio
+from .langs import CONSTRUCTOR_NAMES, Call, Def, extract, lang_for
+
+SKIP_DIRS = {
+    "node_modules", "vendor", "third_party", "third-party", "dist", "build", ".venv", "venv",
+    "site-packages", "__pycache__", ".git", "target", "out", "coverage", ".next", ".nuxt",
+    "bower_components", ".tox", ".mypy_cache", "generated", "__generated__",
+}
+MAX_FILE_BYTES = 400_000
+MAX_DIFF_ROWS = 400
+
+# Method names too common to resolve when the receiver's type is unknown (x.get(), list.append()).
+COMMON = set("""
+get set put add append push pop remove delete update insert clear copy keys values items
+run call apply bind map filter reduce forEach find some every then catch finally resolve reject
+open close read write flush send emit on off once start stop init load save next iter len size
+log info debug warn warning error fatal print format join split strip trim replace toString
+equals hashCode compareTo valueOf parse stringify dump dumps loads json text match test exec
+lower upper startswith endswith encode decode sort sorted reverse index count contains has
+length slice splice concat include includes indexOf entries assign create build make new
+unwrap expect clone into from as_ref to_string iter_mut collect len is_empty Println Printf
+Sprintf Errorf Error String Close Write Read Lock Unlock Add Done Wait Get Set
+""".split())
+
+TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|testing|e2e)(/|$)")
+TEST_FILE = re.compile(
+    r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go)|[^/]*\.(test|spec)\.[jt]sx?|[^/]*Tests?\.java|conftest\.py)$"
+)
+
+
+def is_test_path(path: str) -> bool:
+    return bool(TEST_DIR.search(path) or TEST_FILE.search(path))
+
+
+def skip_path(path: str) -> bool:
+    parts = path.split("/")
+    if any(p in SKIP_DIRS for p in parts[:-1]):
+        return True
+    name = parts[-1]
+    return name.endswith((".min.js", ".bundle.js")) or name.endswith(".d.ts")
+
+
+# ---------------------------------------------------------------- model pieces
+
+
+@dataclass
+class Box:
+    id: str
+    d: Def  # head def, or base def when removed
+    status: str  # added | modified | deleted | context
+    old: Def | None = None
+    note: str = ""
+    callers: dict[str, dict] = field(default_factory=dict)  # caller key -> info
+    callees: dict[str, dict] = field(default_factory=dict)
+    component: str = ""
+    gained: set = field(default_factory=set)  # names this change starts calling
+    lost: list = field(default_factory=list)  # names it no longer calls
+
+
+@dataclass
+class Index:
+    by_name: dict[tuple[str, str], list[Def]]
+    ctors: dict[tuple[str, str], list[Def]]
+    classes: set[tuple[str, str]]
+
+
+def build_index(defs: list[Def], removed: list[Def] = ()) -> Index:
+    """Removed defs are only reachable by a name that nothing live still has."""
+    live = {(d.family, d.name) for d in defs if d.kind not in ("module", "test")}
+    live_ctor = {(d.family, d.container) for d in defs if d.kind == "constructor"}
+    defs = list(defs) + [d for d in removed if (d.family, d.name) not in live
+                         and not (d.kind == "constructor" and (d.family, d.container) in live_ctor)]
+    by_name: dict[tuple[str, str], list[Def]] = defaultdict(list)
+    ctors: dict[tuple[str, str], list[Def]] = defaultdict(list)
+    classes: set[tuple[str, str]] = set()
+    for d in defs:
+        if d.kind in ("module", "test"):
+            continue
+        by_name[(d.family, d.name)].append(d)
+        if d.container:
+            classes.add((d.family, d.container))
+        if d.kind == "constructor" and d.container:
+            ctors[(d.family, d.container)].append(d)
+    return Index(by_name, ctors, classes)
+
+
+def _stem(path: str) -> str:
+    return posixpath.splitext(posixpath.basename(path))[0]
+
+
+def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
+    """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
+    fam = caller.family
+    cands = idx.by_name.get((fam, call.name), [])
+
+    if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
+        c = idx.ctors.get((fam, call.name), [])
+        return [(d, "sure" if len(c) == 1 else "likely") for d in c[:2]]
+    if not cands:
+        return []
+
+    if call.kind == "self":
+        same = [d for d in cands if d.container and d.container == caller.container]
+        if same:
+            local = [d for d in same if d.path == caller.path] or same
+            return [(d, "sure") for d in local[:2]]
+        # Inherited, or (Java) a static import.
+        meths = [d for d in cands if d.container]
+        return [(d, "likely") for d in meths] if 0 < len(meths) <= 2 else []
+
+    if call.hint:
+        hinted = [d for d in cands if d.container == call.hint]
+        if hinted:
+            return [(d, "sure") for d in hinted[:2]]
+        # module.function() / pkg.Func()
+        by_module = [d for d in cands if not d.container and
+                     (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
+        if by_module:
+            return [(d, "sure" if len(by_module) == 1 else "likely") for d in by_module[:2]]
+
+    if call.kind == "ref":
+        # A name passed as a value: only trust it in the same file, or for one top-level function.
+        same = [d for d in cands if d.path == caller.path]
+        if same:
+            return [(same[0], "sure")]
+        funcs = [d for d in cands if not d.container and not is_test_path(d.path)]
+        return [(funcs[0], "likely")] if len(funcs) == 1 and len(call.name) > 2 else []
+
+    if call.kind == "bare":
+        funcs = [d for d in cands if not d.container]
+        if fam == "js" and not funcs:
+            funcs = [d for d in cands if d.kind == "function" and
+                     (d.path == caller.path or not is_test_path(d.path))]
+        same_file = [d for d in funcs if d.path == caller.path]
+        if same_file:
+            return [(same_file[0], "sure")]
+        if fam == "go":
+            same_pkg = [d for d in funcs if posixpath.dirname(d.path) == posixpath.dirname(caller.path)]
+            if same_pkg:
+                return [(same_pkg[0], "sure")]
+        if len(funcs) == 1:
+            return [(funcs[0], "sure")]
+        if len(funcs) == 2:
+            return [(d, "likely") for d in funcs]
+        return []
+
+    # kind == "other": receiver type unknown.
+    if call.name in COMMON or call.name.startswith("__"):
+        return []
+    if len(cands) == 1:
+        return [(cands[0], "likely")]
+    if len(cands) == 2:
+        return [(d, "likely") for d in cands]
+    return []
+
+
+# ---------------------------------------------------------------- diffs
+
+
+def diff_rows(old: Def | None, new: Def | None) -> tuple[list, int, int]:
+    a = old.text.split("\n") if old else []
+    b = new.text.split("\n") if new else []
+    a0 = old.start if old else 0
+    b0 = new.start if new else 0
+    rows: list = []
+    plus = minus = 0
+    sm = SequenceMatcher(None, a, b, autojunk=False)
+    groups = list(sm.get_grouped_opcodes(3)) if (a and b) else [sm.get_opcodes()]
+    for gi, group in enumerate(groups):
+        if gi > 0:
+            rows.append(["h", None, None, "…"])
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    rows.append(["c", a0 + i1 + k, b0 + j1 + k, a[i1 + k]])
+            if tag in ("replace", "delete"):
+                for k in range(i1, i2):
+                    rows.append(["d", a0 + k, None, a[k]])
+                    minus += 1
+            if tag in ("replace", "insert"):
+                for k in range(j1, j2):
+                    rows.append(["a", None, b0 + k, b[k]])
+                    plus += 1
+    if len(rows) > MAX_DIFF_ROWS:
+        extra = len(rows) - MAX_DIFF_ROWS
+        rows = rows[:MAX_DIFF_ROWS] + [["h", None, None, f"… {extra} more lines"]]
+    return rows, plus, minus
+
+
+def _body_without_name(d: Def) -> str:
+    return d.text.replace(d.name, "\0", 1)
+
+
+def pair_moves(added: list[Def], deleted: list[Def]) -> list[tuple[Def, Def]]:
+    """Match removed and added defs whose bodies are near-identical: moves and renames."""
+    if not added or not deleted:
+        return []
+    cross_file = len(added) * len(deleted) <= 6000
+    scored = []
+    for n in added:
+        nb = _body_without_name(n)
+        for o in deleted:
+            if o.family != n.family or (not cross_file and o.path != n.path):
+                continue
+            if abs(len(o.text) - len(n.text)) > 0.3 * max(len(o.text), len(n.text), 1):
+                continue
+            sm = SequenceMatcher(None, _body_without_name(o), nb, autojunk=False)
+            if sm.real_quick_ratio() < 0.8 or sm.quick_ratio() < 0.8:
+                continue
+            r = sm.ratio()
+            if r >= 0.8:
+                scored.append((r, n, o))
+    scored.sort(key=lambda t: -t[0])
+    used_n, used_o, pairs = set(), set(), []
+    for _r, n, o in scored:
+        if id(n) in used_n or id(o) in used_o:
+            continue
+        used_n.add(id(n))
+        used_o.add(id(o))
+        pairs.append((n, o))
+    return pairs
+
+
+def _params(d: Def) -> str:
+    s = d.signature
+    return s[len(d.name):] if s.startswith(d.name) else s
+
+
+# ---------------------------------------------------------------- components
+
+
+def _auto_depth(dirs: list[list[str]], limit: int) -> int:
+    """Skip a prefix every path shares (src/, packages/app/src/, ...), then take the deepest
+    grouping that still gives at most `limit` components."""
+    common = 0
+    while dirs and all(len(d) > common for d in dirs) and len({d[common] for d in dirs}) == 1:
+        common += 1
+    best = 1
+    for dd in range(1, 5):
+        if len({"/".join(d[: common + dd]) for d in dirs}) <= limit:
+            best = dd
+    return max(1, common + best)
+
+
+def assign_components(touched: list[str], others: list[str], depth: int | None) -> dict[str, str]:
+    def key(p: str, k: int) -> str:
+        return "/".join(p.split("/")[:-1][:k]) or "(root)"
+
+    if depth is None:
+        depth = _auto_depth([p.split("/")[:-1] for p in touched] or [p.split("/")[:-1] for p in others], 8)
+    out = {p: key(p, depth) for p in touched}
+    homes = set(out.values())
+    rest = [p for p in others if p not in out]
+    # Outside callers join a touched component when they live in it; the rest are grouped
+    # coarser and coarser until they fit in a handful of extra components.
+    for k in range(depth, 0, -1):
+        strays = {key(p, k) for p in rest if key(p, depth) not in homes}
+        if len(strays) <= 4 or k == 1:
+            for p in rest:
+                out[p] = key(p, depth) if key(p, depth) in homes else key(p, k)
+            break
+    return out
+
+
+def rank_components(comps: list[str], edges: set[tuple[str, str]]) -> dict[str, int]:
+    """Columns, left to right, so most calls point rightwards: callers left of callees."""
+    out = defaultdict(set)
+    for a, b in edges:
+        if a != b:
+            out[a].add(b)
+    # Break cycles with a DFS; drop back edges.
+    state: dict[str, int] = {}
+    keep: dict[str, set] = defaultdict(set)
+
+    def dfs(u: str):
+        state[u] = 1
+        for v in sorted(out[u]):
+            if state.get(v) == 1:
+                continue  # back edge
+            keep[u].add(v)
+            if v not in state:
+                dfs(v)
+        state[u] = 2
+
+    sys.setrecursionlimit(max(1000, len(comps) * 4))
+    for c in sorted(comps, key=lambda c: -len(out[c])):
+        if c not in state:
+            dfs(c)
+    rank = {c: 0 for c in comps}
+    changed = True
+    guard = 0
+    while changed and guard < len(comps) + 2:
+        changed = False
+        guard += 1
+        for u in comps:
+            for v in keep[u]:
+                if rank[v] < rank[u] + 1:
+                    rank[v] = rank[u] + 1
+                    changed = True
+    # Components with no calls at all go to the emptiest column.
+    linked = {a for a, b in edges if a != b} | {b for a, b in edges if a != b}
+    loners = [c for c in comps if c not in linked]
+    for c in loners:
+        rank.pop(c)
+    ncols = max(rank.values(), default=-1) + 1
+    for c in loners:
+        counts = [sum(1 for v in rank.values() if v == k) for k in range(max(ncols, 1))]
+        k = counts.index(min(counts)) if counts else 0
+        rank[c] = k
+    return rank
+
+
+# ---------------------------------------------------------------- main entry
+
+
+def log(msg: str):
+    print(f"  {msg}", file=sys.stderr)
+
+
+def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = None,
+            max_callers: int = 12) -> dict:
+    t0 = time.time()
+    base_sha = gitio.rev_parse(repo, base)
+    head_sha = gitio.rev_parse(repo, head)
+    mb = gitio.git(repo, "merge-base", base_sha, head_sha).strip() or base_sha
+    changes = gitio.changed_files(repo, mb, head_sha)
+    log(f"{len(changes)} files changed between {mb[:8]} and {head_sha[:8]}")
+
+    head_paths = [p for p in gitio.list_tree(repo, head_sha) if lang_for(p) and not skip_path(p)]
+    head_defs: dict[str, list[Def]] = {}
+    old_defs: dict[str, list[Def]] = {}
+    with gitio.BlobReader(repo) as blobs:
+        for p in head_paths:
+            src = blobs.read(head_sha, p)
+            if src is None or len(src) > MAX_FILE_BYTES:
+                continue
+            try:
+                head_defs[p] = extract(p, src)
+            except Exception as e:  # a grammar hiccup should not sink the whole map
+                log(f"skipped {p}: {e}")
+        for c in changes:
+            if c.old_path and lang_for(c.old_path) and not skip_path(c.old_path):
+                src = blobs.read(mb, c.old_path)
+                if src is not None and len(src) <= MAX_FILE_BYTES:
+                    old_defs[c.old_path] = extract(c.old_path, src)
+    log(f"parsed {len(head_defs)} source files in {time.time() - t0:.1f}s")
+
+    # ---- what the PR touched
+    added: list[Def] = []
+    deleted: list[Def] = []
+    modified: list[tuple[Def, Def]] = []
+    off_map = []
+    for c in changes:
+        lang_ok = lang_for(c.path) is not None and not skip_path(c.path)
+        if c.binary or not lang_ok:
+            off_map.append({"path": c.path, "added": c.added, "deleted": c.deleted,
+                            "reason": "binary file" if c.binary else "not a supported source file"})
+            continue
+        old = {d.qual: d for d in old_defs.get(c.old_path or "", []) if d.kind != "module"}
+        new = {d.qual: d for d in head_defs.get(c.new_path or "", []) if d.kind != "module"}
+        touched_here = 0
+        for q, d in new.items():
+            if q not in old:
+                added.append(d)
+                touched_here += 1
+            elif old[q].text != d.text:
+                modified.append((old[q], d))
+                touched_here += 1
+        for q, d in old.items():
+            if q not in new:
+                deleted.append(d)
+                touched_here += 1
+        if touched_here == 0:
+            off_map.append({"path": c.path, "added": c.added, "deleted": c.deleted,
+                            "reason": "changes outside any method"})
+
+    moves = pair_moves(added, deleted)
+    moved_new = {id(n) for n, _ in moves}
+    moved_old = {id(o) for _, o in moves}
+    added = [d for d in added if id(d) not in moved_new]
+    deleted = [d for d in deleted if id(d) not in moved_old]
+
+    boxes: dict[str, Box] = {}
+
+    def add_box(d: Def, status: str, old: Def | None = None, note: str = "") -> Box:
+        bid = f"b{len(boxes)}"
+        b = Box(bid, d, status, old, note)
+        boxes[bid] = b
+        return b
+
+    for o, n in modified:
+        add_box(n, "modified", o)
+    for n, o in moves:
+        if o.path != n.path and o.name == n.name:
+            note = f"Moved from {o.path}"
+        elif o.path != n.path:
+            note = f"Moved from {o.path} and renamed from {o.qual}"
+        elif o.qual != n.qual and o.container != n.container:
+            note = f"Moved from {o.qual}"
+        else:
+            note = f"Renamed from {o.qual}"
+        add_box(n, "modified", o, note)
+    for d in added:
+        add_box(d, "added")
+    for d in deleted:
+        add_box(d, "deleted", d)
+
+    touched_by_key: dict[str, Box] = {}
+    for b in boxes.values():
+        touched_by_key[("old:" if b.status == "deleted" else "") + b.d.key] = b
+
+    # ---- call graph (only edges that start or end at a touched method)
+    all_head = [d for ds in head_defs.values() for d in ds]
+    idx = build_index(all_head, deleted)
+    head_box = {b.d.key: b for b in boxes.values() if b.status != "deleted"}
+    del_box = {id(b.d): b for b in boxes.values() if b.status == "deleted"}
+
+    def box_for(d: Def) -> Box | None:
+        if id(d) in del_box:
+            return del_box[id(d)]
+        b = head_box.get(d.key)
+        return b if b is not None and b.d is d else None
+
+    callers_of: dict[str, dict[str, dict]] = defaultdict(dict)  # target box id -> caller key -> info
+    caller_defs: dict[str, Def] = {}
+    for d in all_head:
+        src_box = box_for(d)
+        for call in d.calls:
+            for target, conf in resolve(call, d, idx):
+                if target is d:
+                    continue
+                tbox = box_for(target)
+                if tbox is None and src_box is None:
+                    continue
+                if src_box is not None:
+                    e = src_box.callees.setdefault(target.key if tbox is None or tbox.status != "deleted" else "old:" + target.key, {
+                        "def": target, "box": tbox, "confidence": conf, "line": call.line, "kind": call.kind})
+                    if conf == "sure":
+                        e["confidence"] = "sure"
+                if tbox is not None:
+                    info = callers_of[tbox.id].setdefault(d.key, {
+                        "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind})
+                    if conf == "sure":
+                        info["confidence"] = "sure"
+                    caller_defs[d.key] = d
+
+    # Calls a changed method gained or lost, by name.
+    for b in boxes.values():
+        if b.status == "modified" and b.old is not None:
+            old_names = {c.name for c in b.old.calls if c.kind != "ref"}
+            new_names = {c.name for c in b.d.calls if c.kind != "ref"}
+            b.gained = new_names - old_names
+            b.lost = sorted(old_names - new_names)
+
+    # ---- outside callers become context boxes (capped per target)
+    context: dict[str, Box] = {}
+    caller_total: dict[str, int] = {}
+    for tid, callers in callers_of.items():
+        outside = [c for c in callers.values() if c["box"] is None]
+        caller_total[tid] = len(callers)
+        outside.sort(key=lambda c: (is_test_path(c["def"].path), c["confidence"] != "sure", c["def"].path, c["def"].start))
+        for c in outside[:max_callers]:
+            k = c["def"].key
+            if k not in context:
+                context[k] = add_box(c["def"], "context")
+            c["box"] = context[k]
+        for c in outside[max_callers:]:
+            c["box"] = None
+
+    # ---- components
+    comp_of_path = assign_components(sorted({b.d.path for b in boxes.values() if b.status != "context"}),
+                                     sorted({b.d.path for b in boxes.values()}), depth)
+    for b in boxes.values():
+        b.component = comp_of_path[b.d.path]
+
+    edges = []
+    for tid, callers in callers_of.items():
+        for c in callers.values():
+            if c["box"] is not None:
+                edges.append({"from": c["box"].id, "to": tid, "confidence": c["confidence"],
+                              "ref": c["kind"] == "ref"})
+    comp_edges = {(boxes[e["from"]].component, boxes[e["to"]].component) for e in edges}
+    comps = sorted({b.component for b in boxes.values()})
+    rank = rank_components(comps, comp_edges)
+
+    # Order components inside each column by where their callers sit (fewer crossings).
+    cols: dict[int, list[str]] = defaultdict(list)
+    for c in comps:
+        cols[rank[c]].append(c)
+    pos: dict[str, float] = {}
+    for k in sorted(cols):
+        def bary(c):
+            src = [pos[a] for a, b2 in comp_edges if b2 == c and a in pos and a != c]
+            return (sum(src) / len(src)) if src else 1e9
+        cols[k].sort(key=lambda c: (bary(c), c))
+        for i, c in enumerate(cols[k]):
+            pos[c] = i
+
+    # ---- serialise
+    def loc(d: Def) -> dict:
+        return {"path": d.path, "line": d.start}
+
+    out_boxes = []
+    for b in boxes.values():
+        d = b.d
+        rows, plus, minus = ([], 0, 0)
+        if b.status in ("added", "modified", "deleted"):
+            rows, plus, minus = diff_rows(b.old if b.status != "added" else None,
+                                          d if b.status != "deleted" else None)
+        sig_changed = bool(b.status == "modified" and b.old is not None and
+                           re.sub(r"\s+", "", _params(b.old)) != re.sub(r"\s+", "", _params(d)))
+        callers = []
+        for c in sorted(callers_of.get(b.id, {}).values(), key=lambda c: (c["box"] is None, c["def"].path, c["line"])):
+            cb = c["box"]
+            callers.append({
+                "id": cb.id if cb else None, "name": c["def"].qual, "path": c["def"].path,
+                "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
+                "touched": bool(cb and cb.status != "context"), "test": is_test_path(c["def"].path),
+            })
+        callees = []
+        if b.status != "context":
+            for c in sorted(b.callees.values(), key=lambda c: c["line"]):
+                cb = c["box"]
+                callees.append({
+                    "id": cb.id if cb else None, "name": c["def"].qual, "path": c["def"].path,
+                    "line": c["def"].start, "confidence": c["confidence"], "ref": c["kind"] == "ref",
+                    "touched": bool(cb and cb.status != "context"),
+                    "new": c["def"].name in b.gained,
+                    "removed_target": bool(cb and cb.status == "deleted"),
+                })
+        out_boxes.append({
+            "id": b.id, "name": d.name, "qual": d.qual, "container": d.container, "kind": d.kind,
+            "status": b.status, "path": d.path, "line": d.start, "end": d.end, "lang": d.lang,
+            "sig": d.signature, "old_sig": b.old.signature if sig_changed and b.old else None,
+            "sig_changed": sig_changed, "note": b.note, "plus": plus, "minus": minus,
+            "test": is_test_path(d.path), "component": b.component, "diff": rows,
+            "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
+            "lost_calls": b.lost,
+            "base_side": b.status == "deleted",
+        })
+
+    by_id = {b["id"]: b for b in out_boxes}
+    components = []
+    for c in comps:
+        members = [b for b in out_boxes if b["component"] == c]
+        files: dict[str, list[str]] = defaultdict(list)
+        for b in sorted(members, key=lambda b: (b["path"], b["line"])):
+            files[b["path"]].append(b["id"])
+        components.append({
+            "id": c, "name": c, "rank": rank[c], "order": pos[c],
+            "test": all(b["test"] for b in members),
+            "files": [{"path": p, "short": p[len(c) + 1:] if c != "(root)" and p.startswith(c + "/") else p,
+                       "boxes": ids} for p, ids in files.items()],
+            "counts": {s: sum(1 for b in members if b["status"] == s)
+                       for s in ("added", "modified", "deleted", "context")},
+        })
+
+    # ---- hints for the reviewer
+    hints = []
+    for b in out_boxes:
+        if b["status"] == "deleted":
+            live = b["callers"]
+            if live:
+                sure = [c for c in live if c["confidence"] == "sure"]
+                n = len(sure) or len(live)
+                hints.append({"level": "danger" if sure else "warn", "box": b["id"],
+                              "text": f"{b['qual']} is removed, but {n} "
+                                      f"{'place' if n == 1 else 'places'} {'' if sure else 'probably '}"
+                                      f"still {'calls' if n == 1 else 'call'} it"})
+    for b in out_boxes:
+        if b["sig_changed"]:
+            outside = [c for c in b["callers"] if not c["touched"]]
+            if outside:
+                hints.append({"level": "warn", "box": b["id"],
+                              "text": f"{b['qual']} changed its signature, and {len(outside)} of its callers "
+                                      f"{'is' if len(outside) == 1 else 'are'} not part of this PR"})
+    busy = sorted((b for b in out_boxes if b["status"] == "modified" and not b["sig_changed"]),
+                  key=lambda b: -sum(1 for c in b["callers"] if not c["touched"]))
+    for b in busy[:3]:
+        n = sum(1 for c in b["callers"] if not c["touched"])
+        if n >= 2:
+            hints.append({"level": "info", "box": b["id"],
+                          "text": f"{b['qual']} changed, and {n} callers outside this PR depend on it"})
+    for b in out_boxes:
+        if (b["status"] == "added" and not b["callers"] and not b["test"] and b["kind"] not in ("constructor", "test")
+                and not b["name"].startswith(("__", "test", "Test")) and b["name"] not in ("main", "init")):
+            hints.append({"level": "info", "box": b["id"],
+                          "text": f"{b['qual']} is new, and nothing in the repo calls it yet"})
+    hints = hints[:14]
+
+    def count(status, tests):
+        return sum(1 for b in out_boxes if b["status"] == status and b["test"] == tests)
+
+    n_add, n_mod, n_del = count("added", False), count("modified", False), count("deleted", False)
+    t_add, t_mod, t_del = count("added", True), count("modified", True), count("deleted", True)
+    n_ctx = len({c["path"] + c["name"] for b in out_boxes if b["status"] != "context"
+                 for c in b["callers"] if not c["touched"]})
+    log(f"{n_add} new, {n_mod} changed, {n_del} removed, {t_add + t_mod + t_del} tests touched, {n_ctx} outside callers, "
+        f"{len(components)} components ({time.time() - t0:.1f}s)")
+
+    blob_base = None
+    if meta.get("slug") and meta.get("pr"):
+        blob_base = f"https://github.com/{meta['slug']}/blob/"
+
+    return {
+        "meta": {**meta, "base_sha": mb, "head_sha": head_sha, "blob_base": blob_base,
+                 "generated": time.strftime("%Y-%m-%d %H:%M")},
+        "summary": {"added": n_add, "modified": n_mod, "deleted": n_del, "outside_callers": n_ctx,
+                    "tests": {"added": t_add, "modified": t_mod, "deleted": t_del},
+                    "components": len([c for c in components if c["counts"]["context"] < sum(c["counts"].values())]),
+                    "files": len(changes), "off_map": len(off_map)},
+        "components": components,
+        "boxes": out_boxes,
+        "edges": edges,
+        "hints": hints,
+        "off_map": off_map,
+    }

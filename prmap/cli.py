@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import webbrowser
+from pathlib import Path
+
+from . import gitio
+from .analyze import analyze
+from .render import render
+
+CACHE = Path.home() / ".cache" / "prmap"
+
+USAGE = """\
+prmap                                   map the current branch against the default branch
+prmap 123                               map PR #123 of the current repo (uses gh)
+prmap https://github.com/o/r/pull/123   map any GitHub PR (clones into ~/.cache/prmap if needed)
+prmap --base main --head my-branch      map any two refs in a local repo
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="prmap",
+        description="Draw an interactive map of the methods a pull request adds, changes or removes, "
+                    "grouped by component, with who calls them.",
+        usage=USAGE,
+    )
+    ap.add_argument("target", nargs="?", help="PR number or GitHub PR URL (optional)")
+    ap.add_argument("--repo", type=Path, help="local clone to read from (default: current directory)")
+    ap.add_argument("--base", help="base ref (default: the repo's default branch)")
+    ap.add_argument("--head", help="head ref (default: HEAD)")
+    ap.add_argument("-o", "--out", type=Path, help="output HTML file")
+    ap.add_argument("--depth", type=int, help="folder depth that defines a component (default: automatic)")
+    ap.add_argument("--max-callers", type=int, default=12,
+                    help="outside callers drawn per method; the rest are listed in the side panel (default 12)")
+    ap.add_argument("--json", action="store_true", help="also write the analysis as JSON next to the HTML")
+    ap.add_argument("--no-open", action="store_true", help="don't open the result in a browser")
+    args = ap.parse_args(argv)
+
+    try:
+        repo, base, head, meta = resolve_target(args)
+        print(f"prmap: {meta['title']}", file=sys.stderr)
+        model = analyze(repo, base, head, meta, depth=args.depth, max_callers=args.max_callers)
+    except gitio.GitError as e:
+        print(f"prmap: {e}", file=sys.stderr)
+        return 1
+
+    out = args.out or Path.cwd() / default_name(meta)
+    out.write_text(render(model), encoding="utf-8")
+    if args.json:
+        out.with_suffix(".json").write_text(json.dumps(model, indent=1), encoding="utf-8")
+    print(f"prmap: wrote {out}", file=sys.stderr)
+    if not args.no_open:
+        webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+def default_name(meta: dict) -> str:
+    if meta.get("pr"):
+        slug = meta.get("slug", "").replace("/", "-")
+        return f"prmap-{slug}-{meta['pr']}.html"
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", meta["head_label"]).strip("-")
+    return f"prmap-{safe or 'head'}.html"
+
+
+def resolve_target(args) -> tuple[Path, str, str, dict]:
+    cwd_repo = gitio.repo_root(args.repo or Path.cwd())
+    if args.repo and cwd_repo is None:
+        raise gitio.GitError(f"{args.repo} is not a git repository")
+
+    target = args.target
+    if target and (m := gitio.PR_URL.search(target)):
+        slug, number = f"{m.group(1)}/{m.group(2)}", int(m.group(3))
+        repo = cwd_repo if cwd_repo and (gitio.remote_slug(cwd_repo) or "").lower() == slug.lower() else None
+        pr = gitio.pr_info(number, slug, repo)
+        if repo is None:
+            print(f"prmap: using a cached clone of {slug} in {CACHE}", file=sys.stderr)
+            repo = gitio.ensure_clone(slug, CACHE)
+            base, head = gitio.fetch_pr_refs(repo, pr)
+            gitio.prefetch(repo, head)
+        else:
+            base, head = gitio.fetch_pr_refs(repo, pr)
+        return repo, base, head, pr_meta(pr)
+
+    if target and target.lstrip("#").isdigit():
+        if cwd_repo is None:
+            raise gitio.GitError("Run this inside a clone of the repo, or pass the full PR URL.")
+        pr = gitio.pr_info(int(target.lstrip("#")), gitio.remote_slug(cwd_repo), cwd_repo)
+        base, head = gitio.fetch_pr_refs(cwd_repo, pr)
+        return cwd_repo, base, head, pr_meta(pr)
+
+    if target:
+        raise gitio.GitError(f"Don't know how to read {target!r}. Give a PR number, a PR URL, or --base/--head.")
+    if cwd_repo is None:
+        raise gitio.GitError("Not inside a git repository. Pass --repo, or a PR URL.")
+    base = args.base or gitio.default_base(cwd_repo)
+    head = args.head or "HEAD"
+    head_label = head
+    if head == "HEAD":
+        branch = subprocess.run(["git", "-C", str(cwd_repo), "branch", "--show-current"],
+                                capture_output=True, text=True).stdout.strip()
+        head_label = branch or "HEAD"
+    n_commits = int(gitio.git(cwd_repo, "rev-list", "--count", f"{base}..{head}").strip() or 0)
+    subject = gitio.git(cwd_repo, "log", "-1", "--format=%s", head).strip()
+    meta = {
+        "title": subject if n_commits == 1 else f"{head_label} ({n_commits} commits)",
+        "pr": None, "url": None, "author": None, "slug": gitio.remote_slug(cwd_repo),
+        "base_label": base, "head_label": head_label, "repo_name": cwd_repo.name,
+    }
+    return cwd_repo, base, head, meta
+
+
+def pr_meta(pr: gitio.PullRequest) -> dict:
+    return {
+        "title": pr.title, "pr": pr.number, "url": pr.url, "author": pr.author, "slug": pr.slug,
+        "base_label": pr.base_ref, "head_label": pr.head_ref, "repo_name": pr.slug,
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

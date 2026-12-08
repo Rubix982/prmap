@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rate limit checkout and make order creation idempotent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&family=Spline+Sans+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #E4E9EF;
+  --sheet: rgba(247, 249, 251, 0.84);
+  --card: #FFFFFF;
+  --ink: #16202C;
+  --ink2: #4A5666;
+  --ink3: #6B7889;
+  --rule: #C7D0DB;
+  --wire: #95A2B3;
+  --new: #127A53;   --new-bg: #DDF1E6;
+  --chg: #8F5D00;   --chg-bg: #F8EBD2;
+  --del: #B3342B;   --del-bg: #F9E2DF;
+  --focus: #2350D6; --focus-bg: #E3EAFD;
+  --sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Spline Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --col: 288px;
+  --gap: 104px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.45 var(--sans);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+a { color: var(--focus); text-underline-offset: 2px; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---------- header ---------- */
+.top { padding: 22px 32px 16px; }
+.repo { font-size: 13px; color: var(--ink2); }
+.repo a { color: var(--ink2); }
+h1 {
+  margin: 4px 0 6px;
+  font-size: 30px;
+  line-height: 1.12;
+  font-weight: 640;
+  font-stretch: 86%;
+  letter-spacing: -0.005em;
+  max-width: 62ch;
+}
+.refs { font-size: 13.5px; color: var(--ink2); }
+.refs code { font: 500 12.5px var(--mono); color: var(--ink); }
+.caption { margin: 12px 0 0; max-width: 74ch; font-size: 15.5px; }
+
+/* ---------- bar: key + filters ---------- */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 32px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background: #EDF1F5;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 11px 0 5px;
+  border: 1px solid var(--rule);
+  border-radius: 15px;
+  background: var(--card);
+  cursor: pointer;
+  font-size: 13.5px;
+}
+.chip .sw {
+  width: 20px; height: 20px;
+  display: grid; place-items: center;
+  border-radius: 10px;
+  font: 600 13px/1 var(--mono);
+}
+.chip .ct { color: var(--ink2); font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="false"] { background: transparent; border-style: dashed; color: var(--ink3); }
+.chip[aria-pressed="false"] .sw { opacity: 0.35; }
+.sw.added { background: var(--new-bg); color: var(--new); }
+.sw.modified { background: var(--chg-bg); color: var(--chg); }
+.sw.deleted { background: var(--del-bg); color: var(--del); }
+.sw.context { border: 1.5px dashed #9AA6B5; color: var(--ink3); }
+.sw.test { background: #E9EDF3; color: var(--ink2); font-size: 11px; }
+.linekey { display: inline-flex; gap: 14px; margin-left: 6px; font-size: 13px; color: var(--ink2); flex-wrap: wrap; }
+.linekey span { display: inline-flex; align-items: center; gap: 6px; }
+.find {
+  margin-left: auto;
+  height: 30px;
+  width: 220px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: 15px;
+  background: var(--card);
+  font: 13.5px var(--sans);
+}
+
+/* ---------- main split ---------- */
+.main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 430px;
+}
+.map { position: relative; overflow: auto; min-height: 0; }
+.board {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--gap);
+  padding: 34px 48px 72px;
+  min-width: 100%;
+}
+.col { position: relative; z-index: 1; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
+.wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.wires.base { z-index: 0; }
+.wires.top { z-index: 3; }
+
+.comp {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding: 12px 12px 14px;
+  transition: opacity 0.15s;
+}
+.comp.tests { background: rgba(240, 243, 247, 0.7); }
+.comp-name {
+  margin: 0 2px;
+  font-size: 19px;
+  line-height: 1.15;
+  font-weight: 620;
+  font-stretch: 72%;
+  overflow-wrap: anywhere;
+}
+.comp-meta { margin: 2px 2px 0; font-size: 12.5px; color: var(--ink2); }
+.file { margin-top: 12px; }
+.file-name {
+  display: block;
+  padding: 0 2px 5px;
+  font: 11.5px var(--mono);
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.boxes { display: flex; flex-direction: column; gap: 6px; }
+
+.box {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  width: 100%;
+  min-height: 42px;
+  padding: 0;
+  text-align: left;
+  background: var(--card);
+  border: 1px solid #D3DAE3;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: opacity 0.15s, box-shadow 0.15s;
+}
+.box:hover { border-color: #9AA6B5; }
+.box .g {
+  display: grid;
+  place-items: center;
+  border-radius: 4px 0 0 4px;
+  font: 600 14px/1 var(--mono);
+}
+.box.added .g { background: var(--new-bg); color: var(--new); }
+.box.modified .g { background: var(--chg-bg); color: var(--chg); }
+.box.deleted .g { background: var(--del-bg); color: var(--del); }
+.box .b { min-width: 0; padding: 6px 8px 6px 9px; }
+.box .n {
+  display: block;
+  font: 500 12.5px/1.35 var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.box .s {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.box .s .flag { color: var(--del); font-weight: 600; }
+.box .s .warn { color: var(--chg); font-weight: 600; }
+.box .d { padding: 7px 8px 0 0; font: 11px/1.3 var(--mono); text-align: right; white-space: nowrap; }
+.box .d .p { color: var(--new); display: block; }
+.box .d .m { color: var(--del); display: block; }
+.box.deleted .n { text-decoration: line-through; text-decoration-color: var(--del); }
+.box.context {
+  min-height: 34px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1.5px dashed #A9B4C2;
+}
+.box.context .g { color: #9AA6B5; font-weight: 400; }
+.box.context .n { font-weight: 400; color: var(--ink2); }
+.box.sel { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+.box.in { border-color: var(--focus); box-shadow: 0 0 0 2px var(--focus); }
+.box.in2 { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.box.out { border-color: var(--ink2); box-shadow: 0 0 0 1.5px var(--ink2); }
+.focusing .box:not(.sel):not(.in):not(.in2):not(.out) { opacity: 0.3; }
+.focusing .comp.quiet { opacity: 0.6; }
+.searching .box:not(.match) { opacity: 0.25; }
+.box.match { box-shadow: 0 0 0 2px var(--focus-bg), 0 0 0 3px var(--focus); }
+
+.wire { fill: none; stroke: var(--wire); stroke-width: 1.3; opacity: 0.7; }
+.wire.likely { stroke-dasharray: 4 4; }
+.wire.dead { stroke: var(--del); opacity: 0.85; }
+.focusing .wires.base .wire { opacity: 0.16; }
+.wire.hot-in { stroke: var(--focus); stroke-width: 2.3; opacity: 1; }
+.wire.hot-out { stroke: var(--ink); stroke-width: 2; opacity: 1; }
+.wire.hot-2 { stroke: var(--focus); stroke-width: 1.5; opacity: 0.4; }
+.wire.dead.hot-in, .wire.dead.hot-out { stroke: var(--del); }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.wire.intro { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 0.7s cubic-bezier(.3,.1,.2,1) forwards; }
+@keyframes fade { from { opacity: 0; } }
+.wire.intro.likely { stroke-dasharray: 4 4; stroke-dashoffset: 0; animation: fade 0.7s ease-out both; }
+
+.empty-map { padding: 60px 48px; max-width: 60ch; color: var(--ink2); }
+
+/* ---------- side panel ---------- */
+.panel {
+  overflow: auto;
+  min-height: 0;
+  padding: 22px 26px 48px;
+  background: #F7F9FB;
+  border-left: 1px solid var(--rule);
+}
+.panel h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 26px 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.panel h2 .ct { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.panel > :first-child { margin-top: 0; }
+.howto { margin: 0; color: var(--ink2); font-size: 14.5px; max-width: 46ch; }
+.back {
+  border: 0; background: none; padding: 0; margin: 0 0 14px;
+  color: var(--focus); cursor: pointer; font-size: 13.5px;
+}
+.status { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.status .sw { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 11px; font: 600 13px/1 var(--mono); }
+.status.added { color: var(--new); }
+.status.modified { color: var(--chg); }
+.status.deleted { color: var(--del); }
+.status.context { color: var(--ink2); }
+.pname { margin: 8px 0 2px; font: 600 20px/1.25 var(--mono); overflow-wrap: anywhere; }
+.ploc { font-size: 13.5px; color: var(--ink2); overflow-wrap: anywhere; }
+.sig {
+  margin: 14px 0 0;
+  padding: 9px 11px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font: 12.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sig .was { display: block; color: var(--del); text-decoration: line-through; text-decoration-color: rgba(179,52,43,.6); }
+.sig .now { display: block; }
+.note { margin: 12px 0 0; font-size: 14px; }
+.note.danger { color: var(--del); }
+.note.warn { color: var(--chg); }
+.rel { list-style: none; margin: 0; padding: 0; }
+.rel li + li { border-top: 1px solid #E3E8EE; }
+.rel .item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 7px 6px;
+  margin: 0 -6px;
+  width: calc(100% + 12px);
+  text-align: left;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+}
+.rel button.item { cursor: pointer; }
+.rel button.item:hover { background: var(--focus-bg); }
+.rel .nm { font: 500 12.5px/1.4 var(--mono); overflow-wrap: anywhere; }
+.rel .wh { grid-column: 1; font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
+.rel .tg { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 12px; color: var(--ink2); text-align: right; }
+.rel .tg.inpr { color: var(--ink); font-weight: 600; }
+.rel .tg.newcall { color: var(--new); font-weight: 600; }
+.rel .tg.dead { color: var(--del); font-weight: 600; }
+.lost { margin: 10px 0 0; font-size: 13px; color: var(--ink2); }
+.lost code { font: 12px var(--mono); color: var(--del); }
+.more { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
+.showall { margin: 6px 0 0; padding: 0; border: 0; background: none; color: var(--focus); cursor: pointer; font-size: 13px; }
+.testgroup { margin-top: 10px; }
+.testgroup summary { cursor: pointer; font-size: 13.5px; color: var(--ink2); padding: 4px 0; }
+.testgroup[open] summary { margin-bottom: 4px; }
+.diff {
+  margin: 0;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow: auto;
+  font: 12px/1.55 var(--mono);
+  max-height: 60vh;
+}
+.diff .row { display: grid; grid-template-columns: 3.4em 3.4em max-content; min-width: 100%; }
+.diff .ln { padding-right: 0.7em; text-align: right; color: var(--ink3); user-select: none; }
+.diff .t { white-space: pre; padding-right: 12px; }
+.diff .t::before { content: " "; display: inline-block; width: 1.4em; color: var(--ink3); }
+.diff .a { background: #E2F3E9; }
+.diff .a .t::before { content: "+"; color: var(--new); }
+.diff .d { background: #FAE6E3; }
+.diff .d .t::before { content: "−"; color: var(--del); }
+.diff .h { background: #EEF1F5; color: var(--ink3); }
+.hints { list-style: none; margin: 0; padding: 0; }
+.hints li + li { margin-top: 2px; }
+.hints button {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px;
+  margin: 0 -6px;
+  width: calc(100% + 12px);
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.hints button:hover { background: var(--focus-bg); }
+.hints .lv { width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; font: 700 12px/1 var(--mono); }
+.hints .danger .lv { background: var(--del-bg); color: var(--del); }
+.hints .warn .lv { background: var(--chg-bg); color: var(--chg); }
+.hints .info .lv { background: #E6EBF1; color: var(--ink2); }
+.offmap { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.offmap li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }
+.offmap li + li { border-top: 1px solid #E3E8EE; }
+.offmap .p { font: 12px var(--mono); overflow-wrap: anywhere; }
+.offmap .r { grid-column: 1; color: var(--ink2); font-size: 12px; }
+.offmap .c { grid-row: 1 / span 2; grid-column: 2; font: 12px var(--mono); align-self: center; }
+.offmap .c .p2 { color: var(--new); }
+.offmap .c .m2 { color: var(--del); }
+.foot { margin-top: 30px; font-size: 12px; color: var(--ink3); }
+
+@media (max-width: 1000px) {
+  body { display: block; height: auto; }
+  .main { display: block; }
+  .map { height: 64vh; border-bottom: 1px solid var(--rule); }
+  .panel { border-left: 0; }
+  .find { margin-left: 0; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+  .wire.intro { stroke-dasharray: none; stroke-dashoffset: 0; }
+  .wire.intro.likely { stroke-dasharray: 4 4; }
+}
+</style>
+</head>
+<body>
+<header class="top" id="top"></header>
+<nav class="bar" id="bar" aria-label="Key and filters"></nav>
+<main class="main">
+  <section class="map" id="map" aria-label="Map of changed methods by component">
+    <div class="board" id="board"></div>
+  </section>
+  <aside class="panel" id="panel" aria-live="polite"></aside>
+</main>
+<script id="prmap-data" type="application/json">{"meta":{"title":"Rate limit checkout and make order creation idempotent","pr":null,"url":null,"author":null,"slug":null,"base_label":"main","head_label":"rate-limit-checkout","repo_name":"demo-shop","base_sha":"5814ba1d9d5fd3c8342222591d2ab9faf27281c0","head_sha":"e22276a7c6d264bc2a1ec7ce208bb0db397f0bb6","blob_base":null,"generated":"2026-12-08 20:51"},"summary":{"added":6,"modified":8,"deleted":1,"outside_callers":5,"tests":{"added":2,"modified":0,"deleted":0},"components":5,"files":12,"off_map":2},"components":[{"id":"shop/api","name":"shop/api","rank":0,"order":0,"test":false,"files":[{"path":"shop/api/admin.py","short":"admin.py","boxes":["b17"]},{"path":"shop/api/routes.py","short":"routes.py","boxes":["b19","b8","b0"]}],"counts":{"added":1,"modified":1,"deleted":0,"context":2}},{"id":"shop/cli","name":"shop/cli","rank":0,"order":1,"test":false,"files":[{"path":"shop/cli/report.py","short":"report.py","boxes":["b20"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"shop/db","name":"shop/db","rank":2,"order":0,"test":false,"files":[{"path":"shop/db/queries.py","short":"queries.py","boxes":["b9","b16"]}],"counts":{"added":1,"modified":0,"deleted":1,"context":0}},{"id":"shop/services","name":"shop/services","rank":1,"order":0,"test":false,"files":[{"path":"shop/services/limits.py","short":"limits.py","boxes":["b10","b11","b12"]},{"path":"shop/services/orders.py","short":"orders.py","boxes":["b1","b2"]},{"path":"shop/services/pricing.py","short":"pricing.py","boxes":["b6","b3","b7"]}],"counts":{"added":3,"modified":5,"deleted":0,"context":0}},{"id":"shop/utils","name":"shop/utils","rank":0,"order":2,"test":false,"files":[{"path":"shop/utils/money.py","short":"money.py","boxes":["b21"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"tests","name":"tests","rank":0,"order":3,"test":true,"files":[{"path":"tests/test_limits.py","short":"test_limits.py","boxes":["b13"]},{"path":"tests/test_orders.py","short":"test_orders.py","boxes":["b18","b14"]}],"counts":{"added":2,"modified":0,"deleted":0,"context":1}},{"id":"web","name":"web","rank":1,"order":1,"test":false,"files":[{"path":"web/CartView.tsx","short":"CartView.tsx","boxes":["b15","b4"]},{"path":"web/format.ts","short":"format.ts","boxes":["b5"]}],"counts":{"added":1,"modified":2,"deleted":0,"context":0}}],"boxes":[{"id":"b0","name":"checkout","qual":"checkout","container":null,"kind":"function","status":"modified","path":"shop/api/routes.py","line":24,"end":30,"lang":"python","sig":"checkout(request)","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":1,"test":false,"component":"shop/api","diff":[["c",17,24,"def checkout(request):"],["a",null,25,"    if not LIMITER.allow(_client_key(request)):"],["a",null,26,"        return {\"error\": \"too many checkouts, try again in a minute\"}, 429"],["c",18,27,"    cart = Cart.load(request.user_id)"],["c",19,28,"    service = OrderService()"],["d",20,null,"    order = service.create_order(cart, request.coupon)"],["a",null,29,"    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"],["c",21,30,"    return {\"order\": order.to_dict()}"]],"callers":[],"caller_total":0,"callees":[{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"likely","ref":false,"touched":true,"new":true,"removed_target":false},{"id":"b8","name":"_client_key","path":"shop/api/routes.py","line":20,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false},{"id":null,"name":"Cart.load","path":"shop/db/models.py","line":15,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false},{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false},{"id":null,"name":"Order.to_dict","path":"shop/db/models.py","line":10,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false},{"id":null,"name":"Cart.to_dict","path":"shop/db/models.py","line":25,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b1","name":"create_order","qual":"OrderService.create_order","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":7,"end":17,"lang":"python","sig":"create_order(self, cart, coupon, idempotency_key=None)","old_sig":"create_order(self, cart, coupon)","sig_changed":true,"note":"","plus":7,"minus":2,"test":false,"component":"shop/services","diff":[["d",8,null,"    def create_order(self, cart, coupon):"],["a",null,7,"    def create_order(self, cart, coupon, idempotency_key=None):"],["a",null,8,"        if idempotency_key:"],["a",null,9,"            existing = find_by_idempotency_key(idempotency_key)"],["a",null,10,"            if existing:"],["a",null,11,"                return existing"],["c",9,12,"        subtotal = self._total(cart)"],["c",10,13,"        subtotal = apply_discount(subtotal, coupon)"],["d",11,null,"        order = Order(cart.user_id, subtotal + compute_tax(subtotal, cart.region))"],["a",null,14,"        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"],["a",null,15,"        order.idempotency_key = idempotency_key"],["c",12,16,"        order.save()"],["c",13,17,"        return order"]],"callers":[{"id":"b17","name":"bulk_import","path":"shop/api/admin.py","line":11,"confidence":"likely","ref":false,"touched":false,"test":false},{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"likely","ref":false,"touched":true,"test":false},{"id":"b18","name":"test_create_order","path":"tests/test_orders.py","line":5,"confidence":"likely","ref":false,"touched":false,"test":true},{"id":"b14","name":"test_create_order_is_idempotent","path":"tests/test_orders.py","line":10,"confidence":"likely","ref":false,"touched":true,"test":true}],"caller_total":4,"callees":[{"id":"b9","name":"find_by_idempotency_key","path":"shop/db/queries.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false},{"id":"b2","name":"OrderService._total","path":"shop/services/orders.py","line":25,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false},{"id":"b3","name":"apply_discount","path":"shop/services/pricing.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false},{"id":null,"name":"Order.__init__","path":"shop/db/models.py","line":2,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false},{"id":"b7","name":"tax_for","path":"shop/services/pricing.py","line":14,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false}],"lost_calls":["compute_tax"],"base_side":false},{"id":"b2","name":"_total","qual":"OrderService._total","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":25,"end":27,"lang":"python","sig":"_total(self, cart)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":1,"test":false,"component":"shop/services","diff":[["c",21,25,"    def _total(self, cart):"],["d",22,null,"        return round_cents(sum(line.price * line.qty for line in cart.lines))"],["a",null,26,"        lines = [line for line in cart.lines if line.qty > 0]"],["a",null,27,"        return round_cents(sum(line.price * line.qty for line in lines))"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":12,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[{"id":"b6","name":"round_cents","path":"shop/services/pricing.py","line":4,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b3","name":"apply_discount","qual":"apply_discount","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":8,"end":11,"lang":"python","sig":"apply_discount(amount, coupon)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":2,"test":false,"component":"shop/services","diff":[["c",4,8,"def apply_discount(amount, coupon):"],["d",5,null,"    if coupon is None:"],["a",null,9,"    if coupon is None or coupon.expired:"],["c",6,10,"        return amount"],["d",7,null,"    return amount * (1 - coupon.percent / 100)"],["a",null,11,"    return max(0, amount * (1 - coupon.percent / 100))"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":13,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b4","name":"CartView","qual":"CartView","container":null,"kind":"function","status":"modified","path":"web/CartView.tsx","line":7,"end":15,"lang":"tsx","sig":"CartView({ cart }: { cart: Cart })","old_sig":null,"sig_changed":false,"note":"","plus":1,"minus":1,"test":false,"component":"web","diff":[["c",4,8,"  return ("],["c",5,9,"    <ul>"],["c",6,10,"      {cart.lines.map((l) => ("],["d",7,null,"        <li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}<\/li>"],["a",null,11,"        <LineItem key={l.sku} line={l} />"],["c",8,12,"      ))}"],["c",9,13,"    <\/ul>"],["c",10,14,"  );"]],"callers":[],"caller_total":0,"callees":[{"id":"b15","name":"LineItem","path":"web/CartView.tsx","line":3,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false}],"lost_calls":["formatPrice"],"base_side":false},{"id":"b5","name":"formatPrice","qual":"formatPrice","container":null,"kind":"function","status":"modified","path":"web/format.ts","line":1,"end":4,"lang":"typescript","sig":"formatPrice(amount: number, currency = \"USD\")","old_sig":"formatPrice(amount: number)","sig_changed":true,"note":"","plus":3,"minus":2,"test":false,"component":"web","diff":[["d",1,null,"export function formatPrice(amount: number): string {"],["d",2,null,"  return \"$\" + amount.toFixed(2);"],["a",null,1,"export function formatPrice(amount: number, currency = \"USD\"): string {"],["a",null,2,"  const symbol = currency === \"EUR\" ? \"€\" : \"$\";"],["a",null,3,"  return symbol + amount.toFixed(2);"],["c",3,4,"}"]],"callers":[{"id":"b15","name":"LineItem","path":"web/CartView.tsx","line":4,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b6","name":"round_cents","qual":"round_cents","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":4,"end":5,"lang":"python","sig":"round_cents(amount)","old_sig":null,"sig_changed":false,"note":"Moved from shop/utils/money.py","plus":0,"minus":0,"test":false,"component":"shop/services","diff":[],"callers":[{"id":"b2","name":"OrderService._total","path":"shop/services/orders.py","line":27,"confidence":"sure","ref":false,"touched":true,"test":false},{"id":"b21","name":"format_price","path":"shop/utils/money.py","line":5,"confidence":"sure","ref":false,"touched":false,"test":false}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false},{"id":"b7","name":"tax_for","qual":"tax_for","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":14,"end":16,"lang":"python","sig":"tax_for(amount, region)","old_sig":null,"sig_changed":false,"note":"Renamed from compute_tax","plus":1,"minus":1,"test":false,"component":"shop/services","diff":[["d",10,null,"def compute_tax(amount, region):"],["a",null,14,"def tax_for(amount, region):"],["c",11,15,"    rate = RATES.get(region, 0.0)"],["c",12,16,"    return amount * rate"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":14,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b8","name":"_client_key","qual":"_client_key","container":null,"kind":"function","status":"added","path":"shop/api/routes.py","line":20,"end":21,"lang":"python","sig":"_client_key(request)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/api","diff":[["a",null,20,"def _client_key(request):"],["a",null,21,"    return request.headers.get(\"X-Client-Id\") or request.remote_addr"]],"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":25,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b9","name":"find_by_idempotency_key","qual":"find_by_idempotency_key","container":null,"kind":"function","status":"added","path":"shop/db/queries.py","line":8,"end":9,"lang":"python","sig":"find_by_idempotency_key(key)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/db","diff":[["a",null,8,"def find_by_idempotency_key(key):"],["a",null,9,"    return None"]],"callers":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":9,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b10","name":"__init__","qual":"RateLimiter.__init__","container":"RateLimiter","kind":"constructor","status":"added","path":"shop/services/limits.py","line":7,"end":10,"lang":"python","sig":"__init__(self, per_minute, burst)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,7,"    def __init__(self, per_minute, burst):"],["a",null,8,"        self.rate = per_minute / 60.0"],["a",null,9,"        self.burst = burst"],["a",null,10,"        self.buckets = {}"]],"callers":[{"id":"b19","name":"(top level)","path":"shop/api/routes.py","line":5,"confidence":"sure","ref":false,"touched":false,"test":false},{"id":"b13","name":"test_burst_then_block","path":"tests/test_limits.py","line":5,"confidence":"sure","ref":false,"touched":true,"test":true}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false},{"id":"b11","name":"allow","qual":"RateLimiter.allow","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":12,"end":17,"lang":"python","sig":"allow(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":6,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,12,"    def allow(self, key):"],["a",null,13,"        tokens, last = self._refill(key)"],["a",null,14,"        if tokens < 1:"],["a",null,15,"            return False"],["a",null,16,"        self.buckets[key] = (tokens - 1, last)"],["a",null,17,"        return True"]],"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":25,"confidence":"likely","ref":false,"touched":true,"test":false},{"id":"b13","name":"test_burst_then_block","path":"tests/test_limits.py","line":6,"confidence":"likely","ref":false,"touched":true,"test":true}],"caller_total":2,"callees":[{"id":"b12","name":"RateLimiter._refill","path":"shop/services/limits.py","line":19,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b12","name":"_refill","qual":"RateLimiter._refill","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":19,"end":23,"lang":"python","sig":"_refill(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":5,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,19,"    def _refill(self, key):"],["a",null,20,"        now = time.monotonic()"],["a",null,21,"        tokens, last = self.buckets.get(key, (self.burst, now))"],["a",null,22,"        tokens = min(self.burst, tokens + (now - last) * self.rate)"],["a",null,23,"        return tokens, now"]],"callers":[{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":13,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false},{"id":"b13","name":"test_burst_then_block","qual":"test_burst_then_block","container":null,"kind":"function","status":"added","path":"tests/test_limits.py","line":4,"end":7,"lang":"python","sig":"test_burst_then_block()","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,4,"def test_burst_then_block():"],["a",null,5,"    limiter = RateLimiter(per_minute=1, burst=2)"],["a",null,6,"    assert limiter.allow(\"a\") and limiter.allow(\"a\")"],["a",null,7,"    assert not limiter.allow(\"a\")"]],"callers":[],"caller_total":0,"callees":[{"id":"b10","name":"RateLimiter.__init__","path":"shop/services/limits.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false},{"id":"b11","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b14","name":"test_create_order_is_idempotent","qual":"test_create_order_is_idempotent","container":null,"kind":"function","status":"added","path":"tests/test_orders.py","line":9,"end":12,"lang":"python","sig":"test_create_order_is_idempotent(cart)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,9,"def test_create_order_is_idempotent(cart):"],["a",null,10,"    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"],["a",null,11,"    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")"],["a",null,12,"    assert first is second"]],"callers":[],"caller_total":0,"callees":[{"id":"b1","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"likely","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b15","name":"LineItem","qual":"LineItem","container":null,"kind":"function","status":"added","path":"web/CartView.tsx","line":3,"end":5,"lang":"tsx","sig":"LineItem({ line }: { line: Line })","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":0,"test":false,"component":"web","diff":[["a",null,3,"function LineItem({ line }: { line: Line }) {"],["a",null,4,"  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;"],["a",null,5,"}"]],"callers":[{"id":"b4","name":"CartView","path":"web/CartView.tsx","line":11,"confidence":"sure","ref":false,"touched":true,"test":false}],"caller_total":1,"callees":[{"id":"b5","name":"formatPrice","path":"web/format.ts","line":1,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false}],"lost_calls":[],"base_side":false},{"id":"b16","name":"legacy_lookup","qual":"legacy_lookup","container":null,"kind":"function","status":"deleted","path":"shop/db/queries.py","line":8,"end":10,"lang":"python","sig":"legacy_lookup(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":3,"test":false,"component":"shop/db","diff":[["d",8,null,"def legacy_lookup(user_id):"],["d",9,null,"    \"\"\"Old reporting path.\"\"\""],["d",10,null,"    return [find_order(i) for i in range(3)]"]],"callers":[{"id":"b20","name":"daily_report","path":"shop/cli/report.py","line":6,"confidence":"sure","ref":false,"touched":false,"test":false}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":true},{"id":"b17","name":"bulk_import","qual":"bulk_import","container":null,"kind":"function","status":"context","path":"shop/api/admin.py","line":9,"end":11,"lang":"python","sig":"bulk_import(request, carts)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b18","name":"test_create_order","qual":"test_create_order","container":null,"kind":"function","status":"context","path":"tests/test_orders.py","line":4,"end":6,"lang":"python","sig":"test_create_order(cart)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":true,"component":"tests","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b19","name":"(top level)","qual":"(top level)","container":null,"kind":"module","status":"context","path":"shop/api/routes.py","line":1,"end":31,"lang":"python","sig":"","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b20","name":"daily_report","qual":"daily_report","container":null,"kind":"function","status":"context","path":"shop/cli/report.py","line":5,"end":7,"lang":"python","sig":"daily_report(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/cli","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false},{"id":"b21","name":"format_price","qual":"format_price","container":null,"kind":"function","status":"context","path":"shop/utils/money.py","line":4,"end":5,"lang":"python","sig":"format_price(amount, currency=\"USD\")","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/utils","diff":[],"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false}],"edges":[{"from":"b17","to":"b1","confidence":"likely","ref":false},{"from":"b0","to":"b1","confidence":"likely","ref":false},{"from":"b18","to":"b1","confidence":"likely","ref":false},{"from":"b14","to":"b1","confidence":"likely","ref":false},{"from":"b0","to":"b11","confidence":"likely","ref":false},{"from":"b13","to":"b11","confidence":"likely","ref":false},{"from":"b0","to":"b8","confidence":"sure","ref":false},{"from":"b19","to":"b10","confidence":"sure","ref":false},{"from":"b13","to":"b10","confidence":"sure","ref":false},{"from":"b20","to":"b16","confidence":"sure","ref":false},{"from":"b11","to":"b12","confidence":"sure","ref":false},{"from":"b1","to":"b9","confidence":"sure","ref":false},{"from":"b1","to":"b2","confidence":"sure","ref":false},{"from":"b1","to":"b3","confidence":"sure","ref":false},{"from":"b1","to":"b7","confidence":"sure","ref":false},{"from":"b2","to":"b6","confidence":"sure","ref":false},{"from":"b21","to":"b6","confidence":"sure","ref":false},{"from":"b15","to":"b5","confidence":"sure","ref":false},{"from":"b4","to":"b15","confidence":"sure","ref":false}],"hints":[{"level":"danger","box":"b16","text":"legacy_lookup is removed, but 1 place still calls it"},{"level":"warn","box":"b1","text":"OrderService.create_order changed its signature, and 2 of its callers are not part of this PR"}],"off_map":[{"path":"README.md","added":2,"deleted":0,"reason":"not a supported source file"},{"path":"config/limits.yaml","added":3,"deleted":0,"reason":"not a supported source file"}]}</script>
+<script>
+(() => {
+"use strict";
+const M = JSON.parse(document.getElementById("prmap-data").textContent);
+const SVGNS = "http://www.w3.org/2000/svg";
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const GLYPH = { added: "+", modified: "~", deleted: "−", context: "·" };
+const WORD = { added: "New", modified: "Changed", deleted: "Removed", context: "Outside this PR" };
+const LONG = { added: "New in this PR", modified: "Changed in this PR", deleted: "Removed in this PR",
+               context: "Unchanged, outside this PR" };
+
+const boxes = new Map(M.boxes.map(b => [b.id, b]));
+const compOf = new Map(M.components.map(c => [c.id, c]));
+const inEdges = new Map(), outEdges = new Map();
+for (const e of M.edges) {
+  (inEdges.get(e.to) || inEdges.set(e.to, []).get(e.to)).push(e);
+  (outEdges.get(e.from) || outEdges.set(e.from, []).get(e.from)).push(e);
+}
+const hintFor = new Map();
+for (const h of M.hints) if (!hintFor.has(h.box) || h.level === "danger") hintFor.set(h.box, h);
+
+// ---------------------------------------------------------------- tiny DOM helper
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k.nodeType ? k : String(k));
+  return n;
+}
+function plural(n, one, many) { return `${n} ${n === 1 ? one : (many || one + "s")}`; }
+function listJoin(xs) { return xs.length <= 1 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
+function blobUrl(path, line, baseSide) {
+  if (!M.meta.blob_base) return null;
+  return `${M.meta.blob_base}${baseSide ? M.meta.base_sha : M.meta.head_sha}/${path}#L${line}`;
+}
+
+// ---------------------------------------------------------------- header
+(function header() {
+  const m = M.meta, s = M.summary;
+  const top = document.getElementById("top");
+  const repoLine = el("div", { class: "repo" });
+  if (m.url) repoLine.append(el("a", { href: m.url, target: "_blank", rel: "noopener" }, `${m.slug} #${m.pr}`));
+  else repoLine.append(m.repo_name || "");
+  top.append(repoLine, el("h1", { text: m.title || "Changes" }));
+  const refs = el("div", { class: "refs" }, "Merging ", el("code", { text: m.head_label }), " into ",
+                  el("code", { text: m.base_label }));
+  if (m.author) refs.append(`, opened by ${m.author}`);
+  top.append(refs);
+
+  const did = [];
+  if (s.added) did.push(`adds ${plural(s.added, "method")}`);
+  if (s.modified) did.push(`changes ${did.length ? s.modified : plural(s.modified, "method")}`);
+  if (s.deleted) did.push(`removes ${did.length ? s.deleted : plural(s.deleted, "method")}`);
+  const t = s.tests || { added: 0, modified: 0, deleted: 0 };
+  const tdid = [];
+  if (t.added) tdid.push(`${t.added} new`);
+  if (t.modified) tdid.push(`${t.modified} changed`);
+  if (t.deleted) tdid.push(`${t.deleted} removed`);
+  const nt = t.added + t.modified + t.deleted;
+  const who = m.pr ? "PR" : "branch";
+  let text;
+  if (!did.length && !nt) text = "This change touches no methods in the languages prmap reads.";
+  else {
+    text = did.length
+      ? `This ${who} ${listJoin(did)}, across ${plural(s.components, "component")}` +
+        (nt ? `, with ${listJoin(tdid)} ${nt === 1 ? "test" : "tests"}. ` : ". ")
+      : `This ${who} only touches tests: ${listJoin(tdid)}. `;
+    text += s.outside_callers
+      ? `${plural(s.outside_callers, "method")} outside it ${s.outside_callers === 1 ? "calls" : "call"} into the code it changes.`
+      : "Nothing outside it calls into the code it changes.";
+  }
+  if (s.off_map) text += ` ${plural(s.off_map, "changed file")} ${s.off_map === 1 ? "has" : "have"} no method-level changes; see the side panel.`;
+  top.append(el("p", { class: "caption", text }));
+})();
+
+// ---------------------------------------------------------------- bar
+const testCount = M.boxes.filter(b => b.test).length;
+const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "" };
+(function bar() {
+  const bar = document.getElementById("bar");
+  const counts = { added: 0, modified: 0, deleted: 0, context: 0 };
+  for (const b of M.boxes) if (!b.test) counts[b.status]++;
+  for (const s of ["added", "modified", "deleted", "context"]) {
+    if (!counts[s] && !M.boxes.some(b => b.status === s)) continue;
+    const label = s === "context" ? "Outside callers" : WORD[s];
+    const chip = el("button", { class: "chip", "aria-pressed": "true", type: "button",
+      title: `Show or hide ${label.toLowerCase()}`,
+      onclick: () => {
+        const on = chip.getAttribute("aria-pressed") === "true";
+        chip.setAttribute("aria-pressed", String(!on));
+        on ? state.hide.add(s) : state.hide.delete(s);
+        applyFilters();
+      } },
+      el("span", { class: `sw ${s}`, "aria-hidden": "true", text: GLYPH[s] }),
+      el("span", { text: label }), el("span", { class: "ct", text: counts[s] }));
+    bar.append(chip);
+  }
+  if (M.boxes.some(b => b.test)) {
+    const chip = el("button", { class: "chip", "aria-pressed": String(state.tests), type: "button",
+      title: "Show or hide test code",
+      onclick: () => {
+        state.tests = !state.tests;
+        chip.setAttribute("aria-pressed", String(state.tests));
+        applyFilters();
+      } },
+      el("span", { class: "sw test", "aria-hidden": "true", text: "T" }), el("span", { text: "Tests" }),
+      el("span", { class: "ct", text: testCount }));
+    bar.append(chip);
+  }
+  const sample = (cls) => {
+    const s = document.createElementNS(SVGNS, "svg");
+    s.setAttribute("width", "30"); s.setAttribute("height", "10"); s.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", "M1,5 L23,5"); p.setAttribute("class", "wire " + cls);
+    p.setAttribute("marker-end", `url(#arrow-${cls.includes("hot-in") ? "in" : "base"})`);
+    p.style.opacity = 1;
+    s.append(p);
+    return s;
+  };
+  bar.append(el("span", { class: "linekey" },
+    el("span", null, sample(""), "calls"),
+    el("span", null, sample("likely"), "probably calls (matched by name)"),
+    el("span", null, sample("hot-in"), "calls the selected method")));
+  const find = el("input", { class: "find", type: "search", placeholder: "Find a method", "aria-label": "Find a method",
+    oninput: () => { state.query = find.value.trim().toLowerCase(); applySearch(); },
+    onkeydown: (ev) => {
+      if (ev.key === "Enter") {
+        const hit = M.boxes.find(b => isVisible(b) && matches(b));
+        if (hit) select(hit.id, true);
+      }
+    } });
+  bar.append(find);
+})();
+
+// ---------------------------------------------------------------- board
+const board = document.getElementById("board");
+const mapEl = document.getElementById("map");
+const boxEl = new Map(), compEl = new Map(), colEls = [];
+const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
+const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires top");
+(function defs() {
+  const d = document.createElementNS(SVGNS, "defs");
+  const mk = (id, color) => {
+    const m = document.createElementNS(SVGNS, "marker");
+    for (const [k, v] of Object.entries({ id: "arrow-" + id, viewBox: "0 0 8 8", refX: "7.5", refY: "4",
+      markerWidth: "8", markerHeight: "8", markerUnits: "userSpaceOnUse", orient: "auto" })) m.setAttribute(k, v);
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", "M0,0.6 L8,4 L0,7.4 z"); p.setAttribute("fill", color);
+    m.append(p); d.append(m);
+  };
+  const css = getComputedStyle(document.documentElement);
+  mk("base", css.getPropertyValue("--wire").trim());
+  mk("in", css.getPropertyValue("--focus").trim());
+  mk("out", css.getPropertyValue("--ink").trim());
+  mk("dead", css.getPropertyValue("--del").trim());
+  // Markers live in a zero-size svg so the key samples in the bar can use them too.
+  const holder = document.createElementNS(SVGNS, "svg");
+  holder.setAttribute("width", "0"); holder.setAttribute("height", "0");
+  holder.style.position = "absolute";
+  holder.append(d);
+  document.body.prepend(holder);
+})();
+
+function boxNode(b) {
+  const sub = [];
+  if (b.status === "context") {
+    const hits = (outEdges.get(b.id) || []).length;
+    sub.push(`calls ${plural(hits, "changed method")}`);
+  } else {
+    if (b.container) sub.push(b.container);
+    sub.push(b.caller_total ? plural(b.caller_total, "caller") : "no callers");
+  }
+  const s = el("span", { class: "s" }, sub.join(", "));
+  const h = hintFor.get(b.id);
+  if (h && h.level === "danger") s.prepend(el("span", { class: "flag", text: "still called" }), ", ");
+  else if (b.sig_changed) s.prepend(el("span", { class: "warn", text: "new signature" }), ", ");
+  else if (b.note) s.prepend(el("span", { class: "warn", text: b.note.startsWith("Renamed") ? "renamed" : "moved" }), ", ");
+
+  const delta = el("span", { class: "d", "aria-hidden": "true" });
+  if (b.plus) delta.append(el("span", { class: "p", text: "+" + b.plus }));
+  if (b.minus) delta.append(el("span", { class: "m", text: "−" + b.minus }));
+
+  const label = `${WORD[b.status]}: ${b.qual}, ${b.path} line ${b.line}`;
+  const node = el("button", { class: `box ${b.status}`, type: "button", "data-id": b.id, "aria-label": label,
+      title: `${b.qual}\n${b.path}:${b.line}`,
+      onclick: () => select(state.sel === b.id ? null : b.id),
+      onmouseenter: () => { state.hover = b.id; drawFocus(); },
+      onmouseleave: () => { state.hover = null; drawFocus(); },
+      onfocus: () => { state.hover = b.id; drawFocus(); },
+      onblur: () => { state.hover = null; drawFocus(); } },
+    el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
+    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? b.qual : b.name }), s),
+    delta);
+  boxEl.set(b.id, node);
+  return node;
+}
+
+(function buildBoard() {
+  if (!M.boxes.length) {
+    board.append(el("p", { class: "empty-map", text:
+      "No methods were added, changed or removed in Python, JavaScript, TypeScript, Go, Java or Rust files. " +
+      "The changed files are listed in the side panel." }));
+    return;
+  }
+  const ncols = Math.max(...M.components.map(c => c.rank)) + 1;
+  for (let k = 0; k < ncols; k++) {
+    const col = el("div", { class: "col", "data-col": k });
+    colEls.push(col);
+    board.append(col);
+  }
+  const sorted = [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order);
+  for (const c of sorted) {
+    const parts = [], n = { added: 0, modified: 0, deleted: 0, context: 0 };
+    let tests = 0;
+    for (const f of c.files) for (const id of f.boxes) {
+      const b = boxes.get(id);
+      b.test ? tests++ : n[b.status]++;
+    }
+    if (n.added) parts.push(`${n.added} new`);
+    if (n.modified) parts.push(`${n.modified} changed`);
+    if (n.deleted) parts.push(`${n.deleted} removed`);
+    if (n.context) parts.push(parts.length ? `${n.context} outside ${n.context === 1 ? "caller" : "callers"}`
+                                           : `${plural(n.context, "caller")} outside this PR`);
+    if (tests) parts.push(plural(tests, "test"));
+    const region = el("div", { class: "comp" + (c.test ? " tests" : ""), "data-comp": c.id },
+      el("div", { class: "comp-name", text: c.name }),
+      el("div", { class: "comp-meta", text: parts.join(", ") }));
+    for (const f of c.files) {
+      region.append(el("div", { class: "file", "data-file": f.path },
+        el("span", { class: "file-name", title: f.path, text: f.short }),
+        el("div", { class: "boxes" }, f.boxes.map(id => boxNode(boxes.get(id))))));
+    }
+    compEl.set(c.id, region);
+    colEls[c.rank].append(region);
+  }
+  board.prepend(base);
+  board.append(topSvg);
+})();
+
+// ---------------------------------------------------------------- filters
+function isVisible(b) {
+  if (state.hide.has(b.status)) return false;
+  if (!state.tests && b.test) return false;
+  if (b.status === "context") {
+    // An outside caller only matters while something it calls is on screen.
+    return (outEdges.get(b.id) || []).some(e => {
+      const t = boxes.get(e.to);
+      return !state.hide.has(t.status) && (state.tests || !t.test);
+    });
+  }
+  return true;
+}
+function applyFilters() {
+  for (const [id, node] of boxEl) node.hidden = !isVisible(boxes.get(id));
+  for (const region of compEl.values()) {
+    for (const f of region.querySelectorAll(".file")) f.hidden = ![...f.querySelectorAll(".box")].some(n => !n.hidden);
+    region.hidden = ![...region.querySelectorAll(".file")].some(f => !f.hidden);
+  }
+  for (const col of colEls) col.hidden = ![...col.children].some(c => !c.hidden);
+  if (state.sel && !isVisible(boxes.get(state.sel))) select(null);
+  route();
+}
+function matches(b) {
+  const q = state.query;
+  return q && (b.qual.toLowerCase().includes(q) || b.path.toLowerCase().includes(q));
+}
+function applySearch() {
+  board.classList.toggle("searching", !!state.query);
+  for (const [id, node] of boxEl) node.classList.toggle("match", !!matches(boxes.get(id)));
+}
+
+// ---------------------------------------------------------------- wires
+let geo = null;
+function rel(r, o) { return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }
+function measure() {
+  const o = board.getBoundingClientRect();
+  const cols = [], regions = [];
+  colEls.forEach((c, k) => {
+    cols[k] = c.hidden ? null : rel(c.getBoundingClientRect(), o);
+    regions[k] = c.hidden ? [] : [...c.children].filter(x => !x.hidden)
+      .map(x => rel(x.getBoundingClientRect(), o)).sort((a, b) => a.t - b.t);
+  });
+  const pos = new Map();
+  for (const [id, node] of boxEl) {
+    if (node.hidden) continue;
+    const r = rel(node.getBoundingClientRect(), o);
+    pos.set(id, { ...r, cy: (r.t + r.b) / 2, col: compOf.get(boxes.get(id).component).rank });
+  }
+  return { cols, regions, pos, w: board.scrollWidth, h: board.scrollHeight };
+}
+
+function elbow(p, radius = 9) {
+  let d = `M${p[0][0].toFixed(1)},${p[0][1].toFixed(1)}`;
+  for (let i = 1; i < p.length - 1; i++) {
+    const [x0, y0] = p[i - 1], [x1, y1] = p[i], [x2, y2] = p[i + 1];
+    const d1 = Math.hypot(x1 - x0, y1 - y0), d2 = Math.hypot(x2 - x1, y2 - y1);
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    if (r < 0.5) { d += ` L${x1.toFixed(1)},${y1.toFixed(1)}`; continue; }
+    const ax = x1 - (x1 - x0) / d1 * r, ay = y1 - (y1 - y0) / d1 * r;
+    const bx = x1 + (x2 - x1) / d2 * r, by = y1 + (y2 - y1) / d2 * r;
+    d += ` L${ax.toFixed(1)},${ay.toFixed(1)} Q${x1.toFixed(1)},${y1.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)}`;
+  }
+  const z = p[p.length - 1];
+  return d + ` L${z[0].toFixed(1)},${z[1].toFixed(1)}`;
+}
+
+// Free horizontal bands that cross every column strictly between two columns: the gaps between
+// components and the space below them. Lines that skip a column travel along one of these.
+function corridor(c1, c2, want, used) {
+  let free = [[8, Infinity]];
+  for (let k = Math.min(c1, c2) + 1; k < Math.max(c1, c2); k++) {
+    if (!geo.cols[k]) continue;
+    const gaps = [];
+    let y = 8;
+    for (const r of geo.regions[k]) { if (r.t - 6 > y) gaps.push([y, r.t - 6]); y = Math.max(y, r.b + 6); }
+    gaps.push([y, Infinity]);
+    const next = [];
+    for (const [a, b] of free) for (const [c, d] of gaps) {
+      const lo = Math.max(a, c), hi = Math.min(b, d);
+      if (hi - lo >= 10) next.push([lo, hi]);
+    }
+    free = next;
+  }
+  let best = free[free.length - 1], bestD = Infinity;
+  for (const iv of free) {
+    const y = Math.min(Math.max(want, iv[0]), iv[1]);
+    const dist = Math.abs(y - want);
+    if (dist < bestD) { bestD = dist; best = iv; }
+  }
+  const key = best[0].toFixed(0);
+  const n = used.get(key) || 0;
+  used.set(key, n + 1);
+  if (best[1] === Infinity) return best[0] + 12 + n * 6;
+  const room = Math.max(1, Math.floor((best[1] - best[0] - 8) / 5));
+  return (best[0] + best[1]) / 2 + ((n % room) - (room - 1) / 2) * 5;
+}
+
+// Every target gets its own vertical "trunk" next to its column; all lines into it share it.
+let paths = new Map();
+function planRoutes() {
+  geo = measure();
+  paths = new Map();
+  const lanes = new Map(); // "L3" / "R3" -> Map(key -> index)
+  const lane = (side, col, key) => {
+    const k = side + col;
+    if (!lanes.has(k)) lanes.set(k, new Map());
+    const m = lanes.get(k);
+    if (!m.has(key)) m.set(key, m.size);
+    return m.get(key);
+  };
+  const corridors = new Map();
+  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gap")) || 104;
+  const step = 7, maxLanes = Math.max(1, Math.floor((gap / 2 - 18) / step));
+  const L = (col, key) => geo.cols[col].l - 18 - (lane("L", col, key) % maxLanes) * step;
+  const R = (col, key) => geo.cols[col].r + 18 + (lane("R", col, key) % maxLanes) * step;
+  const visibleEdges = M.edges.filter(e => geo.pos.has(e.from) && geo.pos.has(e.to));
+  // Stable lane order: by target position, top to bottom.
+  visibleEdges.sort((a, b) => geo.pos.get(a.to).t - geo.pos.get(b.to).t);
+  for (const e of visibleEdges) {
+    const A = geo.pos.get(e.from), B = geo.pos.get(e.to);
+    const between = [];
+    for (let k = Math.min(A.col, B.col) + 1; k < Math.max(A.col, B.col); k++) if (geo.cols[k]) between.push(k);
+    let pts;
+    if (B.col === A.col) {
+      const x = R(B.col, e.to);
+      pts = [[A.r, A.cy], [x, A.cy], [x, B.cy], [B.r, B.cy]];
+    } else if (B.col > A.col && !between.length) {
+      const x = L(B.col, e.to);
+      pts = [[A.r, A.cy], [x, A.cy], [x, B.cy], [B.l, B.cy]];
+    } else if (B.col < A.col && !between.length) {
+      const x = R(B.col, e.to);
+      pts = [[A.l, A.cy], [x, A.cy], [x, B.cy], [B.r, B.cy]];
+    } else {
+      const y = corridor(A.col, B.col, (A.cy + B.cy) / 2, corridors);
+      if (B.col > A.col) {
+        const x1 = R(A.col, "from:" + e.from), x2 = L(B.col, e.to);
+        pts = [[A.r, A.cy], [x1, A.cy], [x1, y], [x2, y], [x2, B.cy], [B.l, B.cy]];
+      } else {
+        const x1 = L(A.col, "from:" + e.from), x2 = R(B.col, e.to);
+        pts = [[A.l, A.cy], [x1, A.cy], [x1, y], [x2, y], [x2, B.cy], [B.r, B.cy]];
+      }
+    }
+    paths.set(e, elbow(pts));
+  }
+  return visibleEdges;
+}
+
+function wire(svg, e, cls, marker, intro) {
+  const p = document.createElementNS(SVGNS, "path");
+  const dead = boxes.get(e.to).status === "deleted";
+  p.setAttribute("d", paths.get(e));
+  p.setAttribute("class", "wire" + (e.confidence === "likely" || e.ref ? " likely" : "") + (dead ? " dead" : "") +
+                 (cls ? " " + cls : "") + (intro ? " intro" : ""));
+  p.setAttribute("marker-end", `url(#arrow-${dead ? "dead" : marker})`);
+  if (intro) { p.setAttribute("pathLength", "1"); }
+  svg.append(p);
+  return p;
+}
+
+// The wires draw in once, after the fonts settle; re-layouts during that window keep the animation going.
+let fontsReady = false, introStart = null;
+function route() {
+  const edges = planRoutes();
+  for (const svg of [base, topSvg]) {
+    svg.setAttribute("width", geo.w); svg.setAttribute("height", geo.h);
+    svg.setAttribute("viewBox", `0 0 ${geo.w} ${geo.h}`);
+  }
+  base.replaceChildren();
+  base.style.visibility = fontsReady || reduceMotion ? "visible" : "hidden";
+  const now = performance.now();
+  if (fontsReady && introStart === null && !reduceMotion) introStart = now;
+  const inIntro = introStart !== null && now - introStart < 1300;
+  edges.forEach((e, i) => {
+    const p = wire(base, e, "", "base", inIntro);
+    if (inIntro) p.style.animationDelay = `${Math.min(i * 12, 500) - (now - introStart)}ms`;
+  });
+  if (inIntro) setTimeout(() => {
+    base.querySelectorAll(".intro").forEach(p => { p.classList.remove("intro"); p.removeAttribute("pathLength"); });
+  }, 1300 - (now - introStart) + 50);
+  drawFocus();
+}
+
+function drawFocus() {
+  const id = state.hover || state.sel;
+  topSvg.replaceChildren();
+  board.classList.toggle("focusing", !!id);
+  for (const node of boxEl.values()) node.classList.remove("sel", "in", "in2", "out");
+  for (const r of compEl.values()) r.classList.remove("quiet");
+  if (!id || !geo) return;
+  const involved = new Set([id]);
+  boxEl.get(id).classList.add("sel");
+  const firstIn = (inEdges.get(id) || []).filter(e => paths.has(e));
+  for (const e of firstIn) { wire(topSvg, e, "hot-in", "in"); boxEl.get(e.from).classList.add("in"); involved.add(e.from); }
+  for (const e of (outEdges.get(id) || []).filter(e => paths.has(e))) {
+    wire(topSvg, e, "hot-out", "out"); boxEl.get(e.to).classList.add("out"); involved.add(e.to);
+  }
+  // Callers of callers, two steps further up, fainter.
+  let frontier = firstIn.map(e => e.from);
+  for (let depth = 0; depth < 2; depth++) {
+    const next = [];
+    for (const f of frontier) for (const e of (inEdges.get(f) || [])) {
+      if (!paths.has(e) || involved.has(e.from)) continue;
+      wire(topSvg, e, "hot-2", "in"); boxEl.get(e.from).classList.add("in2"); involved.add(e.from); next.push(e.from);
+    }
+    frontier = next;
+  }
+  for (const [cid, r] of compEl) {
+    if (![...involved].some(b => boxes.get(b).component === cid)) r.classList.add("quiet");
+  }
+}
+
+// ---------------------------------------------------------------- panel
+const panel = document.getElementById("panel");
+
+function relItem(c, kind) {
+  const target = c.id && boxes.get(c.id);
+  const on = target && boxEl.has(c.id) && !boxEl.get(c.id).hidden;
+  const tags = [];
+  let tagCls = "tg";
+  if (kind === "callee" && c.removed_target) { tags.push("removed"); tagCls += " dead"; }
+  else if (c.touched) { tags.push("in this PR"); tagCls += " inpr"; }
+  else if (kind === "callee" && c.new) { tags.push("new call"); tagCls += " newcall"; }
+  if (c.test) tags.push("test");
+  if (c.confidence === "likely") tags.push("probably");
+  if (c.ref) tags.push("passed as a value");
+  const where = `${c.path}:${c.line}`;
+  const body = [el("span", { class: "nm", text: c.name }), el("span", { class: "wh", text: where }),
+                el("span", { class: tagCls, text: tags.join(", ") })];
+  if (on) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true) }, body));
+  const url = blobUrl(c.path, c.line, false);
+  if (url) return el("li", null, el("a", { class: "item", href: url, target: "_blank", rel: "noopener",
+                                           style: "color: inherit; text-decoration: none" }, body));
+  return el("li", null, el("div", { class: "item" }, body));
+}
+
+function relList(items, kind, cap = 10) {
+  const ul = el("ul", { class: "rel" }, items.slice(0, cap).map(c => relItem(c, kind)));
+  if (items.length <= cap) return [ul];
+  const more = el("button", { class: "showall", type: "button", onclick: () => {
+    ul.append(...items.slice(cap).map(c => relItem(c, kind)));
+    more.remove();
+  } }, `Show all ${items.length}`);
+  return [ul, more];
+}
+
+function diffBlock(rows) {
+  const wrap = el("div", { class: "diff", role: "region", "aria-label": "Change to this method", tabindex: "0" });
+  const frag = document.createDocumentFragment();
+  for (const [t, o, n, text] of rows) {
+    frag.append(el("div", { class: "row " + t },
+      el("span", { class: "ln", text: o ?? "" }), el("span", { class: "ln", text: n ?? "" }),
+      el("span", { class: "t", text: t === "h" ? text : text })));
+  }
+  wrap.append(frag);
+  return wrap;
+}
+
+function renderOverview() {
+  const kids = [el("p", { class: "howto", text:
+    "Select a box to see who calls it, what it calls, and the change itself. Columns run from callers on the left to the code they call on the right." })];
+  if (M.hints.length) {
+    kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: M.hints.length })));
+    kids.push(el("ul", { class: "hints" }, M.hints.map(h => el("li", { class: h.level },
+      el("button", { type: "button", onclick: () => select(h.box, true) },
+        el("span", { class: "lv", "aria-hidden": "true", text: h.level === "danger" ? "!" : h.level === "warn" ? "~" : "i" }),
+        el("span", { text: h.text }))))));
+  }
+  if (M.off_map.length) {
+    kids.push(el("h2", null, "Changed files not on the map", el("span", { class: "ct", text: M.off_map.length })));
+    kids.push(el("ul", { class: "offmap" }, M.off_map.map(f => el("li", null,
+      el("span", { class: "p", text: f.path }), el("span", { class: "r", text: f.reason }),
+      el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted }))))));
+  }
+  kids.push(el("p", { class: "foot", text:
+    `Calls are found by name, so a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+  panel.replaceChildren(...kids);
+}
+
+function renderDetail(b) {
+  const kids = [el("button", { class: "back", type: "button", onclick: () => select(null) }, "Back to overview")];
+  kids.push(el("div", { class: `status ${b.status}` },
+    el("span", { class: `sw ${b.status}`, "aria-hidden": "true", text: GLYPH[b.status] }), LONG[b.status]));
+  kids.push(el("div", { class: "pname", text: b.qual }));
+  const url = blobUrl(b.path, b.line, b.base_side);
+  const comp = b.component;
+  const locText = `${b.path}, line ${b.line}`;
+  kids.push(el("div", { class: "ploc" },
+    `${b.kind === "module" ? "Top-level code" : b.kind[0].toUpperCase() + b.kind.slice(1)} in `,
+    url ? el("a", { href: url, target: "_blank", rel: "noopener", text: locText }) : locText,
+    comp !== "(root)" && !b.path.startsWith(comp + "/") ? `, component ${comp}` : ""));
+  if (b.sig) {
+    kids.push(el("div", { class: "sig" },
+      b.old_sig ? el("span", { class: "was", title: "Signature before this PR", text: b.old_sig }) : null,
+      el("span", { class: "now", text: b.sig })));
+  }
+  const h = M.hints.filter(x => x.box === b.id);
+  for (const x of h) kids.push(el("p", { class: "note " + x.level, text: x.text + "." }));
+  if (b.note) kids.push(el("p", { class: "note", text: b.note + "." }));
+
+  if (b.status !== "context") {
+    const order = (c) => (c.touched ? 0 : 1);
+    const code = b.callers.filter(c => !c.test).sort((x, y) => order(x) - order(y));
+    const tests = b.callers.filter(c => c.test).sort((x, y) => order(x) - order(y));
+    kids.push(el("h2", null, "Called by", el("span", { class: "ct", text: b.callers.length })));
+    if (code.length) kids.push(...relList(code, "caller"));
+    else if (!tests.length) kids.push(el("p", { class: "more", text: b.status === "deleted"
+      ? "Nothing in the new code calls it." : "Nothing in the repo calls it, as far as prmap can tell." }));
+    else kids.push(el("p", { class: "more", text: "Only tests call it." }));
+    if (tests.length) {
+      const inPr = tests.filter(c => c.touched).length;
+      kids.push(el("details", { class: "testgroup", open: code.length === 0 && tests.length <= 10 ? true : null },
+        el("summary", null, `Called from ${plural(tests.length, "test")}` + (inPr ? `, ${inPr} of them in this PR` : "")),
+        ...relList(tests, "caller")));
+    }
+  }
+  const callees = b.status === "context"
+    ? (outEdges.get(b.id) || []).map(e => { const t = boxes.get(e.to);
+        return { id: t.id, name: t.qual, path: t.path, line: t.line, confidence: e.confidence, ref: e.ref,
+                 touched: true, test: t.test, removed_target: t.status === "deleted" }; })
+    : b.callees;
+  if (b.status === "context") {
+    const gone = callees.filter(c => c.removed_target).map(c => c.name);
+    const at = Math.max(...["sig", "ploc"].map(c => kids.findIndex(k => k.classList && k.classList.contains(c)))) + 1;
+    kids.splice(at, 0,
+      el("p", { class: gone.length ? "note danger" : "note", text: gone.length
+        ? `It still calls ${listJoin(gone)}, which this PR removes.`
+        : `This PR does not change it, but it calls ${plural(callees.length, "method")} that the PR changes.` }));
+  }
+  kids.push(el("h2", null, b.status === "context" ? "Calls these changed methods" : "Calls",
+               el("span", { class: "ct", text: callees.length })));
+  if (callees.length) kids.push(...relList(callees, "callee"));
+  else kids.push(el("p", { class: "more", text: "No calls to code in this repo." }));
+  if (b.lost_calls && b.lost_calls.length) {
+    kids.push(el("p", { class: "lost" }, "No longer calls ",
+      b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
+  }
+  if (b.diff && b.diff.length) {
+    kids.push(el("h2", null, b.status === "added" ? "Code" : b.status === "deleted" ? "Removed code" : "Change",
+      el("span", { class: "ct" }, b.plus ? `+${b.plus}` : "", b.plus && b.minus ? " " : "", b.minus ? `−${b.minus}` : "")));
+    kids.push(diffBlock(b.diff));
+  }
+  panel.replaceChildren(...kids);
+  panel.scrollTop = 0;
+}
+
+function select(id, reveal) {
+  state.sel = id;
+  if (id) {
+    const b = boxes.get(id);
+    if (!isVisible(b)) {
+      // Turn the filters back on so the box can be shown.
+      state.hide.clear();
+      state.tests = true;
+      document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", "true"));
+      applyFilters();
+    }
+    renderDetail(b);
+    history.replaceState(null, "", "#" + id);
+    if (reveal) boxEl.get(id).scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
+  } else {
+    renderOverview();
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  drawFocus();
+}
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && state.sel) { select(null); }
+});
+
+// ---------------------------------------------------------------- go
+renderOverview();
+applyFilters();
+const start = location.hash.slice(1);
+if (start && boxes.has(start)) select(start, true);
+const settle = () => { if (!fontsReady) { fontsReady = true; route(); } };
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
+setTimeout(settle, 1200);
+let raf = 0;
+new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(board);
+})();
+</script>
+</body>
+</html>
