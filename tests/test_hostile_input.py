@@ -19,9 +19,21 @@ def test_a_newline_in_a_file_name_cannot_swap_file_contents(tmp_path):
     head = {"real.py": "def f():\n    return 2\n", "a\nb.py": "def decoy():\n    return 'still decoy'\n"}
     m = run(make_repo(tmp_path / "r", base, head))
     f = next(b for b in m["boxes"] if b["qual"] == "f")
+    assert (f["path"], f["status"]) == ("real.py", "modified")  # not shown under the other file's name
     assert "return 2" in str(f["diff"]) and "decoy" not in str(f["diff"])
     odd = [o for o in m["off_map"] if "\n" in o["path"]]
     assert odd and "control characters" in odd[0]["reason"]
+
+
+def test_reads_stay_in_step_even_if_a_strange_name_got_through(tmp_path, monkeypatch):
+    # The name filter is the first defence; reading by blob id is the second. Switch the first off.
+    monkeypatch.setattr(gitio, "unusual", lambda path: False)
+    base = {"real.py": "def f():\n    return 1\n", "a\nb.py": "def decoy():\n    return 'decoy'\n"}
+    head = {"real.py": "def f():\n    return 2\n", "a\nb.py": "def decoy():\n    return 'still decoy'\n"}
+    m = run(make_repo(tmp_path / "r", base, head))
+    f = next(b for b in m["boxes"] if b["qual"] == "f")
+    assert (f["path"], f["status"]) == ("real.py", "modified")  # not shown under the other file's name
+    assert "return 2" in str(f["diff"]) and "decoy" not in str(f["diff"])
 
 
 def test_an_oversized_file_says_it_was_not_read(tmp_path):

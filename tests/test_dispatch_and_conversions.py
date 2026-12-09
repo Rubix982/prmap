@@ -234,19 +234,21 @@ def test_super_calls_reach_the_parent_and_never_dispatch(tmp_path):
           "export class Other { route(p: string) { return p } }\n")
     java = ("class Reader2 { int read(int n) { return n; } }\n"
             "class Proxy extends java.io.FilterReader { int read(int n) { return super.read(n); } }\n"
-            "class Bounded extends Reader2 { int read(int n) { return super.read(n) + 1; } }\n")
+            "class Bounded extends Reader2 { int read(int n) { return super.read(n) + 1; } }\n"
+           "class Deeper extends Proxy { int read(int n) { return 9; } }\n")
     py = ("class Base:\n    def save(self, x):\n        return x\n\n\nclass Child(Base):\n    def save(self, x):\n"
           "        return super().save(x)\n\n\nclass Other:\n    def save(self, x):\n        return x\n")
     cs = ("class CBase {\n    public virtual void Run(int x) { }\n}\nclass CChild : CBase {\n"
           "    public override void Run(int x) { base.Run(x); }\n}\nclass COther {\n    public void Run(int x) { }\n}\n")
     base = {"web/a.ts": ts, "src/R.java": java, "py/a.py": py, "cs/A.cs": cs}
     head = {"web/a.ts": ts.replace("{ return p } }\nexport class Child", "{ return p + 1 } }\nexport class Child"),
-            "src/R.java": java.replace("return n; }", "return n + 1; }"),
+            "src/R.java": java.replace("return n; }", "return n + 1; }").replace("return 9;", "return 10;"),
             "py/a.py": py.replace("        return x\n\n\nclass Child", "        return [x]\n\n\nclass Child"),
             "cs/A.cs": cs.replace("virtual void Run(int x) { }", "virtual void Run(int x) { Log(); }")}
     m = run(make_repo(tmp_path / "r", base, head))
     assert _callers(m, "Base.route") == [("Child.route", "sure", None)]
     assert _callers(m, "Reader2.read") == [("Bounded.read", "sure", None)]  # Proxy's super is java.io's, not Reader2's
+    assert _callers(m, "Deeper.read") == []  # nor a subclass's: super.read() never dispatches
     assert _callers(m, "Base.save") == [("Child.save", "sure", None)]
     assert _callers(m, "CBase.Run") == [("CChild.Run", "sure", None)]
 
@@ -304,15 +306,24 @@ def test_java_try_resources_enum_constants_and_anonymous_classes(tmp_path):
            "class Bounded implements AutoCloseable {\n  int read(char[] b) { return 0; }\n  public void close() { }\n}\n"
            "class Other { int read(char[] b) { return 0; } }\n"
            "class Two {\n  int take(char[] b) { return 0; }\n  int take(java.nio.CharBuffer b) { return 1; }\n}\n"
+           "interface Src {\n  int get(char[] b);\n  int get(java.nio.CharBuffer b);\n}\n"
+           "class Impl implements Src {\n  public int get(char[] b) { return 0; }\n  public int get(java.nio.CharBuffer b) { return 1; }\n}\n"
            "class Adapters {\n  static final Policy NEG = new Policy() { public int read(int x) { return -x; } };\n}\n")
     use = ("class Use {\n  int a(Policy p) { return p.read(1); }\n"
            "  int b() throws Exception { try (var r = new Bounded()) { return r.read(new char[1]); } }\n"
-           "  int c(Two t) { return t.take(new char[1]); }\n}\n")
+           "  int c(Two t) { return t.take(new char[1]); }\n  int d() { return Policies.DOUBLE.read(2); }\n"
+           "  int e(Src s) { return s.get(new char[1]); }\n}\n")
     base = {"src/Lib.java": lib, "src/Use.java": use}
     head = dict(base, **{"src/Lib.java": lib.replace("return x * 2;", "return x * 3;").replace(
-        "int read(char[] b) { return 0; }\n  public", "int read(char[] b) { return 1; }\n  public").replace("return -x;", "return -x - 1;").replace("{ return 0; }\n  int take", "{ return 2; }\n  int take")})
+        "int read(char[] b) { return 0; }\n  public", "int read(char[] b) { return 1; }\n  public").replace("return -x;", "return -x - 1;").replace("{ return 0; }\n  int take", "{ return 2; }\n  int take")
+        .replace("public int get(char[] b) { return 0; }", "public int get(char[] b) { return 5; }")
+        .replace("public int get(java.nio.CharBuffer b) { return 1; }", "public int get(java.nio.CharBuffer b) { return 6; }")})
     m = run(make_repo(tmp_path / "r", base, head))
-    assert _callers(m, "Policies.DOUBLE.read") == [("Use.a", "likely", "Policy.read")]  # an enum constant's body
+    # An enum constant's body: reached through the interface, or for sure by naming the constant.
+    assert _callers(m, "Policies.DOUBLE.read") == [("Use.a", "likely", "Policy.read"), ("Use.d", "sure", None)]
     assert _callers(m, "Adapters.NEG.read") == [("Use.a", "likely", "Policy.read")]  # an anonymous class
     assert _callers(m, "Bounded.read") == [("Use.b", "sure", None)]  # declared in try (...)
     assert _callers(m, "Two.take") == [("Use.c", "sure", None)]  # new char[1] is a char[], not a CharBuffer
+    # get(char[]) through Src reaches Impl's get(char[]), not its get(CharBuffer): an override has the same types.
+    assert _callers(m, "Impl.get") == [("Use.e", "likely", "Src.get")]
+    assert _callers(m, "Impl.get #2") == []

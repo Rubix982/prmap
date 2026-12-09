@@ -496,6 +496,12 @@ class Extractor:
             body = node.child_by_field_name("body")
             if body is not None and self.lang in ("java", "csharp", "typescript", "tsx", "javascript", "python", "rust"):
                 for member in body.named_children:
+                    if member.type == "enum_constant":
+                        # Java: ToNumberPolicy.LONG_OR_DOUBLE is the constant; with a body, its own class.
+                        nm = member.child_by_field_name("name")
+                        if nm is not None:
+                            has_body = any(c.type == "class_body" for c in member.children)
+                            fields[_text(nm)] = _text(nm) if has_body else cname
                     if member.type in ("field_declaration", "public_field_definition", "property_declaration",
                                        "const_item", "event_field_declaration") or (
                             self.lang == "python" and member.type == "expression_statement"):
