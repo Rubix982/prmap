@@ -7,6 +7,7 @@ name = "prmap"
 version = "0.1.0"
 description = "An interactive map of the methods a pull request adds, changes or removes, grouped by component, with who calls them."
 requires-python = ">=3.10"
+license = {text = "MIT"}
 dependencies = [
   "tree-sitter>=0.25",
   "tree-sitter-python",

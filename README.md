@@ -21,18 +21,23 @@ Each has been run on real pull requests and its call links checked by hand
 
 ## Setup (once)
 
+You need Python 3.10 or newer and git. For PR links and PR numbers you also
+need the [GitHub CLI](https://cli.github.com) (`gh`), logged in with `gh auth login`.
+
 ```bash
-cd ~/code/code-ref
-python3 -m venv .venv                 # already done
+git clone https://github.com/Rubix982/prmap.git
+cd prmap
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt       # the exact versions prmap was tested with
 pip install -e . --no-deps
 ```
 
-To use it from any folder without activating, add this to `~/.zshrc`:
+To use it from any folder without activating the environment, put
+`.venv/bin/prmap` on your `PATH`, or add an alias to your shell's startup file:
 
 ```bash
-alias prmap=~/code/code-ref/.venv/bin/prmap
+alias prmap=/path/to/prmap/.venv/bin/prmap
 ```
 
 ## What it reads and talks to
@@ -281,3 +286,8 @@ to check, not a fact.
 - The page shows other people's code. Everything is inserted as text, and the
   page's security policy only lets its own script run, so a hostile PR cannot
   run code in your browser through it.
+
+## Licence
+
+MIT; see `LICENSE`. prmap's runtime dependencies (tree-sitter and its seven
+grammars) are MIT as well. The page loads its typefaces from Google Fonts.
