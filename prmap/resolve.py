@@ -1,0 +1,575 @@
+"""Which definition a call refers to: the repo-wide index of definitions, classes and their types, and the
+rules that choose among definitions of the same name (imports, the receiver's type, overloads, what the
+caller can reach, and where an interface call may land)."""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from .imports import EXTERNAL, Imported
+from .langs import FAMILY, lang_for
+from .model import Call, Def, Param
+from .syntax import arg_compat, fit
+from .typetext import Ctx, args_of, mentions, split, substitute, type_name
+
+
+# Method names too common to resolve when the receiver's type is unknown (x.get(), list.append()).
+COMMON = set("""
+get set put add append push pop remove delete update insert clear copy keys values items
+run call apply bind map filter reduce forEach find some every then catch finally resolve reject
+open close read write flush send emit on off once start stop init load save next iter len size
+log info debug warn warning error fatal print format join split strip trim replace toString
+equals hashCode compareTo valueOf parse stringify dump dumps loads json text match test exec
+lower upper startswith endswith encode decode sort sorted reverse index count contains has
+length slice splice concat include includes indexOf entries assign create build make new
+unwrap expect clone into from as_ref to_string iter_mut collect len is_empty Println Printf
+Sprintf Errorf Error String Close Write Read Lock Unlock Add Done Wait Get Set
+Dispose DisposeAsync ToString Equals GetHashCode GetType Invoke InvokeAsync Contains ContainsKey Remove Clear
+TryGetValue Select Where First FirstOrDefault Any All ToList ToArray ToDictionary Append Build Configure
+GetService GetRequiredService CreateLogger LogInformation LogWarning LogError LogDebug LogTrace Log WaitAsync
+ConfigureAwait Result Map Run RunAsync Start Stop Execute ExecuteAsync SetResult Cancel Register
+toString equals hashCode getClass size isEmpty iterator stream forEach getName getValue
+into_inner as_str as_bytes as_mut to_owned borrow borrow_mut lock strip_prefix strip_suffix trim_start
+trim_end split_at starts_with ends_with parse unwrap_or unwrap_or_else ok_or map_err and_then poll ready
+""".split())
+
+
+TEST_DIR = re.compile(r"(^|/)(tests?|Tests?|__tests__|specs?|testing|e2e|[^/]+\.(Unit|Integration)?Tests?)(/|$)")
+
+
+TEST_FILE = re.compile(
+    r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go)|[^/]*\.(test|spec)\.[jt]sx?|[^/]*Tests?\.(java|cs)|conftest\.py)$"
+)
+
+
+def is_test_path(path: str) -> bool:
+    return bool(TEST_DIR.search(path) or TEST_FILE.search(path))
+
+
+@dataclass
+class Index:
+    by_name: dict[tuple[str, str], list[Def]]
+    ctors: dict[tuple[str, str], list[Def]]
+    classes: set[tuple[str, str]]
+    crate_roots: list[str] = field(default_factory=list)  # folders holding a Cargo.toml, deepest first
+    imports: dict[str, dict[str, Imported]] = field(default_factory=dict)  # file -> local name -> import
+    bases: dict[tuple[str, str], set] = field(default_factory=dict)  # (family, class) -> direct bases
+    by_file: dict[tuple[str, str], list[Def]] = field(default_factory=dict)  # (file, name) -> defs
+    members: dict[tuple[str, str], dict] = field(default_factory=dict)  # (family, class) -> member -> type text
+    class_tparams: dict[tuple[str, str], list] = field(default_factory=dict)  # (family, class) -> [T, ...]
+    globals: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (file, name) -> (expression, module def)
+    aliases: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (family, name) -> (type params, text)
+    interfaces: set = field(default_factory=set)  # (family, name) of interfaces and traits
+    variance: dict = field(default_factory=dict)  # (family, class) -> "o", "in", ... per type parameter
+    conv_into: dict = field(default_factory=dict)  # (family, class) -> types an implicit operator turns into it
+    _anc: dict = field(default_factory=dict)
+    _names: dict = field(default_factory=dict)
+    _kids: dict = field(default_factory=dict)
+
+    def descendants(self, family: str, cls: str) -> set:
+        """Classes that extend or implement `cls`, directly or not."""
+        if not self._kids:
+            for (f, c), bs in self.bases.items():
+                for b in bs:
+                    self._kids.setdefault((f, b), set()).add(c)
+        out, todo = set(), [cls]
+        while todo:
+            for k in self._kids.get((family, todo.pop()), ()):
+                if k not in out:
+                    out.add(k)
+                    todo.append(k)
+        return out
+
+    def ancestors(self, family: str, cls: str) -> set:
+        key = (family, cls)
+        if key not in self._anc:
+            self._anc[key] = set()  # guards cycles
+            out: set = set()
+            for b in self.bases.get(key, ()):
+                out |= {b} | self.ancestors(family, b)
+            self._anc[key] = out
+        return self._anc[key]
+
+    def lineage(self, family: str, cls: str) -> list[str]:
+        """The class, then its bases nearest first (breadth first)."""
+        out, todo = [], [cls]
+        while todo:
+            c = todo.pop(0)
+            if c in out:
+                continue
+            out.append(c)
+            todo += sorted(self.bases.get((family, c), ()))
+        return out
+
+    def class_names(self, family: str) -> set:
+        if family not in self._names:
+            self._names[family] = {c for f, c in self.classes if f == family}
+        return self._names[family]
+
+    def alias_text(self, family: str, text: str | None) -> str | None:
+        """A named function type (C# delegate, Go `type F func`, TS `type F = () => R`) as its text."""
+        s = split(text)
+        if not s:
+            return None
+        key = f"{s[0]}`{len(s[1])}" if family == "csharp" and s[1] else s[0]
+        a = self.aliases.get((family, key)) or self.aliases.get((family, s[0]))
+        if not a:
+            return None
+        tps, body = a
+        return substitute(body, dict(zip(tps, s[1]))) if tps and len(tps) == len(s[1]) else body
+
+    def compat(self, d: Def, call: Call | None = None):
+        """compat(info, param) for calls to `d`. With the call, its receiver's type arguments fill in the
+        class's: Box<Repo>.put(x) checks x against Repo, not T."""
+        tparams = dict(d.tparams)
+        for p in d.ctparams:
+            tparams.setdefault(p, None)
+        fam = d.family
+        ctx = Ctx(d.lang, self.class_names(fam), lambda t: self.ancestors(fam, t), tparams,
+                  lambda t: self.alias_text(fam, t), lambda t: self.variance.get((fam, t)),
+                  lambda t: self.conv_into.get((fam, t), set()),
+                  {} if call is not None and call.type_args else self.solo_tparams(d))
+        mapping: dict[str, str] = {}
+        if call is not None and d.ctparams and call.recv_type:
+            args = args_of(call.recv_type, d.lang)
+            if len(args) == len(d.ctparams):
+                mapping = {k: v for k, v in zip(d.ctparams, args) if v not in d.ctparams}
+
+        def check(info, param: Param):
+            if mapping and param.type_text:
+                param = Param(param.name, param.kind, substitute(param.type_text, mapping))
+            return arg_compat(info, param, ctx)
+
+        def shown(param: Param) -> str:
+            # What the reader should see the parameter take: Store for Box<Store>'s T, "R, a kind of Store".
+            t = substitute(param.type_text, mapping) if mapping and param.type_text else param.type_text
+            bound = tparams.get(t or "")
+            return f"{t}, a kind of {pretty(type_name(bound, None, d.lang) or bound)}" if bound else (t or "")
+        check.shown = shown
+        return check
+
+    def solo_tparams(self, d: Def) -> dict:
+        """For each parameter, the method's own type parameters that only its argument can fill in: TResult in
+        ExecuteAsync<TResult>(Func<CancellationToken, ValueTask<TResult>> callback, CancellationToken token).
+        A `null`, a `default` or a lambda that returns only `default` there gives C# nothing to infer it from."""
+        own = {t for t in d.tparams if t not in d.ctparams}
+        if not own or not d.params:
+            return {}
+        seen = {p.name: {x for x in own if p.type_text and mentions(p.type_text, {x})} for p in d.params}
+        if d.this_type:
+            seen["this"] = {x for x in own if mentions(d.this_type, {x})}
+        out = {}
+        for name, ts in seen.items():
+            others = set().union(*(v for k, v in seen.items() if k != name))
+            if ts - others:
+                out[name] = ts - others
+        return out
+
+    def lookup(self, files: list[str], symbol: str, depth: int = 3) -> list[Def]:
+        """Defs named `symbol` in these files, following re-exports (index.ts, __init__.py)."""
+        out = [d for f in files for d in self.by_file.get((f, symbol), []) if not d.container]
+        if out or depth == 0:
+            return out
+        for f in files:
+            imp = self.imports.get(f, {})
+            i = imp.get(symbol)
+            if i is not None and i.files:
+                out += self.lookup(i.files, i.symbol or symbol, depth - 1)
+            for k, star in imp.items():
+                if k.startswith("*") and star.files:
+                    out += self.lookup(star.files, symbol, depth - 1)
+        return out
+
+    def ctor_in(self, files: list[str], cls: str) -> list[Def]:
+        return [d for f in files for d in self.by_file.get((f, cls), []) if d.kind == "constructor"] or \
+               [d for f in files for (ff, _n), ds in self.by_file.items() if ff == f
+                for d in ds if d.kind == "constructor" and d.container == cls]
+
+    def crate_of(self, path: str) -> str:
+        return next((r for r in self.crate_roots if r == "" or path.startswith(r + "/")), "")
+
+
+def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = None) -> Index:
+    """Removed defs are only reachable by a name that nothing live still has. `types` holds what each
+    file says about fields, module variables and named function types (langs.FileTypes)."""
+    live = {(d.family, d.name) for d in defs if d.kind not in ("module", "test")}
+    live_ctor = {(d.family, d.container) for d in defs if d.kind == "constructor"}
+    defs = list(defs) + [d for d in removed if (d.family, d.name) not in live
+                         and not (d.kind == "constructor" and (d.family, d.container) in live_ctor)]
+    by_name: dict[tuple[str, str], list[Def]] = defaultdict(list)
+    ctors: dict[tuple[str, str], list[Def]] = defaultdict(list)
+    classes: set[tuple[str, str]] = set()
+    by_file: dict[tuple[str, str], list[Def]] = defaultdict(list)
+    bases: dict[tuple[str, str], set] = {}
+    for d in defs:
+        if d.container and d.bases:
+            bases.setdefault((d.family, d.container), set()).update(d.bases)
+    for d in defs:
+        if d.kind in ("module", "test"):
+            continue
+        by_name[(d.family, d.name)].append(d)
+        by_file[(d.path, d.name)].append(d)
+        if d.container:
+            classes.add((d.family, d.container))
+        if d.kind == "constructor" and d.container:
+            ctors[(d.family, d.container)].append(d)
+    idx = Index(by_name, ctors, classes, by_file=dict(by_file), bases=bases)
+    for path, ft in (types or {}).items():
+        lang = lang_for(path)
+        if lang is None:
+            continue
+        fam = FAMILY[lang]
+        for cls, mem in ft.members.items():
+            classes.add((fam, cls))  # a class with fields only (a dataclass, a Go struct) is still a class
+            if mem:
+                idx.members.setdefault((fam, cls), {}).update({k: v for k, v in mem.items()
+                                                                if k not in idx.members.get((fam, cls), {})})
+        for cls, tps in ft.class_tparams.items():
+            idx.class_tparams.setdefault((fam, cls), tps)
+        for name, e in ft.globals.items():
+            idx.globals[(path, name)] = (e, ft.module)
+        for name, a in ft.aliases.items():
+            idx.aliases.setdefault((fam, name), a)
+        for cls, bs in ft.bases.items():
+            bases.setdefault((fam, cls), set()).update(bs)
+        idx.interfaces |= {(fam, c) for c in ft.interfaces}
+        for cls, v in ft.variance.items():
+            if v:
+                idx.variance.setdefault((fam, cls), v)
+        for src, dst in ft.conversions:
+            b = type_name(dst, None, lang)
+            if b:
+                idx.conv_into.setdefault((fam, b), set()).add(src)
+    return idx
+
+
+def _stem(path: str) -> str:
+    return posixpath.splitext(posixpath.basename(path))[0]
+
+
+def _nearest(cands: list[Def], caller: Def) -> list[Def]:
+    """Of several same-named defs, keep the ones sharing the most leading folders with the caller.
+    (httpx keeps a sync and an async package with the same class names side by side.)"""
+    if len(cands) < 2:
+        return cands
+    mine = caller.path.split("/")[:-1]
+
+    def shared(d: Def) -> int:
+        theirs = d.path.split("/")[:-1]
+        n = 0
+        while n < min(len(mine), len(theirs)) and mine[n] == theirs[n]:
+            n += 1
+        return n
+
+    best = max(shared(d) for d in cands)
+    return [d for d in cands if shared(d) == best]
+
+
+def pretty(name: str) -> str:
+    """C#'s Pipe`1 (the generic Pipe<T>) as a reader writes it."""
+    def arity(m):
+        n = int(m.group(1))
+        return "<T>" if n == 1 else "<" + ", ".join(f"T{i + 1}" for i in range(n)) + ">"
+    return re.sub(r"`(\d+)", arity, name)
+
+
+def _overload_key(d: Def) -> tuple:
+    # C# partial classes spread one class over several files (Polly's ResiliencePipeline).
+    return (d.container, d.name) if d.family == "csharp" else (d.path, d.container, d.name)
+
+
+def _class_identity(d: Def, idx: Index) -> tuple:
+    """Which class a method belongs to: same-named classes in different places are different classes,
+    except a C# partial class, Go's methods spread over a package, and Rust's impls within one crate."""
+    if d.family == "csharp":
+        return (d.container,)
+    if d.family == "go":
+        return (posixpath.dirname(d.path), d.container)
+    if d.family == "rust":
+        return (idx.crate_of(d.path), d.container)
+    return (d.path, d.container)
+
+
+def _drop_receiver(call: Call, d: Def) -> bool:
+    # Class.method(obj, x) in Python, Type::method(value, x) in Rust: the receiver is an argument.
+    return (call.kind == "other" and bool(call.hint) and call.hint == d.container and not call.typed_receiver
+            and call.receiver == call.hint and d.family in ("python", "rust"))
+
+
+def _extensions(cands: list[Def], hint: str, fam: str, idx: Index) -> list[tuple[Def, str]]:
+    """C# extension methods a value of type `hint` can call: `this IServiceProvider sp`, or
+    `this TBuilder b` where TBuilder : ResiliencePipelineBuilderBase."""
+    line = {hint} | idx.ancestors(fam, hint)
+    out = []
+    for d in cands:
+        if not d.this_type:
+            continue
+        tn = type_name(d.this_type, None, d.lang)
+        if tn in line:
+            out.append((d, "sure"))
+        elif tn in d.tparams:
+            bound = d.tparams[tn]
+            if bound is None:
+                out.append((d, "likely"))
+            elif type_name(bound, None, d.lang) in line:
+                out.append((d, "sure"))
+    return out
+
+
+def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
+    """Best guess at which definitions a call refers to, then narrowed when there are several:
+    a method of the caller's own type wins, then the ones the arguments fit; overloads that
+    still tie are only 'likely'."""
+    # f() or g(f) where f is a parameter or a local: that value is called or passed, not a def elsewhere.
+    if (call.plain or (call.kind == "ref" and not call.hint)) and caller.kind != "module" and call.name in caller.locals:
+        return []
+    found = _resolve_raw(call, caller, idx)
+    # Only a known type lets argument checks make a pick certain; a naming habit
+    # (`resiliencePipeline` holds a ResiliencePipeline) stays a guess.
+    type_known = (call.kind in ("self", "ctor") or call.typed_receiver
+                  or bool(call.hint and any(d.container == call.hint for d, _ in found)))
+    # Rule out what the caller cannot reach: a private member of another class, a Rust item
+    # without `pub` in another crate (axum's examples cannot call PathRouter's methods).
+    reach = [x for x in found if not (x[0].private and x[0].container != caller.container and x[0].path != caller.path)
+             and not (x[0].crate_only and idx.crate_of(x[0].path) != idx.crate_of(caller.path))]
+    if reach or found:
+        found = reach
+    if len(found) < 2:
+        return found
+    if call.kind == "other" and caller.container and call.receiver and "." not in call.receiver:
+        same = [x for x in found if x[0].container == caller.container]
+        if same and len(same) < len(found):
+            found = same
+    if call.args is not None:
+        overloads = len({_overload_key(d) for d, _ in found}) == 1
+        fitting = [x for x in found if fit(x[0].params, call, _drop_receiver(call, x[0]))[0] is not False]
+        if fitting and len(fitting) < len(found):
+            found = fitting
+            if overloads and len(found) == 1 and type_known:
+                found = [(found[0][0], "sure")]  # the argument count picked the one overload
+    if len(found) > 1 and any(a is not None for a in call.arg_info):
+        overloads = len({_overload_key(d) for d, _ in found}) == 1
+        scored = []
+        for d, conf in found:
+            compat = idx.compat(d, call)
+            slots = [p for p in (d.params or []) if p.kind in ("req", "opt")]
+            infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
+            verdicts = [compat(i, p) for i, p in zip(infos, slots)]
+            if False not in verdicts:
+                scored.append((sum(1 for v in verdicts if v), d, conf))
+        if scored:
+            best = max(x[0] for x in scored)
+            top = [x for x in scored if x[0] == best]
+            if len(top) < len(found):
+                found = [(d, c) for _, d, c in top]
+                if overloads and len(found) == 1 and type_known:
+                    found = [(found[0][0], "sure")]  # the argument types picked the one overload
+    if len(found) > 1 and len({_overload_key(d) for d, _ in found}) == 1:
+        found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
+    return found[:3]
+
+
+MAX_IMPLEMENTATIONS = 8
+
+
+def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
+    """Methods a call to `target` may land in at run time: the overrides in classes that extend or implement
+    target's class. Only where a call can dispatch: interfaces and traits; virtual, abstract and override
+    methods in C#; any non-static, non-final method in Java, Python and TypeScript."""
+    if target.kind not in ("method", "property") or not target.container or target.family == "go":
+        return []
+    mods = target.modifiers
+    if mods & {"static", "private", "final", "sealed", "staticmethod"}:
+        return []
+    fam = target.family
+    iface = (fam, target.container) in idx.interfaces
+    if fam == "rust" and not iface:
+        return []
+    kids = idx.descendants(fam, target.container)
+    if not kids:
+        return []
+    out = [d for d in idx.by_name.get((fam, target.name), []) if d.container in kids and d.kind == target.kind]
+    if fam == "csharp" and not iface:
+        out = [d for d in out if "override" in d.modifiers]
+    if call is not None:
+        out = [d for d in out if fit(d.params, call, False)[0] is not False]
+    return sorted(_nearest_twins(out, target), key=lambda d: (d.path, d.start))[:MAX_IMPLEMENTATIONS]
+
+
+def _nearest_twins(defs: list[Def], near: Def) -> list[Def]:
+    """Classes are matched by name, so httpx's sync and async packages each have a Connection extending
+    their own Transport. Of same-named classes, keep the ones nearest `near`."""
+    groups: dict[str, list[Def]] = defaultdict(list)
+    for d in defs:
+        groups[d.container].append(d)
+    return [d for g in groups.values() for d in (_nearest(g, near) if len({x.path for x in g}) > 1 else g)]
+
+
+def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
+    """What the caller's own imports say. None when they say nothing about this call;
+    [] when the name comes from outside the repo."""
+    imp = idx.imports.get(caller.path)
+    if not imp:
+        return None
+    if call.kind in ("bare", "ctor", "ref") and call.name in imp:
+        i = imp[call.name]
+        if i.files is EXTERNAL:
+            return []
+        if i.files and i.symbol and i.symbol not in ("default", "*"):
+            ds = idx.lookup(i.files, i.symbol) or idx.ctor_in(i.files, i.symbol)
+            if ds:
+                return [(d, "sure") for d in ds[:2]]
+        return None
+    if call.kind == "other" and call.receiver and call.receiver in imp:
+        i = imp[call.receiver]
+        if i.files is EXTERNAL:
+            return []
+        if i.files and i.symbol is None:  # module alias: utils.helper(), pkg.Func()
+            ds = idx.lookup(i.files, call.name) or idx.ctor_in(i.files, call.name)
+            if ds:
+                return [(d, "sure") for d in ds[:2]]
+    return None
+
+
+def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
+    """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
+    fam = caller.family
+    by_import = _via_imports(call, caller, idx)
+    if by_import is not None:
+        return by_import
+    cands = idx.by_name.get((fam, call.name), [])
+
+    if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
+        c = _nearest(idx.ctors.get((fam, call.name), []), caller)
+        return [(d, "sure" if len(c) == 1 else "likely") for d in c]
+    if not cands:
+        return []
+
+    if call.kind == "self":
+        same = [d for d in cands if d.container and d.container == caller.container]
+        if same:
+            local = [d for d in same if d.path == caller.path] or same
+            return [(d, "sure") for d in local]
+        # Inherited from a base the repo defines: sure. Otherwise (Java's static imports) a guess.
+        if caller.container:
+            for base in idx.lineage(fam, caller.container)[1:]:
+                inherited = _nearest([d for d in cands if d.container == base], caller)
+                if inherited:
+                    return [(d, "sure" if len({_class_identity(x, idx) for x in inherited}) == 1 else "likely")
+                            for d in inherited]
+        meths = [d for d in cands if d.container]
+        return [(d, "likely") for d in meths] if 0 < len(meths) <= 2 else []
+
+    if call.hint:
+        hinted = _nearest([d for d in cands if d.container == call.hint], caller)
+        if not hinted and call.typed_receiver:
+            for base in idx.lineage(fam, call.hint)[1:]:  # inherited, or a Go embedded struct's
+                hinted = _nearest([d for d in cands if d.container == base], caller)
+                if hinted:
+                    break
+            if not hinted and fam == "csharp":
+                ext = _extensions(cands, call.hint, fam, idx)
+                if ext:
+                    return ext
+            if not hinted and getattr(call, "_super", False):
+                return []  # super.read() in a class extending a library class: the library's method
+            if not hinted:
+                # An interface or trait that declares the method without a body (TypeScript, Rust, Go
+                # embedding aside): any class implementing it may be the one called.
+                kids = idx.descendants(fam, call.hint)
+                impls = sorted(_nearest_twins([d for d in cands if d.container in kids], caller),
+                               key=lambda d: (d.path, d.start))
+                if impls:
+                    return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]]
+        if hinted:
+            # Two classes of that name in different places (httpx's sync and async twins): not sure which.
+            one = len({_class_identity(d, idx) for d in hinted}) == 1
+            return [(d, "sure" if one else "likely") for d in hinted]
+        # module.function() / pkg.Func()
+        by_module = [d for d in cands if not d.container and
+                     (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
+        if by_module:
+            return [(d, "sure" if len(by_module) == 1 else "likely") for d in by_module[:2]]
+        # factory.make() where the class is Factory: a common naming habit, not proof.
+        loose = [d for d in cands if d.container and d.container.lower() == call.hint.lower().lstrip("_")]
+        if loose:
+            return [(d, "likely") for d in _nearest(loose, caller)]
+        if call.typed_receiver and (fam, call.hint) in idx.classes:
+            return []  # a repo class without it, nor its bases: the method comes from a library base
+
+    if call.kind == "ref":
+        # A name passed as a value: only trust it in the same file, or for one top-level function.
+        same = [d for d in cands if d.path == caller.path]
+        if same:
+            return [(same[0], "sure")]
+        funcs = [d for d in cands if not d.container and not is_test_path(d.path)]
+        return [(funcs[0], "likely")] if len(funcs) == 1 and len(call.name) > 2 else []
+
+    if call.kind == "bare":
+        funcs = [d for d in cands if not d.container]
+        if fam == "js" and not funcs:
+            funcs = [d for d in cands if d.kind == "function" and
+                     (d.path == caller.path or not is_test_path(d.path))]
+        same_file = [d for d in funcs if d.path == caller.path]
+        if same_file:
+            return [(same_file[0], "sure")]
+        if fam == "go":
+            same_pkg = [d for d in funcs if posixpath.dirname(d.path) == posixpath.dirname(caller.path)]
+            if same_pkg:
+                return [(same_pkg[0], "sure")]
+        funcs = _nearest(funcs, caller)
+        if len(funcs) == 1:
+            return [(funcs[0], "sure")]
+        if len(funcs) == 2:
+            return [(d, "likely") for d in funcs]
+        return []
+
+    # kind == "other": receiver type unknown.
+    if call.name in COMMON or call.name.startswith("__"):
+        return []
+    if fam in ("rust", "java", "csharp"):
+        cands = [d for d in cands if d.container]  # x.f() can only reach a method in these languages
+    cands = _nearest(cands, caller)
+    if len(cands) == 1:
+        return [(cands[0], "likely")]
+    if len(cands) == 2:
+        return [(d, "likely") for d in cands]
+    return []
+
+
+def imports_name(text: str, name: str, family: str) -> bool:
+    """Does this file import `name`? Evidence that a call refers to that definition and not to
+    a local with the same name (hono's tests have `const log = vi.fn()`; hono removed a private `log`)."""
+    n = re.escape(name)
+    if family == "js":
+        pats = [rf"\bimport\s+(type\s+)?\{{[^}}]*\b{n}\b[^}}]*\}}",   # import { a, name } from
+                rf"\bimport\s+{n}\b",                                 # import name from
+                rf"\{{[^}}]*\b{n}\b[^}}]*\}}\s*=\s*require\(",           # const { name } = require(
+                rf"\b(const|let|var)\s+{n}\s*=\s*require\("]
+    elif family == "python":
+        pats = [rf"^\s*from\s+[\w.]+\s+import\s+[^\n(]*\b{n}\b",
+                rf"^\s*from\s+[\w.]+\s+import\s*\([^)]*\b{n}\b[^)]*\)",
+                rf"^\s*import\s+[^\n]*\b{n}\b"]
+    elif family == "java":
+        pats = [rf"^\s*import\s+static\s+[\w.]+\.{n}\s*;"]
+    elif family == "rust":
+        pats = [rf"^\s*use\s+[^;]*\b{n}\b[^;]*;"]
+    else:
+        return False
+    return any(re.search(p, text, re.M) for p in pats)
+
+
+def evidence_for_removed(caller: Def, call_hint: str | None, removed: Def, file_text: str) -> bool:
+    if caller.path == removed.path:
+        return True
+    if removed.container and call_hint == removed.container:
+        return True
+    if removed.family == "go":
+        same_pkg = posixpath.dirname(caller.path) == posixpath.dirname(removed.path)
+        return same_pkg or call_hint == posixpath.basename(posixpath.dirname(removed.path))
+    if call_hint and (call_hint == _stem(removed.path) or call_hint == posixpath.basename(posixpath.dirname(removed.path))):
+        return True
+    return imports_name(file_text, removed.name, removed.family)

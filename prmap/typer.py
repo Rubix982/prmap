@@ -1,0 +1,381 @@
+"""Types what the code does not write down, from what it does (see Typer)."""
+
+from __future__ import annotations
+
+import posixpath
+import re
+
+from .model import Call, Def
+from .resolve import Index, _drop_receiver, resolve
+from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
+                       mentions, split, substitute, top_args, type_name, unify, unify_class)
+
+
+SINGLETONS = {"Empty", "None", "Default", "Instance", "Shared", "Zero", "One", "MaxValue", "MinValue", "Infinite",
+              "EMPTY", "NONE", "DEFAULT", "INSTANCE", "ZERO", "ONE"}
+
+
+# Library methods that hand back the value they were called on (or a view of the same collection),
+# and ones that hand back one item of it. Only used when the method is not defined in the repo.
+SAME_VALUE = {"unwrap", "expect", "clone", "to_owned", "as_ref", "as_mut", "borrow", "borrow_mut", "unwrap_or_default",
+              "ConfigureAwait", "lock", "iter", "iter_mut", "into_iter", "ToList", "ToArray", "AsEnumerable",
+              "Where", "OrderBy", "OrderByDescending", "ToImmutableArray", "ToImmutableList", "filter", "slice",
+              "stream", "toList", "copy", "Distinct", "Skip", "Take"}
+
+
+ONE_ITEM = {"First", "FirstOrDefault", "Single", "SingleOrDefault", "Last", "LastOrDefault", "ElementAt", "find",
+            "pop", "first", "last", "get", "next", "peek", "popleft", "front", "back", "at"}
+
+
+SAME_AS_ARG = {"list", "sorted", "tuple", "reversed", "iter", "set", "frozenset"}
+
+
+# Library generics that hand back a value of their one type argument.
+GIVES_TYPE_ARG = {"GetRequiredService", "GetService", "GetRequiredKeyedService", "GetKeyedService", "Resolve",
+                  "CreateInstance", "Deserialize", "DeserializeObject", "GetBean", "getBean", "inject", "fromJson",
+                  "readValue", "Get", "get"}
+
+
+# Library methods whose first lambda gets one item of the collection: xs.map(x => …), repos.ForEach(r => …).
+ITEM_CALLBACKS = {"map", "forEach", "filter", "find", "findIndex", "findLast", "some", "every", "flatMap", "Select",
+                  "Where", "ForEach", "First", "FirstOrDefault", "Single", "SingleOrDefault", "Last", "LastOrDefault",
+                  "Any", "All", "Count", "SelectMany", "OrderBy", "OrderByDescending", "ThenBy", "GroupBy", "Sum",
+                  "Max", "Min", "TakeWhile", "SkipWhile", "for_each", "any", "all", "position", "filter_map",
+                  "find_map", "inspect", "removeIf", "anyMatch", "allMatch", "noneMatch", "sort", "sortBy"}
+
+
+TASKS = ("Task", "ValueTask", "Promise", "Awaitable", "Coroutine", "Future", "CompletableFuture", "PromiseLike")
+
+
+class Typer:
+    """Types what the code does not write down, from what it does: get_repo().save() is Repo.save once
+    get_repo is known to return a Repo; so is repo.save() after `repo = get_repo()`, `for repo in
+    self.repos`, `Pipe.Empty.Run()` once Empty is declared a Pipe, and `factory()` when factory is a
+    Func<Repo>. A returned T is filled in from the call: Get<Repo>(), get(Repo.class), box.get() on a
+    Box<Repo>, b.AddX() on an extension method `this TBuilder b`. A lambda's parameters take their
+    types from the parameter it is passed to: ExecuteCore((context, state) => state(context), ctx, callback)."""
+
+    def __init__(self, idx: Index):
+        self.idx = idx
+        self.memo: dict[int, list] = {}
+        self.gmemo: dict[tuple, str | None] = {}
+        self.rmemo: dict[int, str | None] = {}
+        self.active: set[int] = set()  # calls being typed right now: `x = x.strip()` refers to itself
+
+    def targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
+        key = id(call)
+        if key in self.memo:
+            return self.memo[key]
+        self.memo[key] = []  # a call chain that loops back resolves to nothing
+        self._prepare(call, caller)
+        if self._delegate_field(call, caller) is not None:
+            return []  # state.callback(...): calling a function-typed field, not a method
+        out = resolve(call, caller, self.idx)
+        self.memo[key] = out
+        # What each lambda argument returns can only be typed once its parameters are known, and
+        # they come from the overloads just found. Then pick again with that.
+        if self._type_lambdas(call, caller):
+            out = resolve(call, caller, self.idx)
+            self.memo[key] = out
+        return out
+
+    # ---- what an expression is
+    def type_of(self, e, caller: Def, depth: int = 0) -> str | None:
+        if e is None or depth > 10:
+            return None
+        k = e[0]
+        if k == "type":
+            return e[1]
+        if k == "call":
+            return self.returns(e[1], caller)
+        if k == "name":
+            g = self.global_type(e[1], caller)
+            if g is None and caller.container and caller.lang in ("csharp", "java"):
+                g = self.member_of(caller.container, e[1], caller)  # a bare name is the class's own member there
+            return g
+        if k == "lparam":
+            return self.lambda_param(e[1], e[2], e[3], caller)
+        if k == "await":
+            t = self.type_of(e[1], caller, depth + 1)
+            s = split(t) if t else None
+            if s and s[0] in TASKS:
+                return s[1][-1] if s[1] else "void"  # await Task<Repo> -> Repo; await Task -> nothing
+            return t
+        if k == "tuple":
+            parts = [f"{(self.type_of(x, caller, depth + 1) if x else None) or 'object'} {n}" for n, x in e[1]]
+            return "(" + ", ".join(parts) + ")"
+        if k in ("iter", "index"):
+            bt = self.type_of(e[1], caller, depth + 1)
+            return element(bt, k, caller.lang) if bt else None
+        if k == "member":
+            base, name = e[1], e[2]
+            if base[0] == "name":
+                x = base[1]
+                g = self.global_type(x, caller)
+                if g:
+                    return self.member_of(g, name, caller)
+                files = self.module_files(x, caller)
+                if files:
+                    return self.global_in(files, name)
+                if (caller.family, x) in self.idx.classes:  # a static member: Pipe.Empty, as the class declares it
+                    return self.member_of(x, name, caller)
+                lib = LIBRARY.get(caller.family, {}).get((x, name))
+                if lib:
+                    return lib  # Task.CompletedTask
+                if x[:1].isupper() and name in SINGLETONS and caller.lang in ("csharp", "java", "rust"):
+                    return x  # CancellationToken.None, TimeSpan.Zero, BigDecimal.ZERO
+                own = self.type_of(base, caller, depth + 1)  # Component.Options: a member of this class's member
+                return self.member_of(own, name, caller) if own else None
+            bt = self.type_of(base, caller, depth + 1)
+            return self.member_of(bt, name, caller) if bt else None
+        return None
+
+    def member_of(self, owner: str, name: str, caller: Def) -> str | None:
+        """The type of `name` on a value of type `owner`, looking through its bases; for a library class,
+        the few members prmap knows (CancellationTokenSource.Token)."""
+        o = clean(owner) or ""
+        if o.startswith("(") and o.endswith(")"):  # a C# tuple: (Func<…> callback, TState state)
+            for el in top_args(o[1:-1]):
+                ty, _, nm = el.rpartition(" ")
+                if nm == name and ty and ty != "object":
+                    return ty
+            return None
+        cls = type_name(owner, caller.container, caller.lang)
+        if not cls:
+            return None
+        fam = caller.family
+        lib = LIBRARY.get(fam, {})
+        for c in self.idx.lineage(fam, cls):
+            t = self.idx.members.get((fam, c), {}).get(name)
+            if t:
+                tps = self.idx.class_tparams.get((fam, c))
+                if tps and c == cls:
+                    args = args_of(owner, caller.lang)
+                    if len(args) == len(tps):
+                        t = substitute(t, dict(zip(tps, args)))
+                return re.sub(r"\bSelf\b", c, t)
+            if (c.split("`")[0], name) in lib:
+                return lib[(c.split("`")[0], name)]
+        return None
+
+    def lambda_param(self, call: Call, i: int, j: int, caller: Def) -> str | None:
+        """The type of parameter j of the lambda passed as argument i: read off the parameter that argument
+        goes into (Func<ResilienceContext, TState, …> with TState filled in from the other arguments), or,
+        for a library collection method like map or ForEach, one item of the collection."""
+        found = self.targets(call, caller)
+        outs = set()
+        for d, _ in found:
+            slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
+            k = i - (1 if _drop_receiver(call, d) else 0)
+            if not (0 <= k < len(slots)) or not slots[k].type_text:
+                continue
+            pt = substitute(slots[k].type_text, self.bindings(d, call))
+            pt = self.idx.alias_text(d.family, pt) or pt
+            ps = delegate_params(pt)
+            if ps is not None and j < len(ps) and ps[j] not in ("any", "object", "_"):
+                outs.add(ps[j])
+        if len(outs) == 1:
+            return outs.pop()
+        if not found and call.kind == "other" and i == 0 and j == 0 and call.name in ITEM_CALLBACKS:
+            recv = call.recv_type or (self.type_of(call.recv_expr, caller) if call.recv_expr is not None else None)
+            return element(recv, "iter", caller.lang) if recv else None
+        return None
+
+    def global_type(self, name: str, caller: Def) -> str | None:
+        """A module-level variable seen from the caller: its own file's, its Go package's, or imported."""
+        hits = []
+        if (caller.path, name) in self.idx.globals:
+            hits.append((caller.path, name))
+        elif caller.family == "go":
+            here = posixpath.dirname(caller.path)
+            hits += [k for k in self.idx.globals if k[1] == name and posixpath.dirname(k[0]) == here]
+        else:
+            imp = self.idx.imports.get(caller.path, {}).get(name)
+            if imp is not None and imp.files and imp.symbol and imp.symbol not in ("default", "*"):
+                hits += [(f, imp.symbol) for f in imp.files if (f, imp.symbol) in self.idx.globals]
+        if len(hits) != 1:
+            return None
+        key = hits[0]
+        if key not in self.gmemo:
+            self.gmemo[key] = None  # guards a = b; b = a
+            expr, owner = self.idx.globals[key]
+            self.gmemo[key] = self.type_of(expr, owner)
+        return self.gmemo[key]
+
+    def module_files(self, name: str, caller: Def) -> list[str] | None:
+        imp = self.idx.imports.get(caller.path, {}).get(name)
+        return imp.files if imp is not None and imp.files and imp.symbol is None else None
+
+    def global_in(self, files: list[str], name: str) -> str | None:
+        found = {t for f in files if (f, name) in self.idx.globals
+                 for t in [self.global_type(name, self.idx.globals[(f, name)][1])] if t}
+        return found.pop() if len(found) == 1 else None
+
+    # ---- what a call gives back
+    def returns(self, call: Call, caller: Def) -> str | None:
+        key = id(call)
+        if key in self.rmemo:
+            return self.rmemo[key]
+        if key in self.active:
+            return None
+        self.active.add(key)
+        try:
+            out = self._returns(call, caller)
+        finally:
+            self.active.discard(key)
+        self.rmemo[key] = out
+        return out
+
+    def _delegate_text(self, t: str | None, fam: str) -> str | None:
+        """What calling a value of type t gives back, if t is a function type: None when it is not one."""
+        if not t:
+            return None
+        r = delegate_return(self.idx.alias_text(fam, t) or t)
+        return None if r is None else ("" if r in ("void", "()", "None") else r)
+
+    def _delegate_field(self, call: Call, caller: Def) -> str | None:
+        if call.kind != "other" or not call.recv_type:
+            return None
+        return self._delegate_text(self.member_of(call.recv_type, call.name, caller), caller.family)
+
+    def _returns(self, call: Call, caller: Def) -> str | None:
+        fam = caller.family
+        if call.plain and caller.kind != "module" and call.name in caller.locals:
+            # factory() or state(context) where the name is a parameter, a local or a lambda's parameter
+            r = self._delegate_text(self.type_of(call.callee, caller) if call.callee is not None else None, fam)
+            return r or None
+        found = self.targets(call, caller)
+        field = self._delegate_field(call, caller)
+        if field is not None:
+            return field or None  # state.callback(...) on a (Func<…> callback, TState state) tuple
+        types = set()
+        for d, _ in found:
+            if d.returns:
+                t = self.instantiate(d, call)
+                if t:
+                    types.add(t)
+        if len(types) == 1:
+            return types.pop()
+        if found:
+            return None
+        if (fam, call.name) in self.idx.classes and (call.kind in ("bare", "ctor")
+                                                     or (fam == "python" and call.name[:1].isupper())):
+            return call.name  # Repo() for a class with no constructor of its own; httpx.Client()
+        if call.kind == "other" and (call.recv_type or call.recv_expr is not None):
+            recv = call.recv_type or self.type_of(call.recv_expr, caller)
+            if recv and call.name in SAME_VALUE:
+                return recv
+            if recv and call.name in ONE_ITEM:
+                return element(recv, "index", caller.lang)
+        if (call.kind == "other" and not call.typed_receiver and call.hint and call.hint[:1].isupper()
+                and caller.lang in ("csharp", "java", "rust") and (fam, call.hint) not in self.idx.classes
+                and call.recv_expr in (None, ("name", call.hint)) and FACTORY.match(call.name)
+                and not self.global_type(call.hint, caller)):
+            return call.hint  # TimeSpan.FromSeconds(1), Duration.ofSeconds(5), Duration::from_secs(1)
+        owner = type_name(call.recv_type, None, caller.lang) if call.recv_type else (call.hint if not call.typed_receiver else None)
+        lib = LIBRARY_CALLS.get(fam, {}).get((owner, call.name)) if owner and (fam, owner) not in self.idx.classes else None
+        if lib:
+            return lib  # Task.Delay(…), client.GetAsync(…)
+        if call.type_args and len(call.type_args) == 1 and call.name in GIVES_TYPE_ARG:
+            return call.type_args[0]  # sp.GetRequiredService<IRepo>(), JsonSerializer.Deserialize<Order>(json)
+        if call.plain and call.name in SAME_AS_ARG and call.arg_info and call.arg_info[0] is not None \
+                and call.arg_info[0][0] == "type":
+            return call.arg_info[0][1]
+        return None
+
+    def bindings(self, d: Def, call: Call) -> dict[str, str]:
+        """d's type parameters as this call fills them in: from the receiver's type arguments, explicit
+        type arguments, an extension method's `this`, and the argument types."""
+        names = set(d.tparams) | set(d.ctparams)
+        m: dict[str, str] = {}
+        if not names:
+            return m
+        if d.ctparams and call.recv_type:
+            args = args_of(call.recv_type, d.lang)
+            if len(args) == len(d.ctparams):
+                m.update(zip(d.ctparams, args))
+        own = [n for n in d.tparams if n not in d.ctparams]
+        if own and call.type_args and len(call.type_args) == len(own):
+            m.update(zip(own, call.type_args))
+        if d.this_type and call.recv_type:
+            unify(d.this_type, call.recv_type, names, m)
+        slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
+        infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
+        for p, info in zip(slots, infos):
+            if info is None or not p.type_text:
+                continue
+            if info[0] == "type":
+                unify(p.type_text, info[1], names, m)
+            elif info[0] == "classref":
+                unify_class(p.type_text, info[1], names, m)
+        return {k: v for k, v in m.items() if v not in names}
+
+    def instantiate(self, d: Def, call: Call) -> str | None:
+        """d's return type with its type parameters filled in from this call, or None if some stay open."""
+        rt = d.returns
+        names = set(d.tparams) | set(d.ctparams)
+        if not names or not mentions(rt, names):
+            return rt
+        out = substitute(rt, self.bindings(d, call))
+        if not mentions(out, names):
+            return out
+        # Hono<E, S, MergePath<BasePath, SubPath>>: the arguments stay open, but the class is known.
+        outer = type_name(out, d.container, d.lang)
+        return out if outer and outer not in names else None
+
+    def _method_group(self, name: str, caller: Def) -> str | None:
+        """ExecuteAsync(DoSomething): a C# method passed by name, as the delegate type it converts to."""
+        if caller.lang != "csharp":
+            return None
+        defs = [d for d in self.idx.by_name.get((caller.family, name), [])
+                if d.kind == "method" and (d.container == caller.container or d.path == caller.path)]
+        texts = set()
+        for d in defs:
+            if not d.ret_text or d.params is None:
+                return None
+            ps = [p.type_text or "object" for p in d.params if p.kind in ("req", "opt")]
+            texts.add((f"Action<{', '.join(ps)}>" if ps else "Action") if d.ret_text == "void"
+                      else f"Func<{', '.join(ps + [d.ret_text])}>")
+        return texts.pop() if len(texts) == 1 else None
+
+    def _type_lambdas(self, call: Call, caller: Def) -> bool:
+        """Type what each lambda argument returns (now that its parameters can be typed): `ct => Run(ct)`
+        where Run gives a ValueTask is a bare-Task lambda, `ct => GetAsync(ct)` a value-giving one."""
+        changed = False
+        for i, a in enumerate(call.arg_info):
+            if a is None or a[0] != "lambda" or len(a) < 4 or not a[3].get("rets") or "ret" in a[3]:
+                continue
+            extra = a[3]
+            types = [self.type_of(r, caller) if r is not None else None for r in extra["rets"]]
+            if not types or None in types or len(set(types)) != 1:
+                continue
+            t, is_async, gives = types[0], extra.get("async", False), a[2]
+            if t == "void":  # it awaits a bare Task
+                gives, t = (False if is_async else "void"), None
+            elif is_async:
+                gives = True
+            else:
+                s = split(t)
+                gives = False if s and s[0] in ("Task", "ValueTask") and not s[1] else True
+            call.arg_info[i] = ("lambda", a[1], gives, dict(extra, ret=t))
+            changed = True
+        return changed
+
+    def _prepare(self, call: Call, caller: Def):
+        if call.kind == "other" and not call.typed_receiver and call.recv_expr is not None:
+            t = self.type_of(call.recv_expr, caller)
+            tn = type_name(t, caller.container, caller.lang) if t else None
+            if t:
+                call.recv_type = t
+            if tn:
+                call.hint, call.typed_receiver = tn, True
+        for i, a in enumerate(call.arg_info):
+            if a is not None and a[0] == "expr":
+                e = a[1]
+                if e[0] == "name" and (caller.family, e[1]) in self.idx.classes and not self.global_type(e[1], caller):
+                    call.arg_info[i] = ("classref", e[1])  # get(Repo) in Python passes the class itself
+                    continue
+                t = self.type_of(e, caller)
+                if t is None and e[0] == "name":
+                    t = self._method_group(e[1], caller)
+                call.arg_info[i] = ("type", t) if t else None
