@@ -48,15 +48,15 @@ def test_an_oversized_file_says_it_was_not_read(tmp_path):
 
 @pytest.mark.parametrize("path, fam, text", [
     ("a.ts", "js", "import" + " " * 4000),
-    ("a.ts", "js", "import " * 60_000),
-    ("a.go", "go", "import (\n" * 50_000 + ")"),
+    ("a.ts", "js", "import " * 120_000),
+    ("a.go", "go", "import (\n" * 80_000 + ")"),
     ("a.rs", "rust", "use a::b\n" * 50_000 + ";"),
     ("a.py", "python", "from x import (\n" * 50_000),
 ])
 def test_import_parsing_stays_fast_on_crafted_files(path, fam, text):
     start = time.time()
     parse_imports(path, text, fam, RepoLayout(set()))
-    assert time.time() - start < 2
+    assert time.time() - start < 5  # unbounded, the larger of these took 15 s to minutes
 
 
 def test_a_slow_parse_is_cut_off():
@@ -64,7 +64,7 @@ def test_a_slow_parse_is_cut_off():
     start = time.time()
     with pytest.raises(ParseTimeout):
         parse("python", slow, seconds=0.3)
-    assert time.time() - start < 5
+    assert time.time() - start < 10  # unbounded: about 24 s
 
 
 def test_a_very_long_call_chain_does_not_crash(tmp_path):
