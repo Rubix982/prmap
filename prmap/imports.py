@@ -170,6 +170,9 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
     out: dict[str, Imported] = {}
     if family == "python":
         for spec, names in (m.groups() for m in _scan(text, _lines(text, ("from",)), PY_FROM)):
+            if names.strip() == "*":  # from .parsers import *: passes that module's names through this one
+                out[f"*{len(out)}"] = Imported(_python_files(spec, path, layout), "*")
+                continue
             for name, local in _split_names(names):
                 # `from pkg import mod` may name a module: try that first.
                 as_module = _python_files(f"{spec}.{name}" if not spec.endswith(".") else spec + name, path, layout)

@@ -249,3 +249,49 @@ def test_super_calls_reach_the_parent_and_never_dispatch(tmp_path):
     assert _callers(m, "Reader2.read") == [("Bounded.read", "sure", None)]  # Proxy's super is java.io's, not Reader2's
     assert _callers(m, "Base.save") == [("Child.save", "sure", None)]
     assert _callers(m, "CBase.Run") == [("CChild.Run", "sure", None)]
+
+
+def test_go_structs_implement_interfaces_by_their_methods(tmp_path):
+    src = ("package store\nimport \"io\"\n"
+           "type Store interface {\n\tSave(x int) error\n\tLoad() string\n\tio.Closer\n}\n"
+           "type Db struct{}\ntype Cache struct{}\ntype Half struct{}\n"
+           "func (d *Db) Save(x int) error { return nil }\nfunc (d *Db) Load() string { return \"\" }\nfunc (d *Db) Close() error { return nil }\n"
+           "func (c *Cache) Save(x int) error { return nil }\nfunc (c *Cache) Load() string { return \"\" }\nfunc (c *Cache) Close() error { return nil }\n"
+           "func (h *Half) Save(x int) error { return nil }\n"
+           "func Keep(s Store) { s.Save(1) }\n")
+    base = {"go.mod": "module ex.com/m\n", "store/store.go": src}
+    head = dict(base, **{"store/store.go": src.replace("Save(x int) error { return nil }", "Save(x int) error { _ = x; return nil }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Db.Save") == [("Keep", "likely", "Store")]
+    assert _callers(m, "Cache.Save") == [("Keep", "likely", "Store")]
+    assert _callers(m, "Half.Save") == []  # no Load or Close: not a Store
+
+
+def test_a_lambda_passed_to_a_local_function_takes_its_parameter_types(tmp_path):
+    # Polly's tests: static async Task Check(Func<ResiliencePipeline, Task, ValueTask> run) { … },
+    # then Check(static (s, t) => s.ExecuteAsync(...)).
+    lib = ("class Pipe {\n    public ValueTask Exec(int x) { return default; }\n}\n"
+           "class Other {\n    public ValueTask Exec(int x) { return default; }\n}\n")
+    use = ("class T1 {\n    async Task A() {\n        await Check(static (s, t) => s.Exec(1));\n"
+           "        static async Task Check(Func<Pipe, Task, ValueTask> run) { await run(null, null); }\n    }\n}\n")
+    base = {"src/Lib.cs": lib, "src/T1.cs": use}
+    head = dict(base, **{"src/Lib.cs": lib.replace("{ return default; }", "{ Log(); return default; }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Pipe.Exec") == [("T1.A", "sure", None)]
+    assert _callers(m, "Other.Exec") == []
+
+
+def test_java_functional_interfaces_type_lambdas_and_pick_overloads(tmp_path):
+    lib = ("class Repo { void save(int x) { } }\nclass Memo { void save(int x) { } }\n"
+           "class Pool {\n    void each(java.util.function.Consumer<Repo> f) { }\n"
+           "    void submit(Runnable r) { }\n    <T> void submit(java.util.concurrent.Callable<T> c) { }\n}\n")
+    use = ("class Use {\n    void a(Pool p) { p.each(r -> r.save(1)); }\n"
+           "    void b(Pool p) { p.submit(() -> { work(); }); }\n"
+           "    void c(Pool p) { p.submit(() -> { return 42; }); }\n}\n")
+    base = {"src/Lib.java": lib, "src/Use.java": use}
+    head = dict(base, **{"src/Lib.java": lib.replace("{ }", "{ log(); }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Repo.save") == [("Use.a", "sure", None)]  # r is a Repo: Consumer<Repo>
+    assert _callers(m, "Memo.save") == []
+    assert _callers(m, "Pool.submit") == [("Use.b", "sure", None)]  # no return: a Runnable
+    assert _callers(m, "Pool.submit #2") == [("Use.c", "sure", None)]  # returns a value: a Callable

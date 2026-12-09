@@ -225,3 +225,15 @@ def test_a_half_filled_generic_still_names_its_class(tmp_path):
     m = run(make_repo(tmp_path / "r", base, head))
     assert _callers(m, "App.route") == [("go", "sure")]
     assert _callers(m, "Other.route") == []
+
+
+def test_a_module_qualified_constructor_picks_its_twin(tmp_path):
+    # httpx: src/httpx and src/ahttpx both define HTTPParser; `p = httpx.HTTPParser(); p.reset()` is httpx's.
+    cls = "class Parser:\n    def __init__(self):\n        self.n = 0\n\n    def reset(self):\n        return 1\n"
+    base = {"src/a/__init__.py": "from .parsers import *\n", "src/a/parsers.py": cls,
+            "src/b/__init__.py": "from .parsers import *\n", "src/b/parsers.py": cls,
+            "tests/test_p.py": "import a\n\n\ndef test_reset():\n    p = a.Parser()\n    p.reset()\n"}
+    head = dict(base, **{"src/a/parsers.py": cls.replace("return 1", "return 2"), "src/b/parsers.py": cls.replace("return 1", "return 2")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    got = {b["path"]: [(c["name"], c["confidence"]) for c in b["callers"]] for b in m["boxes"] if b["qual"] == "Parser.reset"}
+    assert got == {"src/a/parsers.py": [("test_reset", "sure")], "src/b/parsers.py": []}

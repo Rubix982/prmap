@@ -47,6 +47,16 @@ ITEM_CALLBACKS = {"map", "forEach", "filter", "find", "findIndex", "findLast", "
 TASKS = ("Task", "ValueTask", "Promise", "Awaitable", "Coroutine", "Future", "CompletableFuture", "PromiseLike")
 
 
+class Located(str):
+    """A type text that also knows the file its class is defined in, when it came from a constructor:
+    httpx's sync and async packages both have an HTTPParser, and httpx.HTTPParser(...) says which."""
+
+    def __new__(cls, text: str, path: str):
+        obj = super().__new__(cls, text)
+        obj.path = path
+        return obj
+
+
 class Typer:
     """Types what the code does not write down, from what it does: get_repo().save() is Repo.save once
     get_repo is known to return a Repo; so is repo.save() after `repo = get_repo()`, `for repo in
@@ -174,6 +184,15 @@ class Typer:
             ps = delegate_params(pt)
             if ps is not None and j < len(ps) and ps[j] not in ("any", "object", "_"):
                 outs.add(ps[j])
+        if not found and call.plain and call.callee is not None:
+            # A local function or a delegate parameter: Check(static (s, t) => s.Run(), …) where Check takes a
+            # Func<ResiliencePipeline, Task, ValueTask>.
+            t = self.type_of(call.callee, caller)
+            ps = delegate_params(self.idx.alias_text(caller.family, t) or t) if t else None
+            if ps and i < len(ps):
+                inner = delegate_params(self.idx.alias_text(caller.family, ps[i]) or ps[i])
+                if inner and j < len(inner) and inner[j] not in ("any", "object", "_"):
+                    outs.add(inner[j])
         if len(outs) == 1:
             return outs.pop()
         if not found and call.kind == "other" and i == 0 and j == 0 and call.name in ITEM_CALLBACKS:
@@ -253,7 +272,7 @@ class Typer:
             if d.returns:
                 t = self.instantiate(d, call)
                 if t:
-                    types.add(t)
+                    types.add(Located(t, d.path) if d.kind == "constructor" else t)
         if len(types) == 1:
             return types.pop()
         if found:
@@ -369,6 +388,8 @@ class Typer:
                 call.recv_type = t
             if tn:
                 call.hint, call.typed_receiver = tn, True
+                if isinstance(t, Located):
+                    call.hint_path = t.path
         for i, a in enumerate(call.arg_info):
             if a is not None and a[0] == "expr":
                 e = a[1]

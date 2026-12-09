@@ -183,10 +183,22 @@ class Index:
                     out += self.lookup(star.files, symbol, depth - 1)
         return out
 
-    def ctor_in(self, files: list[str], cls: str) -> list[Def]:
-        return [d for f in files for d in self.by_file.get((f, cls), []) if d.kind == "constructor"] or \
-               [d for f in files for (ff, _n), ds in self.by_file.items() if ff == f
-                for d in ds if d.kind == "constructor" and d.container == cls]
+    def ctor_in(self, files: list[str], cls: str, depth: int = 3) -> list[Def]:
+        """Constructors of class `cls` defined in these files, following re-exports (httpx/__init__.py)."""
+        out = [d for f in files for d in self.by_file.get((f, cls), []) if d.kind == "constructor"] or \
+              [d for f in files for (ff, _n), ds in self.by_file.items() if ff == f
+               for d in ds if d.kind == "constructor" and d.container == cls]
+        if out or depth == 0:
+            return out
+        for f in files:
+            imp = self.imports.get(f, {})
+            i = imp.get(cls)
+            if i is not None and i.files:
+                out += self.ctor_in(i.files, i.symbol or cls, depth - 1)
+            for k, star in imp.items():
+                if k.startswith("*") and star.files:
+                    out += self.ctor_in(star.files, cls, depth - 1)
+        return out
 
     def crate_of(self, path: str) -> str:
         return next((r for r in self.crate_roots if r == "" or path.startswith(r + "/")), "")
@@ -217,6 +229,7 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
         if d.kind == "constructor" and d.container:
             ctors[(d.family, d.container)].append(d)
     idx = Index(by_name, ctors, classes, by_file=dict(by_file), bases=bases)
+    go_ifaces: dict[str, tuple] = {}
     for path, ft in (types or {}).items():
         lang = lang_for(path)
         if lang is None:
@@ -239,11 +252,56 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
         for cls, v in ft.variance.items():
             if v:
                 idx.variance.setdefault((fam, cls), v)
+        if fam == "go":
+            for name, spec in ft.iface_methods.items():
+                go_ifaces.setdefault(name, spec)
         for src, dst in ft.conversions:
             b = type_name(dst, None, lang)
             if b:
                 idx.conv_into.setdefault((fam, b), set()).add(src)
+    _go_implements(idx, go_ifaces, defs)
     return idx
+
+
+# Methods of library interfaces that repo interfaces often embed.
+GO_LIBRARY_IFACES = {"Closer": ["Close"], "Reader": ["Read"], "Writer": ["Write"], "Stringer": ["String"],
+                     "error": ["Error"], "ReadCloser": ["Read", "Close"], "WriteCloser": ["Write", "Close"],
+                     "ReadWriter": ["Read", "Write"], "Handler": ["ServeHTTP"]}
+
+
+def _go_implements(idx: Index, ifaces: dict, defs: list[Def]):
+    """Go has no `implements`: a struct implements an interface when it has all its methods. Record that as a
+    base, so a call through the interface can reach the structs that satisfy it. Interfaces with no methods
+    (any, interface{}) are left out: everything satisfies them."""
+    if not ifaces:
+        return
+
+    def methods(name: str, seen: frozenset = frozenset()) -> set | None:
+        if name in seen:
+            return set()
+        if name not in ifaces:
+            short = name.split(".")[-1]
+            return set(GO_LIBRARY_IFACES.get(short, [])) if short in GO_LIBRARY_IFACES else None
+        own, embedded = ifaces[name]
+        out = set(own)
+        for e in embedded:
+            more = methods(e.split(".")[-1] if e.split(".")[-1] in ifaces else e, seen | {name})
+            if more:
+                out |= more  # an unknown library interface adds nothing we can check
+        return out
+
+    have: dict[str, set] = {}
+    for d in defs:
+        if d.family == "go" and d.container and d.kind == "method":
+            have.setdefault(d.container, set()).add(d.name)
+    for name in ifaces:
+        need = methods(name)
+        if not need:
+            continue
+        for struct, got in have.items():
+            if struct != name and need <= got:
+                idx.bases.setdefault(("go", struct), set()).add(name)
+    idx._anc.clear()
 
 
 def _stem(path: str) -> str:
@@ -484,6 +542,10 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                                key=lambda d: (d.path, d.start))
                 if impls:
                     return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]]
+        where = getattr(call, "hint_path", None)
+        if hinted and where and fam in ("python", "js", "java"):
+            # The value came from a constructor in a known file (httpx.HTTPParser(...)): that file's class.
+            hinted = [d for d in hinted if d.path == where] or hinted
         if hinted:
             # Two classes of that name in different places (httpx's sync and async twins): not sure which.
             one = len({_class_identity(d, idx) for d in hinted}) == 1

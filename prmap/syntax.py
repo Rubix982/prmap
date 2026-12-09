@@ -784,6 +784,8 @@ def _lambda_gives_value(lam: ts.Node):
             throws = True
         stack.extend(n.children)
     values = [e for e in returned if e is not None]
+    if any(c.type == "->" for c in lam.children):  # Java: a returned value makes it value-compatible only
+        return True if values else ("void" if not throws else None)
     if values and all(_unwrap(e) is not None and _unwrap(e).type in ("default_expression", "null_literal")
                       and _unwrap(e).child_by_field_name("type") is None for e in values):
         return "default"  # only `return default`: nothing to infer a result type from

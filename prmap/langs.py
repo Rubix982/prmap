@@ -115,6 +115,7 @@ class FileTypes:
     interfaces: set = field(default_factory=set)  # interfaces and traits declared here
     variance: dict = field(default_factory=dict)  # class -> one letter per type parameter: o, i or n
     conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
+    iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
     module: "Def | None" = None  # owns the calls in module-level expressions
 
 
@@ -350,6 +351,13 @@ class Extractor:
                             fields["self." + _text(fn)] = clean(_text(fty))
             elif ty is not None and ty.type == "function_type":
                 ft.aliases[name] = (list(type_params_of(lang, node)), clean(_text(ty)))
+            elif ty is not None and ty.type == "interface_type":
+                # Go: a struct implements an interface by having its methods; analyze matches them up.
+                methods = [_text(m.child_by_field_name("name")) for m in ty.named_children
+                           if m.type in ("method_elem", "method_spec") and m.child_by_field_name("name") is not None]
+                embedded = [clean(_text(e)) for e in ty.named_children if e.type in ("type_elem", "interface_type_name")]
+                ft.interfaces.add(name)
+                ft.iface_methods[name] = (methods, [e for e in embedded if e and "|" not in e and "~" not in e])
             tps = list(type_params_of(lang, node))
             if tps:
                 ft.class_tparams[name] = tps

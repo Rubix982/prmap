@@ -309,7 +309,8 @@ def delegate_return(text: str | None) -> str | None:
         if out.startswith("("):
             out = top_args(out[1:-1])[0] if out.endswith(")") else out
         return out
-    return None
+    j = _java_functional(t)
+    return j[1] if j else None
 
 
 def delegate_arity(text: str | None) -> int | None:
@@ -336,7 +337,34 @@ def delegate_arity(text: str | None) -> int | None:
     m = re.match(r"^func\s*\((.*?)\)", t)
     if m:
         return len(top_args(m.group(1)))
-    return None
+    j = _java_functional(t)
+    return len(j[0]) if j else None
+
+
+# Java's functional interfaces: what each passes to its lambda, and what it wants back.
+JAVA_FUNCTIONAL = {
+    "Function": (lambda a: a[:1], lambda a: a[1] if len(a) > 1 else None), "BiFunction": (lambda a: a[:2], lambda a: a[2] if len(a) > 2 else None),
+    "Supplier": (lambda a: [], lambda a: a[0] if a else None), "Callable": (lambda a: [], lambda a: a[0] if a else None),
+    "Consumer": (lambda a: a[:1], lambda a: "void"), "BiConsumer": (lambda a: a[:2], lambda a: "void"),
+    "Runnable": (lambda a: [], lambda a: "void"), "Predicate": (lambda a: a[:1], lambda a: "boolean"),
+    "BiPredicate": (lambda a: a[:2], lambda a: "boolean"), "UnaryOperator": (lambda a: a[:1], lambda a: a[0] if a else None),
+    "BinaryOperator": (lambda a: a[:1] * 2, lambda a: a[0] if a else None),
+    "ToIntFunction": (lambda a: a[:1], lambda a: "int"), "ToLongFunction": (lambda a: a[:1], lambda a: "long"),
+    "ToDoubleFunction": (lambda a: a[:1], lambda a: "double"), "IntFunction": (lambda a: ["int"], lambda a: a[0] if a else None),
+    "Comparator": (lambda a: a[:1] * 2, lambda a: "int"),
+}
+
+
+def _java_functional(t: str):
+    """(parameter types, return type) for Function<A, R> and the like; None for anything else."""
+    if t.startswith("Callable["):  # Python's Callable[[A], R]
+        return None
+    s = split(t)
+    if not s or s[0] not in JAVA_FUNCTIONAL:
+        return None
+    args = [re.sub(r"^\?\s+(super|extends)\s+", "", x).strip() for x in s[1]]  # Function<? super T, ? extends R>
+    params, ret = JAVA_FUNCTIONAL[s[0]]
+    return params(args), ret(args)
 
 
 def _go_params(inner: str) -> list[str]:
@@ -384,7 +412,8 @@ def delegate_params(text: str | None) -> list[str] | None:
     m = re.match(r"^func\s*\((.*?)\)", t)
     if m:
         return _go_params(m.group(1))
-    return None
+    j = _java_functional(t)
+    return j[0] if j else None
 
 
 def delegate_gives_value(text: str | None):
@@ -723,6 +752,12 @@ def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: 
     n = delegate_arity(p)
     if n is not None and n != n_params:
         return False
+    if ctx.lang == "java":
+        # A block lambda that returns a value is never void-compatible, one with no return never gives a value.
+        wants = delegate_gives_value(p)
+        if gives_value in (True, "void") and wants is not None and (gives_value is True) != (wants is True):
+            return False
+        return True if n is not None else None
     if ctx.lang != "csharp":
         return True if n is not None else None
     wants = delegate_gives_value(p)
