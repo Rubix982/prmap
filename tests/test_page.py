@@ -113,10 +113,18 @@ setTimeout(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__copied = t; } } });
     [...document.querySelectorAll(".act")].find(b => b.textContent.startsWith("Copy")).click();
     out.injectedNodes = qa("img").length;
+    document.querySelector('.viewtoggle button[data-view="components"]').click();
+    out.cards = qa(".ccard").length;
+    out.mapHiddenForComponents = document.getElementById("map").offsetParent === null;
     out.encPath = window.prmapText.encPath("x/%2e%2e/y (1).py");
     out.md = window.prmapText.md("[x](https://e) @org/team ![](t) # h");
   } catch (e) { out.error = String(e); }
   setTimeout(() => {
+    out.componentLines = qa(".csvg > path").length;
+    out.componentLabels = qa(".csvg text").map(t => t.textContent);
+    const card = qa(".ccard")[0];
+    if (card) card.click();
+    out.mapBackAfterCard = document.getElementById("map").offsetParent !== null;
     out.copied = window.__copied || "";
     const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out);
     document.body.append(pre);
@@ -162,6 +170,13 @@ def test_page_draws_and_responds(demo_model, tmp_path):
     assert "Worth a look" in out["copied"] and "legacy_lookup" in out["copied"]
     assert out["whatBreaks"][:2] == ["What breaks", "Removed code"]
     assert out["listRows"] == out["shownBefore"] and out["mapHidden"]
+    # The components view: one card per component, a labelled line per pair that calls, a card opens the map.
+    assert out["cards"] == len(demo_model["components"]) and out["mapHiddenForComponents"]
+    pairs = {(b1["component"], b2["component"]) for e in demo_model["edges"]
+             for b1 in [next(b for b in demo_model["boxes"] if b["id"] == e["from"])]
+             for b2 in [next(b for b in demo_model["boxes"] if b["id"] == e["to"])] if b1["component"] != b2["component"]}
+    assert out["componentLines"] == len(pairs) and all(t.endswith(("call", "calls")) for t in out["componentLabels"])
+    assert out["mapBackAfterCard"]
     # A file named "%2e%2e" stays a name in links; PR text pasted as Markdown is not live.
     assert out["encPath"] == "x/%252e%252e/y%20%281%29.py"
     assert out["md"] == "\\[x\\]\\(https://e\\) @\u200borg/team \\!\\[\\]\\(t\\) \\# h"

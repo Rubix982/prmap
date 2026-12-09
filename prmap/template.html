@@ -225,6 +225,20 @@ h1 {
 .viewtoggle button { border: 0; background: var(--card); padding: 0 12px; cursor: pointer; font-size: 13.5px; }
 .viewtoggle button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .list { overflow: auto; min-height: 0; padding: 18px 32px 64px; }
+.components { overflow: auto; min-height: 0; padding: 18px 32px 64px; }
+.ccap { margin: 0 0 16px; font-size: 13.5px; color: var(--ink2); max-width: 70ch; }
+.cgrid { position: relative; display: grid; gap: 18px 110px; align-items: start; justify-content: start; }
+.ccard { position: relative; z-index: 1; width: 260px; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px 11px; }
+.ccard:hover, .ccard:focus-visible { border-color: var(--ink); outline: none; }
+.ccard.tests { border-style: dashed; }
+.ccard .cn { font-weight: 650; font-size: 14px; overflow-wrap: anywhere; }
+.ccard .cm { margin-top: 3px; font-size: 12.5px; color: var(--ink2); }
+.ccard .cw { margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--del); }
+.csvg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.csvg path { fill: none; stroke: var(--ink2); stroke-width: 1.4; }
+.csvg text { font-size: 11.5px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+.comp.flash { outline: 3px solid var(--ink); outline-offset: 4px; transition: outline-color 1.2s; }
 .list table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
 .list th { position: sticky; top: 0; z-index: 1; background: var(--paper); text-align: left; padding: 0; border-bottom: 1px solid var(--rule); }
 .list th button { width: 100%; padding: 8px 10px; border: 0; background: none; text-align: left; font-weight: 650; cursor: pointer; font-size: 13px; white-space: nowrap; }
@@ -562,6 +576,7 @@ h1 {
       <div class="sizer" id="sizer"><div class="board" id="board"></div></div>
     </section>
     <section class="list" id="list" hidden aria-label="Every method, as a table"></section>
+    <section class="components" id="components" hidden aria-label="Components and the calls between them"></section>
     <div class="minimap" id="minimap" hidden title="Click or drag to move around the map"></div>
     <div class="isolated" id="isolated" hidden></div>
     <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
@@ -797,6 +812,8 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
     el("span", null, sample("likely"), "probably calls"),
     el("span", null, sample("hot-in"), "calls the selected method")));
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
+    el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
+                   title: "Components and the calls between them (C)" }, "Components"),
     el("button", { type: "button", "data-view": "map", "aria-pressed": "true", onclick: () => setView("map") }, "Map"),
     el("button", { type: "button", "data-view": "list", "aria-pressed": "false", onclick: () => setView("list") }, "List")));
   const find = el("input", { class: "find", type: "search", placeholder: "Find a method", "aria-label": "Find a method",
@@ -1253,21 +1270,103 @@ function renderList() {
 }
 function setView(view) {
   state.view = view;
-  const list = view === "list";
+  const list = view === "list", comps = view === "components";
   listEl.hidden = !list;
-  mapEl.hidden = list;
-  document.getElementById("zoombar").hidden = list;
+  compsEl.hidden = !comps;
+  mapEl.hidden = list || comps;
+  document.getElementById("zoombar").hidden = list || comps;
   document.querySelectorAll(".viewtoggle button").forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.view === view)));
   store.set("view", view);
-  if (list) { if (state.isolate) setIsolate(false); renderList(); } else route();
+  if (list || comps) { if (state.isolate) setIsolate(false); }
+  if (list) renderList(); else if (comps) drawComponents(); else route();
   drawMinimap();
+}
+
+// ---------------------------------------------------------------- components view
+// For a big PR the map is long: this view shows each component once, with how many calls go between them.
+const compsEl = document.getElementById("components");
+const compOfBox = new Map();
+for (const c of M.components) for (const f of c.files) for (const id of f.boxes) compOfBox.set(id, c.id);
+function drawComponents() {
+  const ncols = Math.max(...M.components.map(c => c.rank)) + 1;
+  const grid = el("div", { class: "cgrid", style: `grid-template-columns: repeat(${ncols}, 260px)` });
+  const cards = new Map(), nextRow = new Array(ncols).fill(1);
+  for (const c of [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order)) {
+    const n = { added: 0, modified: 0, deleted: 0, context: 0 }, parts = [];
+    let tests = 0;
+    for (const f of c.files) for (const id of f.boxes) { const b = boxes.get(id); b.test ? tests++ : n[b.status]++; }
+    if (n.added) parts.push(`${n.added} new`);
+    if (n.modified) parts.push(`${n.modified} changed`);
+    if (n.deleted) parts.push(`${n.deleted} removed`);
+    if (n.context) parts.push(`${plural(n.context, "caller")} outside this PR`);
+    if (tests) parts.push(plural(tests, "test"));
+    const flags = M.hints.filter(h => h.level === "danger" && compOfBox.get(h.box) === c.id).length;
+    const card = el("button", { class: "ccard" + (c.test ? " tests" : ""), type: "button",
+        style: `grid-column: ${c.rank + 1}; grid-row: ${nextRow[c.rank]++}`, onclick: () => openComponent(c.id) },
+      el("div", { class: "cn", text: compLabel(c.name) }),
+      el("div", { class: "cm", text: parts.join(", ") || "no methods" }),
+      flags ? el("div", { class: "cw", text: `${plural(flags, "change")} that break${flags === 1 ? "s" : ""} callers` }) : null);
+    cards.set(c.id, card);
+    grid.append(card);
+  }
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "csvg");
+  svg.setAttribute("aria-hidden", "true");
+  grid.append(svg);
+  compsEl.replaceChildren(el("p", { class: "ccap", text:
+    "Each box is a component, with callers on the left. A line shows how many calls go from one to another; " +
+    "dashed boxes are code outside the PR. Select a component to see its methods on the map." }), grid);
+  const between = new Map();
+  for (const e of M.edges) {
+    const a = compOfBox.get(e.from), b = compOfBox.get(e.to);
+    if (a !== undefined && b !== undefined && a !== b) between.set(a + "\u0000" + b, (between.get(a + "\u0000" + b) || 0) + 1);
+  }
+  requestAnimationFrame(() => {
+    const g = grid.getBoundingClientRect();
+    svg.setAttribute("width", grid.scrollWidth);
+    svg.setAttribute("height", grid.scrollHeight);
+    const defs = document.createElementNS(SVGNS, "defs"), mk = document.createElementNS(SVGNS, "marker");
+    mk.setAttribute("id", "carrow"); mk.setAttribute("viewBox", "0 0 8 8"); mk.setAttribute("refX", "7"); mk.setAttribute("refY", "4");
+    mk.setAttribute("markerWidth", "7"); mk.setAttribute("markerHeight", "7"); mk.setAttribute("orient", "auto");
+    const tip = document.createElementNS(SVGNS, "path");
+    tip.setAttribute("d", "M0,0 L8,4 L0,8 z"); tip.setAttribute("style", "fill: var(--ink2); stroke: none");
+    mk.append(tip); defs.append(mk); svg.append(defs);
+    for (const [k, n] of between) {
+      const [a, b] = k.split("\u0000"), ra = cards.get(a).getBoundingClientRect(), rb = cards.get(b).getBoundingClientRect();
+      let x1 = ra.right - g.left, x2 = rb.left - g.left;
+      const y1 = ra.top + ra.height / 2 - g.top, y2 = rb.top + rb.height / 2 - g.top;
+      if (x2 < x1) { x1 = ra.left - g.left; x2 = rb.right - g.left; }  // a call back to an earlier column
+      const mx = (x1 + x2) / 2, line = document.createElementNS(SVGNS, "path");
+      line.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - (x2 > x1 ? 2 : -2)},${y2}`);
+      line.setAttribute("marker-end", "url(#carrow)");
+      // The label sits a quarter of the way along, near the caller, where lines into one card have not met yet.
+      const t = 0.25, u = 1 - t, bx = u * u * u * x1 + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * x2;
+      const by = u * u * u * y1 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y2;
+      const label = document.createElementNS(SVGNS, "text");
+      label.setAttribute("x", bx); label.setAttribute("y", by - 6); label.setAttribute("text-anchor", "middle");
+      label.textContent = plural(n, "call");
+      svg.append(line, label);
+    }
+  });
+}
+function openComponent(id) {
+  setView("map");
+  const region = compEl.get(id);
+  if (!region) return;
+  requestAnimationFrame(() => {
+    const r = region.getBoundingClientRect(), m = mapEl.getBoundingClientRect();
+    mapEl.scrollLeft += r.left - m.left - 24;
+    mapEl.scrollTop += r.top - m.top - 24;
+    region.classList.add("flash");
+    setTimeout(() => region.classList.remove("flash"), 1600);
+  });
 }
 
 // ---------------------------------------------------------------- mini-map
 const mini = document.getElementById("minimap");
 let miniScale = 1;
 function drawMinimap() {
-  const big = geo && state.view !== "list" && (board.offsetWidth * zoom > mapEl.clientWidth + 40 || board.offsetHeight * zoom > mapEl.clientHeight + 40);
+  const big = geo && state.view === "map" && (board.offsetWidth * zoom > mapEl.clientWidth + 40 || board.offsetHeight * zoom > mapEl.clientHeight + 40);
   mini.hidden = !big;
   if (!big) return;
   const W = 180, H = 140;
@@ -1410,6 +1509,7 @@ function renderOverview() {
   }
   kids.push(el("p", { class: "foot", text:
     "Keys: / to find a method, F to show only the selected method's neighbours, L to switch between map and list, " +
+    "C for the components and the calls between them, " +
     "− + 0 to zoom out, in and fit, Esc to go back. " +
     "Ctrl or ⌘ with the scroll wheel, or a pinch, zooms where you point." }));
   kids.push(el("p", { class: "foot", text:
@@ -1563,6 +1663,7 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.key === "+" || ev.key === "=") setZoom(zoom * 1.25);
   else if (ev.key === "0") fitZoom();
   else if (ev.key === "l" || ev.key === "L") setView(state.view === "list" ? "map" : "list");
+  else if (ev.key === "c" || ev.key === "C") setView(state.view === "components" ? "map" : "components");
 });
 
 // ---------------------------------------------------------------- resizable side panel
@@ -1594,7 +1695,10 @@ document.addEventListener("keydown", (ev) => {
 // ---------------------------------------------------------------- go
 renderOverview();
 applyFilters();
+// A big PR opens on its components; a small one on the map. A list chosen before stays chosen.
+const bigPr = M.boxes.filter(b => b.status !== "context").length > 40 || M.components.length > 8;
 if (store.get("view", "map") === "list") setView("list");
+else if (bigPr) setView("components");
 const start = location.hash.slice(1);
 if (start && boxes.has(start)) select(start, true);
 const settle = () => { if (!fontsReady) { fontsReady = true; route(); } };
