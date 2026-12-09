@@ -273,9 +273,9 @@ Accuracy was checked in three ways. All the PRs below were cloned and run by
 **On the nine PRs the rules were built on** (hono #5693, cobra #2356, flask
 #5928, httpx #3673, gson #3185, commons-lang #1927, axum #3981, Polly #3313,
 MediatR #1192): every link that turned solid in a round was read, and all were
-correct. That was 70 in the round before last and 38 in the last; earlier rounds
+correct. That was 70 in the round before last and 40 in the last; earlier rounds
 sampled 28 of 28, 30 of 30, 45 of 45 and 30 of 30. Solid lines went from 224 to
-398, 425, 497 and now 535 over the rounds. Of the 24 dashed lines left, 23 are
+398, 425, 497 and now 537 over the rounds. Of the 24 dashed lines left, 23 are
 calls through an interface, base class or enum that may land in that override,
 labelled as such; one is a single correct link. The signature check said "fits"
 for all 103 callers it checked on these merged PRs, which compile, so it raised
