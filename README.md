@@ -98,7 +98,9 @@ The page is one self-contained file, so you can send it to someone.
 Options: `-o FILE` to choose the output, `--no-open`, `--depth N` to choose how
 many folder levels make a component (default picks one automatically),
 `--max-callers N` for how many outside callers to draw per method (default 12;
-the rest are listed in the side panel), `--json` to also save the analysis.
+the rest are listed in the side panel), `--json` to also save the analysis,
+`--time-limit SECONDS` to stop reading and linking after that long and draw what
+is done (default 600; the page says when it stopped early).
 
 **PR mode needs the GitHub CLI** (`gh`, logged in). For a PR from a repo you
 haven't cloned, prmap makes a blobless clone in `~/.cache/prmap/`, which it
@@ -107,6 +109,17 @@ have cloned, it fetches the PR into `refs/prmap/…` for the run, removes those
 refs afterwards, and never touches your branches or working tree. A GitHub
 question that gets no answer in a minute, or a clone or fetch that takes more
 than 15 minutes, stops with a message instead of hanging.
+
+**A PR's content is its author's**, so prmap treats it as hostile. It reads files
+by blob id, so no file name can make it show one file's code under another's
+name; it never checks out the PR, so no file of it is written to disk (the cache
+clone fetches the blobs it needs by id); file names with newlines or bytes that
+are not UTF-8, and files over 400 KB, are listed as not read; each file's parse,
+and the whole run, have a time limit. The page builds everything as text under a
+security policy that lets only its own script run, links to GitHub encode each
+path segment, and "Copy review notes" escapes Markdown and @mentions. An
+independent review of these paths found nine problems, all fixed and each with
+a test (`tests/test_hostile_input.py`).
 
 ## On the page
 
@@ -117,6 +130,10 @@ than 15 minutes, stops with a message instead of hanging.
   right above its removed code. A changed signature checks each caller
   against the new parameters: "fits the new signature", or why not
   ("doesn't fit: leaves out price").
+- **Components view** (`C`, or Components in the bar): one card per component,
+  with what changed in it and how many calls go between components. A PR with
+  more than 40 changed methods or 8 components opens on it; select a card to
+  see that component on the map.
 - **List view** (`L`, or Map / List in the bar): every method in a table you
   can sort by kind, name, component, size of change, callers, or callers
   outside the PR. Filters and search apply to it too.
@@ -130,7 +147,7 @@ than 15 minutes, stops with a message instead of hanging.
   methods on your clipboard as Markdown, ready to paste into the PR.
 - **Theme** follows your system, or pick light or dark. The side panel can be
   dragged wider, and long diff lines can wrap.
-- **Keys:** `/` find, `F` neighbours, `L` map or list, `−` `+` `0` zoom, `Esc` back.
+- **Keys:** `/` find, `F` neighbours, `L` map or list, `C` components, `−` `+` `0` zoom, `Esc` back.
 
 What the boxes and lines mean:
 
@@ -155,9 +172,22 @@ python -m pytest
 ```
 
 They cover what prmap reports for the demo PR, one test for each bug found on
-real PRs, each language's extractor, a check of the per-method diff on many
-generated inputs, and the page in headless Chromium: it draws, responds to
-clicks, and shows hostile PR text without running it. The browser tests skip
+real PRs, each language's extractor, hostile input (file names, sizes, crafted
+files that used to stall it), properties of the type helpers and fuzzing of every
+grammar on garbled files, a check of the per-method diff on many generated
+inputs, and the page in headless Chromium: it draws, responds to clicks, and
+shows hostile PR text without running it.
+
+Two scripts check prmap against real PRs (they need network access the first
+time, and a few minutes):
+
+- `python scripts/check_links.py check --set tuned` (or `--set fresh`) reruns
+  prmap on a fixed set of PRs and diffs every caller link against the saved
+  lists in `tests/links/`; `save` writes a new baseline after a reviewed change.
+- `python scripts/find_references.py --set tuned --lang go,python` compares
+  prmap's callers with each language's own find-references (gopls,
+  rust-analyzer, jdtls, csharp-ls, jedi, the TypeScript compiler), which must
+  be installed. The browser tests skip
 if no Chromium is found; point `PRMAP_CHROME` at one to run them.
 
 ## Try it on the demo
@@ -237,42 +267,70 @@ does not fit an `int`. Generic arguments follow each language's variance: a
 TypeScript and Go compare shapes, not names, so passing a different class is
 not called a break there.
 
-I checked the lines by drawing random caller links, at most two per method,
-from nine real PRs (hono #5693, cobra #2356, flask #5928, httpx #3673,
-gson #3185, commons-lang #1927, axum #3981, Polly #3313, MediatR #1192) and
-reading each call site.
+Accuracy was checked in three ways. All the PRs below were cloned and run by
+`scripts/check_links.py`, and the call sites were read by hand.
 
-- **Solid lines**: in the latest round, 70 lines turned solid, and I read all
-  70: all correct. No solid line went away. Earlier rounds: 28 of 28, then
-  samples of 30 of 30, 45 of 45 and 30 of 30.
-- **Dashed lines**: I read all 20 that are left, and none is wrong. Nine are
-  calls through an interface or base class that may land in that override.
-  Ten are httpx's sync and async twins, which a test that imports neither
-  cannot tell apart, so each call links to both and one is right. One is
-  the only, correct link.
-- **Over the rounds**, on the same nine PRs, solid lines went from 224 to 398
-  to 425 to 497. Dashed lines went from 173 to 113 to 131 to 20. Polly, the
-  hardest case with its generic and plain overloads, has no dashed lines left.
-- **Signature checks**: on those nine merged PRs, which compile, every one of
-  108 caller checks said "fits", so the check raised no false alarms there.
-- **Missed callers**: for four methods, prmap found every call site that a
-  text search for `name(` finds. A text search cannot see functions passed
-  as values, so this is not a full count of what it misses.
+**On the nine PRs the rules were built on** (hono #5693, cobra #2356, flask
+#5928, httpx #3673, gson #3185, commons-lang #1927, axum #3981, Polly #3313,
+MediatR #1192): every link that turned solid in a round was read, and all were
+correct. That was 70 in the round before last and 38 in the last; earlier rounds
+sampled 28 of 28, 30 of 30, 45 of 45 and 30 of 30. Solid lines went from 224 to
+398, 425, 497 and now 535 over the rounds. Of the 24 dashed lines left, 23 are
+calls through an interface, base class or enum that may land in that override,
+labelled as such; one is a single correct link. The signature check said "fits"
+for all 103 callers it checked on these merged PRs, which compile, so it raised
+no false alarm there.
 
-These are small samples from nine repositories. Treat a dashed line as a lead
-to check, not a fact.
+**On nine PRs picked afterwards** by a fixed rule and never used for tuning
+(gin #4878, chi #1269, jackson-databind #6555, commons-io #952, clap #6569,
+ripgrep #3630, starlette #3736, trpc #8274, serilog #2343): 29 sampled solid
+lines, all correct. Fixes made since added 25 links there, each read, all
+correct (79 links now: 76 solid, 3 dashed through a base class).
+
+**Against each language's own "find references"** (`scripts/find_references.py`,
+up to six changed methods per PR, picked at random, tests excluded): how many
+of the callers the tool found prmap also found.
+
+| | Built-on PRs | Fresh PRs |
+|---|---|---|
+| Go (gopls) | 1 of 1 | 5 of 5 |
+| Rust (rust-analyzer) | 5 of 5 | 8 of 8 |
+| C# (csharp-ls) | 46 of 46 | 11 of 11 |
+| Python (jedi) | 12 of 13 | 1 of 1 |
+| TypeScript (tsc) | 124 of 125 | 5 of 5 |
+| Java (jdtls) | 63 of 78 | 30 of 95 |
+
+The Python and TypeScript gaps are not calls: an attribute named in a tuple, and
+a field assigned another field. The Java gaps are mostly not either: for a method
+that overrides a library method (`equals`, `hashCode`, `java.io.Reader.read`),
+jdtls counts every call of that method on any type in the hierarchy, including
+`Object`-typed values and other `Reader` classes that cannot reach the changed
+one (65 of the 95 on the fresh PRs), and other enum constants' overrides; one
+is a documentation link. prmap also found callers the tools missed: 37 hono
+adapter tests that import the package by name (the TypeScript compiler needs
+`node_modules` to follow that) and two flask tests jedi could not type. The
+comparison found real gaps too, now fixed: test callbacks did not see their
+describe block's variables, top-level code was not typed, `super` calls, Java
+try-with-resources and enum constants, Polly's local helper functions, and Java
+array creation (`new char[1]`).
+
+These are a few hundred links from eighteen repositories. Treat a dashed line as
+a lead to check, not a fact.
 
 ## Known rough edges
 
-- There is no full type inference. prmap knows only a handful of library
-  members and calls; a value whose type comes from any other library call, or
-  from a `with … as x` block or a Python tuple, is matched by name. Common
-  names on such values (`get`, `save`, `Dispose`, …) are skipped instead of
-  guessed.
-- Go interfaces are satisfied by shape, with no `implements` to read, so a call
-  through a Go interface is matched by name, not traced to its implementations.
-- Lambda typing follows C#'s rules for overloads; other languages' lambdas are
-  checked by parameter count only.
+- There is no full type inference. prmap knows a short list of library members
+  and calls, chosen because they settle overloads (`cts.Token`, `Task.Delay`,
+  `HttpClient.GetAsync`, `TimeSpan.FromSeconds`), and stops there on purpose:
+  more tables are easy to write and hard to review. A value whose type comes from
+  any other library call, a Python `with … as x` block or a Python tuple is
+  matched by name. Common names on such values (`get`, `save`, `Dispose`, …) are
+  skipped instead of guessed.
+- A call through a library type (`Object`, `java.io.Reader`) is not linked to
+  the repo's overrides of that method: any implementation in the world could be
+  behind it. Calls through the repo's own interfaces and base classes are.
+- Lambdas are typed from the parameter they are passed to in every language, but
+  only C# and Java pick overloads by what a lambda returns.
 - The signature check counts all numbers as one kind apart from `1.5` for an
   integer (`int` to `long` passes), knows variance only for the common library
   collections and for C# interfaces that declare `out`/`in`, and says nothing

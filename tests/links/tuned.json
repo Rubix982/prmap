@@ -2913,6 +2913,19 @@
 },
 {
 "pr": "google/gson#3185",
+"method": "ToNumberPolicy.BIG_DECIMAL.readNumber",
+"method_path": "gson/src/main/java/com/google/gson/ToNumberPolicy.java",
+"lang": "java",
+"caller": "ToNumberPolicyTest.testNullsAreNeverExpected",
+"caller_path": "gson/src/test/java/com/google/gson/ToNumberPolicyTest.java",
+"line": 175,
+"confidence": "sure",
+"via": null,
+"fit": null,
+"fit_reason": ""
+},
+{
+"pr": "google/gson#3185",
 "method": "ToNumberPolicy.LONG_OR_DOUBLE.readNumber",
 "method_path": "gson/src/main/java/com/google/gson/ToNumberPolicy.java",
 "lang": "java",
@@ -2999,6 +3012,19 @@
 "line": 63,
 "confidence": "likely",
 "via": "ToNumberStrategy.readNumber",
+"fit": null,
+"fit_reason": ""
+},
+{
+"pr": "google/gson#3185",
+"method": "ToNumberPolicy.LONG_OR_DOUBLE.readNumber",
+"method_path": "gson/src/main/java/com/google/gson/ToNumberPolicy.java",
+"lang": "java",
+"caller": "ToNumberPolicyTest.testNullsAreNeverExpected",
+"caller_path": "gson/src/test/java/com/google/gson/ToNumberPolicyTest.java",
+"line": 165,
+"confidence": "sure",
+"via": null,
 "fit": null,
 "fit_reason": ""
 },
