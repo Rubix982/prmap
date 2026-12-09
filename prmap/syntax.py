@@ -235,6 +235,16 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
     if t in NEW_NODES:
         ty = n.child_by_field_name("constructor") or n.child_by_field_name("type")
         return ("type", _text(ty)) if ty is not None else None
+    if t == "array_creation_expression":  # Java new char[1], C# new int[] {1}: an array of that type
+        ty = n.child_by_field_name("type")
+        if ty is None:
+            return None
+        if ty.type == "array_type":  # C#: the element type, then one [] per rank
+            inner = ty.child_by_field_name("type")
+            dims = sum(1 for c in ty.children if c.type == "array_rank_specifier")
+            return ("type", _text(inner) + "[]" * max(1, dims)) if inner is not None else None
+        dims = sum(1 for c in n.children if c.type in ("dimensions_expr", "dimensions"))
+        return ("type", _text(ty) + "[]" * max(1, dims))
     if t in ("composite_literal", "struct_expression"):
         ty = n.child_by_field_name("type") or n.child_by_field_name("name")
         return ("type", _text(ty)) if ty is not None else None
@@ -416,6 +426,10 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
         if left is not None and left.type == "identifier":
             e = expr_of(n.child_by_field_name("right"))
             put(_text(left), ("iter", e) if e else None)
+    elif t == "resource":  # Java try-with-resources: try (var r = new BoundedReader(…))
+        name = n.child_by_field_name("name")
+        if name is not None:
+            put(_text(name), expr_of(n.child_by_field_name("value")))
     elif t == "enhanced_for_statement":  # Java
         name = n.child_by_field_name("name")
         if name is not None:
@@ -428,7 +442,8 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
 
 HELD_NODES = {"assignment", "for_statement", "for_in_clause", "as_pattern", "variable_declarator",
               "assignment_expression", "for_in_statement", "let_declaration", "for_expression", "short_var_declaration",
-              "assignment_statement", "var_spec", "range_clause", "foreach_statement", "enhanced_for_statement"} | LAMBDAS
+              "assignment_statement", "var_spec", "range_clause", "foreach_statement", "enhanced_for_statement",
+              "resource"} | LAMBDAS
 
 
 SHALLOW_STOP = {"function_definition", "function_declaration", "method_definition", "class_definition",
@@ -505,6 +520,10 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
                                 out.setdefault(key, out["self." + key])
                     typ = None
             elif t == "enhanced_for_statement":
+                typ, name = n.child_by_field_name("type"), n.child_by_field_name("name")
+                if typ is not None and _text(typ) == "var":
+                    typ = None
+            elif t == "resource":  # try (BoundedReader r = new BoundedReader(…)) { … }
                 typ, name = n.child_by_field_name("type"), n.child_by_field_name("name")
                 if typ is not None and _text(typ) == "var":
                     typ = None

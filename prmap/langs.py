@@ -515,6 +515,14 @@ class Extractor:
                         ft.setdefault("self." + k, v)
             self.bases.setdefault(cname, set()).update(class_bases(self.lang, node))
             self.base_order.setdefault(cname, class_bases(self.lang, node, ordered=True))
+            # A Java enum constant with a body overrides its enum's methods; an anonymous class extends
+            # the type it is created from: `new TypeAdapter<Number>() { … }`.
+            implied = scope[-1] if node.type == "enum_constant" and scope else (
+                type_name(_text(node.child_by_field_name("type")), None, self.lang)
+                if node.type == "object_creation_expression" else None)
+            if implied and implied != cname:
+                self.bases[cname].add(implied)
+                self.base_order[cname] = [implied] + [b for b in self.base_order[cname] if b != implied]
             tps = self._class_tparams(node, cname)
             if node.type in ("interface_declaration", "trait_item"):
                 self.types.interfaces.add(cname)

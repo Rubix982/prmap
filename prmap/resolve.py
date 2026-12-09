@@ -454,7 +454,27 @@ def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
         out = [d for d in out if "override" in d.modifiers]
     if call is not None:
         out = [d for d in out if fit(d.params, call, False)[0] is not False]
+    out = [d for d in out if _same_parameters(d, target)]
     return sorted(_nearest_twins(out, target), key=lambda d: (d.path, d.start))[:MAX_IMPLEMENTATIONS]
+
+
+def _same_parameters(override: Def, base: Def) -> bool:
+    """An override takes the same parameter types as the method it overrides: read(char[]) does not override
+    read(CharBuffer). Where either side's types are not written (Python, JavaScript), the count decides."""
+    a = [p for p in override.params or [] if p.kind in ("req", "opt", "var")]
+    b = [p for p in base.params or [] if p.kind in ("req", "opt", "var")]
+    if override.params is None or base.params is None:
+        return True
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if x.type_text and y.type_text:
+            tx, ty = type_name(x.type_text, override.container, override.lang), type_name(y.type_text, base.container, base.lang)
+            arr = x.type_text.replace(" ", "").endswith("[]") != y.type_text.replace(" ", "").endswith("[]")
+            generic = ty in base.tparams or ty in base.ctparams or tx in override.tparams
+            if (tx != ty or arr) and not generic:
+                return False
+    return True
 
 
 def _nearest_twins(defs: list[Def], near: Def) -> list[Def]:

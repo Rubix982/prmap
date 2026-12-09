@@ -55,7 +55,7 @@ FAMILY_OF = {"python": "python", "typescript": "ts", "tsx": "ts", "javascript": 
 
 class Lsp:
     def __init__(self, cmd: list[str], root: Path):
-        env = {k: v for k, v in os.environ.items() if k != "GOROOT"}  # a stale GOROOT breaks gopls; go finds its own
+        env = tool_env()
         self.p = subprocess.Popen(cmd, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, env=env)
         self.root, self.next_id, self.replies, self.busy, self.ready = root, 1, {}, set(), False
@@ -152,6 +152,31 @@ class Lsp:
         self.p.kill()
 
 
+def tool_env() -> dict:
+    env = {k: v for k, v in os.environ.items() if k != "GOROOT"}  # a stale GOROOT breaks gopls; go finds its own
+    env.setdefault("DOTNET_ROOT", "/opt/homebrew/opt/dotnet/libexec")  # Homebrew's .NET
+    return env
+
+
+def prepare(root: Path, family: str):
+    """What a language's tool needs before it can answer: C# needs its packages restored."""
+    if family != "csharp" or (root / ".prmap-prepared").exists():
+        return
+    gj = root / "global.json"
+    if gj.exists():  # this copy only: let the installed SDK build a repo that pins an older one
+        data = json.loads(gj.read_text())
+        data.setdefault("sdk", {})["rollForward"] = "latestMajor"
+        data["sdk"]["allowPrerelease"] = True
+        gj.write_text(json.dumps(data))
+    sln = sorted(list(root.glob("*.sln")) + list(root.glob("*.slnx")))
+    target = [str(sln[0])] if sln else []
+    print(f"    dotnet restore {target[0] if target else '(folder)'} …", file=sys.stderr)
+    r = subprocess.run(["dotnet", "restore", *target], cwd=root, capture_output=True, text=True, timeout=1800, env=tool_env())
+    if r.returncode != 0:
+        print("    restore failed:", (r.stdout + r.stderr).strip().splitlines()[-3:], file=sys.stderr)
+    (root / ".prmap-prepared").write_text("")
+
+
 def _from_uri(uri: str) -> str:
     from urllib.parse import unquote, urlparse
     return unquote(urlparse(uri).path)
@@ -230,6 +255,7 @@ def main() -> int:
         root = tree(repo, head, f"{slug.replace('/', '__')}-{number}")
         family = FAMILY_OF[boxes[0]["lang"]]
         server = None
+        prepare(root, family)
         if family in SERVERS:
             print(f"  starting {family} server for {slug} …", file=sys.stderr)
             server = Lsp(SERVERS[family](root), root)
@@ -259,8 +285,10 @@ def main() -> int:
                 print(f"    {b['qual']}: tool failed ({type(e).__name__}: {e})", file=sys.stderr)
                 continue
             tool = {(p, enclosing(root, p, l, cache)) for p, l in found} - {(b["path"], pretty(b["qual"]))}
-            mine = {(c["path"], c["name"]) for c in b["callers"] if not c.get("via")}
-            missed, extra = sorted(tool - mine), sorted(mine - tool)
+            direct = {(c["path"], c["name"]) for c in b["callers"] if not c.get("via")}
+            dashed = {(c["path"], c["name"]) for c in b["callers"] if c.get("via")}  # through an interface or base
+            mine = direct | (dashed & tool)
+            missed, extra = sorted(tool - mine), sorted(direct - tool)
             t = totals.setdefault(fam, {"methods": 0, "tool": 0, "found": 0, "missed": [], "extra": []})
             t["methods"] += 1
             t["tool"] += len(tool)

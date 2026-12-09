@@ -295,3 +295,24 @@ def test_java_functional_interfaces_type_lambdas_and_pick_overloads(tmp_path):
     assert _callers(m, "Memo.save") == []
     assert _callers(m, "Pool.submit") == [("Use.b", "sure", None)]  # no return: a Runnable
     assert _callers(m, "Pool.submit #2") == [("Use.c", "sure", None)]  # returns a value: a Callable
+
+
+def test_java_try_resources_enum_constants_and_anonymous_classes(tmp_path):
+    lib = ("interface Policy { int read(int x); }\n"
+           "enum Policies implements Policy {\n  DOUBLE { public int read(int x) { return x * 2; } },\n"
+           "  SAME { public int read(int x) { return x; } };\n}\n"
+           "class Bounded implements AutoCloseable {\n  int read(char[] b) { return 0; }\n  public void close() { }\n}\n"
+           "class Other { int read(char[] b) { return 0; } }\n"
+           "class Two {\n  int take(char[] b) { return 0; }\n  int take(java.nio.CharBuffer b) { return 1; }\n}\n"
+           "class Adapters {\n  static final Policy NEG = new Policy() { public int read(int x) { return -x; } };\n}\n")
+    use = ("class Use {\n  int a(Policy p) { return p.read(1); }\n"
+           "  int b() throws Exception { try (var r = new Bounded()) { return r.read(new char[1]); } }\n"
+           "  int c(Two t) { return t.take(new char[1]); }\n}\n")
+    base = {"src/Lib.java": lib, "src/Use.java": use}
+    head = dict(base, **{"src/Lib.java": lib.replace("return x * 2;", "return x * 3;").replace(
+        "int read(char[] b) { return 0; }\n  public", "int read(char[] b) { return 1; }\n  public").replace("return -x;", "return -x - 1;").replace("{ return 0; }\n  int take", "{ return 2; }\n  int take")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Policies.DOUBLE.read") == [("Use.a", "likely", "Policy.read")]  # an enum constant's body
+    assert _callers(m, "Adapters.NEG.read") == [("Use.a", "likely", "Policy.read")]  # an anonymous class
+    assert _callers(m, "Bounded.read") == [("Use.b", "sure", None)]  # declared in try (...)
+    assert _callers(m, "Two.take") == [("Use.c", "sure", None)]  # new char[1] is a char[], not a CharBuffer
