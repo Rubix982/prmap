@@ -7,6 +7,7 @@ functions share the name. A name imported from outside the repo is not linked to
 
 from __future__ import annotations
 
+import bisect
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -110,12 +111,47 @@ def _rust_module_files(segments: list[str], from_path: str, layout: RepoLayout) 
     return [p for p in (target + ".rs", posixpath.join(target, "mod.rs")) if p in layout.paths]
 
 
-PY_FROM = re.compile(r"^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)", re.M)
-PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n#]+)", re.M)
-JS_IMPORT = re.compile(r"\bimport\s+(type\s+)?([^'\";]*?)\s+from\s+['\"]([^'\"]+)['\"]", re.S)
-GO_IMPORT_BLOCK = re.compile(r"\bimport\s*\(([^)]*)\)", re.S)
-GO_IMPORT_ONE = re.compile(r"\bimport\s+(\w+\s+)?\"([^\"]+)\"")
-RUST_USE = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+([^;]+);", re.M)
+# Import statements, matched only where their keyword starts and within a bounded window, so a hostile
+# file ("import" followed by thousands of spaces, or thousands of unclosed `use` lines) cannot make the
+# regex engine rescan the file from every position. Each pattern is linear inside its window too: no
+# two repeats in a row can match the same characters.
+WINDOW = 4000
+PY_FROM = re.compile(r"[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)")
+PY_IMPORT = re.compile(r"[ \t]*import[ \t]+([^\n#]+)")
+JS_IMPORT = re.compile(r"import\s(type\s)?([^'\";]*)['\"]([^'\"\n]{1,500})['\"]")
+JS_EXPORT_FROM = re.compile(r"export\s(\*|\{[^}]*\})\s*from\s*['\"]([^'\"\n]{1,500})['\"]")
+GO_IMPORT_BLOCK = re.compile(r"import\s*\(([^()]*)\)")  # a real import block holds no other "(" 
+GO_IMPORT_ONE = re.compile(r"import[ \t]+(\w+[ \t]+)?\"([^\"\n]+)\"")
+RUST_USE = re.compile(r"[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?use[ \t]+([^;]+);")
+LINE_START = re.compile(r"^", re.M)
+WORD = {k: re.compile(rf"\b{k}\b") for k in ("import", "export")}
+
+
+def _scan(text: str, starts, body: re.Pattern, window: int = WINDOW, ends: str = ""):
+    """Matches of `body` that begin at each position in `starts`, each looking at most `window` characters.
+    `ends` are characters one of which must come within the window (the quote of `from '…'`, the `;` of
+    a `use`): a start with none of them close enough is skipped without running the regex."""
+    stops = [m.start() for m in re.finditer("[" + re.escape(ends) + "]", text)] if ends else None
+    for pos in starts:
+        if stops is not None:
+            i = bisect.bisect_left(stops, pos)
+            if i == len(stops) or stops[i] - pos > window:
+                continue
+        m = body.match(text, pos, min(len(text), pos + window))
+        if m:
+            yield m
+
+
+def _at(text: str, word: str):
+    return (m.start() for m in WORD[word].finditer(text))
+
+
+def _lines(text: str, first: tuple[str, ...]):
+    """Starts of lines whose first word is one of `first`."""
+    for m in LINE_START.finditer(text):
+        rest = text[m.start():m.start() + 40].lstrip(" \t")
+        if rest.startswith(first):
+            yield m.start()
 
 
 def _split_names(text: str) -> list[tuple[str, str]]:
@@ -133,7 +169,7 @@ def _split_names(text: str) -> list[tuple[str, str]]:
 def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict[str, Imported]:
     out: dict[str, Imported] = {}
     if family == "python":
-        for spec, names in PY_FROM.findall(text):
+        for spec, names in (m.groups() for m in _scan(text, _lines(text, ("from",)), PY_FROM)):
             for name, local in _split_names(names):
                 # `from pkg import mod` may name a module: try that first.
                 as_module = _python_files(f"{spec}.{name}" if not spec.endswith(".") else spec + name, path, layout)
@@ -141,15 +177,18 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                     out[local] = Imported(as_module, None)
                 else:
                     out[local] = Imported(_python_files(spec, path, layout), name)
-        for names in PY_IMPORT.findall(text):
+        for names in (m.group(1) for m in _scan(text, _lines(text, ("import",)), PY_IMPORT)):
             for name, local in _split_names(names):
                 if local == name and "." in name:
                     continue  # `import a.b` binds `a`, and a.b.f() has no simple receiver
                 out[local] = Imported(_python_files(name, path, layout), None)
     elif family == "js":
-        for _type, clause, spec in JS_IMPORT.findall(text):
-            files = _js_files(spec, path, layout)
+        for _type, clause, spec in (m.groups() for m in _scan(text, _at(text, "import"), JS_IMPORT, ends="'\"")):
             clause = clause.strip()
+            if not re.search(r"(^|\s)from$", clause):
+                continue  # import './side-effect', or not an import statement at all
+            clause = clause[:-4].strip()
+            files = _js_files(spec, path, layout)
             m = re.match(r"\*\s+as\s+(\w+)", clause)
             if m:
                 out[m.group(1)] = Imported(files, None)
@@ -164,7 +203,7 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                     local = re.sub(r"^type\s+", "", local)
                     out[local] = Imported(files, name)
         # export { a as b } from './y' and export * from './y' pass names through this file
-        for clause, spec in re.findall(r"\bexport\s+(\*|\{[^}]*\})\s+from\s+['\"]([^'\"]+)['\"]", text):
+        for clause, spec in (m.groups() for m in _scan(text, _at(text, "export"), JS_EXPORT_FROM, ends="'\"")):
             files = _js_files(spec, path, layout)
             if clause == "*":
                 out[f"*{len(out)}"] = Imported(files, "*")
@@ -172,8 +211,8 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                 for name, local in _split_names(clause.strip("{} ")):
                     out.setdefault(local, Imported(files, name))
     elif family == "go":
-        specs = [(a.strip() or None, s) for a, s in GO_IMPORT_ONE.findall(text)]
-        for block in GO_IMPORT_BLOCK.findall(text):
+        specs = [(a.strip() or None, s) for a, s in (m.groups(default="") for m in _scan(text, _at(text, "import"), GO_IMPORT_ONE, window=400, ends='"'))]
+        for block in (m.group(1) for m in _scan(text, _at(text, "import"), GO_IMPORT_BLOCK, window=40000, ends=")")):
             for line in block.split("\n"):
                 m = re.match(r"\s*(\w+|\.|_)?\s*\"([^\"]+)\"", line)
                 if m:
@@ -183,7 +222,7 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                 continue
             out[alias or spec.rsplit("/", 1)[-1]] = Imported(_go_files(spec, layout), None)
     elif family == "rust":
-        for body in RUST_USE.findall(text):
+        for body in (m.group(1) for m in _scan(text, _lines(text, ("use", "pub")), RUST_USE, ends=";")):
             body = re.sub(r"\s+", "", body)
             m = re.match(r"(.*)::\{(.*)\}$", body)
             items = [(m.group(1), it) for it in m.group(2).split(",") if it] if m else [(body.rpartition("::")[0], body.rpartition("::")[2])]

@@ -113,6 +113,8 @@ setTimeout(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__copied = t; } } });
     [...document.querySelectorAll(".act")].find(b => b.textContent.startsWith("Copy")).click();
     out.injectedNodes = qa("img").length;
+    out.encPath = window.prmapText.encPath("x/%2e%2e/y (1).py");
+    out.md = window.prmapText.md("[x](https://e) @org/team ![](t) # h");
   } catch (e) { out.error = String(e); }
   setTimeout(() => {
     out.copied = window.__copied || "";
@@ -160,6 +162,9 @@ def test_page_draws_and_responds(demo_model, tmp_path):
     assert "Worth a look" in out["copied"] and "legacy_lookup" in out["copied"]
     assert out["whatBreaks"][:2] == ["What breaks", "Removed code"]
     assert out["listRows"] == out["shownBefore"] and out["mapHidden"]
+    # A file named "%2e%2e" stays a name in links; PR text pasted as Markdown is not live.
+    assert out["encPath"] == "x/%252e%252e/y%20%281%29.py"
+    assert out["md"] == "\\[x\\]\\(https://e\\) @\u200borg/team \\!\\[\\]\\(t\\) \\# h"
     most = max((b for b in demo_model["boxes"] if b["status"] != "context"), key=lambda b: b["caller_total"])
     assert out["firstByCallers"] == most["qual"] and out["listSelected"] == most["qual"]
 

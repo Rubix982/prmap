@@ -7,6 +7,7 @@ calls made inside it. Name resolution happens later, in analyze.py.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -147,6 +148,26 @@ def parser(lang: str) -> ts.Parser:
 # ---------------------------------------------------------------- helpers
 
 
+PARSE_SECONDS = 5.0  # a normal file parses in milliseconds; a crafted one can take minutes
+
+
+class ParseTimeout(Exception):
+    pass
+
+
+def parse(lang: str, src: bytes, seconds: float = PARSE_SECONDS) -> ts.Tree:
+    """Parse with a time limit. Tree-sitter's time grows faster than the size on some crafted input
+    (thousands of comment lines after an indented block), so a hostile PR could stall the run."""
+    start = time.monotonic()
+    try:
+        return parser(lang).parse(lambda b, _pt: src[b:b + 65536],
+                                  progress_callback=lambda *_: time.monotonic() - start > seconds)
+    except ValueError:
+        if time.monotonic() - start > seconds:
+            raise ParseTimeout(f"parsing took over {seconds:.0f}s") from None
+        raise
+
+
 def _text(node: ts.Node | None) -> str:
     return node.text.decode("utf-8", "replace") if node is not None and node.text is not None else ""
 
@@ -205,6 +226,8 @@ class Extractor:
         self._gheld: dict = {}
         self._scoped: dict = {}
         self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
+        self.base_order: dict = {}  # class -> its bases as written, the parent class first
+        self._block_decls: dict = {}  # block position -> declarations in it (see _outer_scope)
 
     # ---- per-language hooks
     def container_name(self, node: ts.Node) -> str | None:
@@ -273,25 +296,48 @@ class Extractor:
             return ("call", c) if c is not None else None
         return None
 
-    def _type_receivers(self, d: Def, node: ts.Node):
-        """x.f() where x's type is written down (a parameter, a local, a field): f is that type's.
-        What cannot be typed here (chains, values from calls, lambda parameters) is kept as an
-        expression for analyze.py."""
-        types: dict[str, str] = dict(self.field_types.get(d.container or "", {}))
+    def _outer_scope(self, node: ts.Node) -> tuple[dict, dict]:
+        """Typed declarations in the blocks around `node` that sit inside a function (a describe callback,
+        an outer function), nearest first. Cached per block."""
+        types: dict = {}
         held: dict = {}
-        names: set = set()
-        _decls(self.lang, node, d.container, types, held, names)
-        d.locals = names | {p.name for p in d.params or []}
-        d.var_types = {k: v for k, v in types.items() if not k.startswith("self.") and v}
-        # Lambda parameters, each visible only inside its own lambda: name -> [(start, end, what it is)].
+        p = node.parent
+        while p is not None and p.parent is not None:
+            if p.type in ("statement_block", "block", "compound_statement"):
+                key = (p.start_byte, p.end_byte)
+                if key not in self._block_decls:
+                    t, h = {}, {}
+                    if any(a.type in FUNCTION_NODES for a in _ancestors(p)):
+                        for st in p.named_children:
+                            if st.type in SCOPE_DECLS:
+                                _decls(self.lang, st, None, t, h, set(), shallow=True)
+                    self._block_decls[key] = (t, h)
+                t, h = self._block_decls[key]
+                for k, v in t.items():
+                    types.setdefault(k, v)
+                for k, v in h.items():
+                    held.setdefault(k, v)
+            p = p.parent
+        return types, held
+
+    def _lambda_scopes(self, d: Def, calls: list):
+        """Lambda parameters, each visible only inside its own lambda: name -> [(start, end, what it is)]."""
         self._scoped = {}
-        for c in d.calls:
+        for c in calls:
             for i, s0, e0, pnames, ptypes in getattr(c, "_lambdas", ()):
                 for j, nm in enumerate(pnames):
                     what = ("type", ptypes[j]) if j < len(ptypes) and ptypes[j] else ("lparam", c, i, j)
                     self._scoped.setdefault(nm, []).append((s0, e0, what))
                     d.locals.add(nm)
-        for c in d.calls:
+
+    def _bind_calls(self, d: Def, calls: list, types: dict, held: dict):
+        """Type each call's receiver, arguments and callee as far as this scope says."""
+        if d.container:
+            parents = self.base_order.get(d.container, [])
+            for c in calls:
+                if getattr(c, "_super", False) and parents:
+                    c.hint, c.typed_receiver, c.recv_type = parents[0], True, parents[0]
+        for c in calls:
             pos = getattr(c, "_pos", -1)
             raw = getattr(c, "_recv_raw", None)
             if raw is not None and c.kind == "other" and not c.typed_receiver:
@@ -318,6 +364,28 @@ class Extractor:
                 else:
                     info.append(a)
             c.arg_info = info
+
+    def _type_receivers(self, d: Def, node: ts.Node):
+        """x.f() where x's type is written down (a parameter, a local, a field): f is that type's.
+        What cannot be typed here (chains, values from calls, lambda parameters) is kept as an
+        expression for analyze.py."""
+        types: dict[str, str] = dict(self.field_types.get(d.container or "", {}))
+        held: dict = {}
+        names: set = set()
+        _decls(self.lang, node, d.container, types, held, names)
+        d.locals = names | {p.name for p in d.params or []}
+        # A nested function (a test's `it` callback) also sees what the functions around it declare:
+        # `let one: Hono` in the describe block types `one.route()` inside each test. Its own win.
+        outer_types, outer_held = self._outer_scope(node)
+        for k, v in outer_types.items():
+            if k not in d.locals:
+                types.setdefault(k, v)
+        for k, v in outer_held.items():
+            if k not in d.locals:
+                held.setdefault(k, v)
+        d.var_types = {k: v for k, v in types.items() if not k.startswith("self.") and v}
+        self._lambda_scopes(d, d.calls)
+        self._bind_calls(d, d.calls, types, held)
         if d.kind == "constructor" and d.container:  # self.repo = repo, this.repo = new Repo()
             mine = {}
             for k in [k for k in held if k.startswith("self.")]:
@@ -446,11 +514,11 @@ class Extractor:
 
     # ---- walk
     def run(self) -> list[Def]:
-        tree = parser(self.lang).parse(self.src)
+        tree = parse(self.lang, self.src)
         self.health = "ok"
         fixed = self.repair(self.lines) if tree.root_node.has_error else None
         if fixed is not None:
-            t2 = parser(self.lang).parse("\n".join(fixed).encode())
+            t2 = parse(self.lang, "\n".join(fixed).encode())
             if not t2.root_node.has_error:
                 tree, self.health = t2, "recovered"
         if not tree.root_node.has_error:
@@ -464,7 +532,7 @@ class Extractor:
             source = fixed or self.lines
             for start, end in top_level_blocks(source):
                 chunk = ("\n" * start + "\n".join(source[start:end])).encode()
-                t = parser(self.lang).parse(chunk)
+                t = parse(self.lang, chunk)
                 if t.root_node.has_error:
                     self.health = "partial"
                 self._walk(t.root_node, [], None, None)
@@ -478,6 +546,16 @@ class Extractor:
         # Module-level variables, typed like a function's locals, with the module as their scope.
         m = self.module
         m.locals = set()
+        # Calls outside any method (top-level code, describe blocks): typed by module variables and by the
+        # declarations of the blocks around them.
+        self._lambda_scopes(m, m.calls)
+        m.locals = set()  # module-level names are globals, typed through the index, not unknown locals
+        groups: dict = {}
+        for c in m.calls:
+            o = getattr(c, "_outer", ({}, {}))
+            groups.setdefault(id(o[0]), (o, []))[1].append(c)
+        for (ot, oh), calls in groups.values():
+            self._bind_calls(m, calls, {**self._gtypes, **ot}, {**self._gheld, **oh})
         for name in set(self._gtypes) | {k for k, v in self._gheld.items() if v is not None}:
             b = self._bind(("var", name), m, self._gtypes, self._gheld)
             if b is not None and b[0] != "name":
@@ -517,6 +595,7 @@ class Extractor:
                     if not k.startswith("self."):
                         ft.setdefault("self." + k, v)
             self.bases.setdefault(cname, set()).update(class_bases(self.lang, node))
+            self.base_order.setdefault(cname, class_bases(self.lang, node, ordered=True))
             tps = self._class_tparams(node, cname)
             if node.type in ("interface_declaration", "trait_item"):
                 self.types.interfaces.add(cname)
@@ -585,7 +664,11 @@ class Extractor:
                     obj = receiver_node(node)
                     c.plain = obj is None and node.type in CALL_NODES and c.kind in ("bare", "self")
                     c.type_args = call_type_args(node) if node.type in CALL_NODES else []
-                    if obj is not None and _unwrap(obj) is not None and _unwrap(obj).type not in ("this", "self"):
+                    uo = _unwrap(obj) if obj is not None else None
+                    if uo is not None and (uo.type in ("super", "base_expression", "base") or (
+                            uo.type == "call" and _text(uo.child_by_field_name("function")) == "super")):
+                        c._super = True  # super.f(), base.F(), super().f(): the parent class's method
+                    elif obj is not None and _unwrap(obj) is not None and _unwrap(obj).type not in ("this", "self"):
                         c._recv_raw = expr_of(obj)
                         if c._recv_raw is not None and c._recv_raw[0] == "type" and not c.hint:
                             c.recv_type = clean(c._recv_raw[1])  # new Hono().route(), Repo{}.Save()
@@ -609,6 +692,8 @@ class Extractor:
                     c.plain = True
             target.calls.extend(found)
             if current is None:
+                for c in found:
+                    c._outer = self._outer_scope(node)
                 for c in found:
                     self.module.call_code.setdefault(c.line, self.lines[c.line - 1] if c.line <= len(self.lines) else "")
         for child in node.children:
@@ -1774,16 +1859,31 @@ def _lambda_gives_value(lam: ts.Node):
     return "void"
 
 
-def class_bases(lang: str, node: ts.Node) -> set[str]:
-    names: set[str] = set()
+def class_bases(lang: str, node: ts.Node, ordered: bool = False):
+    """What a class extends and implements; with ordered=True, a list as written (the parent class first)."""
+    names: list[str] = []
     for c in node.children:
         if c.type in ("argument_list", "class_heritage", "superclass", "super_interfaces", "base_list",
                       "extends_clause", "implements_clause", "extends_interfaces"):
             for t in re.findall(r"[A-Za-z_][\w.]*(?:<[^<>]*>)?", _text(c)):
                 tn = type_name(t, None, lang)
-                if tn and tn not in ("extends", "implements", "object", "Object"):
-                    names.add(tn)
-    return names
+                if tn and tn not in ("extends", "implements", "object", "Object") and tn not in names:
+                    names.append(tn)
+    return names if ordered else set(names)
+
+
+FUNCTION_NODES = {"arrow_function", "function_expression", "func_literal", "lambda_expression", "closure_expression",
+                  "lambda", "function_declaration", "function_definition", "method_definition", "function_item",
+                  "method_declaration"}
+SCOPE_DECLS = {"lexical_declaration", "variable_declaration", "local_declaration_statement", "local_variable_declaration",
+               "let_declaration", "short_var_declaration", "var_declaration", "expression_statement"}
+
+
+def _ancestors(n: ts.Node):
+    n = n.parent
+    while n is not None:
+        yield n
+        n = n.parent
 
 
 def arg_compat(info, param: Param, ctx: Ctx) -> bool | None:
@@ -2051,7 +2151,7 @@ def highlight(path: str, src: bytes) -> dict[int, list[list]]:
     lang = lang_for(path)
     if lang is None:
         return {}
-    tree = parser(lang).parse(src)
+    tree = parse(lang, src)
     raw = src.split(b"\n")
     out: dict[int, list[list]] = {}
 

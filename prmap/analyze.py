@@ -863,6 +863,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 ext = _extensions(cands, call.hint, fam, idx)
                 if ext:
                     return ext
+            if not hinted and getattr(call, "_super", False):
+                return []  # super.read() in a class extending a library class: the library's method
             if not hinted:
                 # An interface or trait that declares the method without a body (TypeScript, Rust, Go
                 # embedding aside): any class implementing it may be the one called.
@@ -1161,12 +1163,12 @@ def log(msg: str):
 
 
 def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = None,
-            max_callers: int = 12) -> dict:
+            max_callers: int = 12, time_limit: float = 600) -> dict:
     t0 = time.time()
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 8000))  # long call chains are typed link by link
     base_sha = gitio.rev_parse(repo, base)
     head_sha = gitio.rev_parse(repo, head)
-    mb = gitio.git(repo, "merge-base", base_sha, head_sha).strip() or base_sha
+    mb = gitio.git(repo, "merge-base", "--end-of-options", base_sha, head_sha).strip() or base_sha
     changes = gitio.changed_files(repo, mb, head_sha)
     log(f"{len(changes)} files changed between {mb[:8]} and {head_sha[:8]}")
 
@@ -1180,6 +1182,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     file_types: dict = {}
     old_defs: dict[str, list[Def]] = {}
     partly_read: list[str] = []  # files where some code could not be parsed, so methods may be missing
+    unread: dict[str, str] = {}  # files not read at all, and why
     hl_head: dict[str, dict] = {}
     hl_base: dict[str, dict] = {}
     changed_new = {c.new_path for c in changes if c.new_path}
@@ -1204,11 +1207,20 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             if m:
                 layout.local_packages.add(m.group(1).replace("-", "_") if not manifest.endswith(("package.json", "go.mod")) else m.group(1))
         for p in head_paths:
+            if time.time() - t0 > time_limit:
+                unread.setdefault(p, "not read: prmap ran out of time")
+                continue
             src = blobs.read(head_sha, p)
-            if src is None or len(src) > MAX_FILE_BYTES:
+            if src is None:
+                continue
+            if len(src) > MAX_FILE_BYTES:
+                unread[p] = f"too large to read (over {MAX_FILE_BYTES // 1000} KB), so its methods are not on the map"
                 continue
             if p in changed_new:
-                hl_head[p] = highlight(p, src)
+                try:
+                    hl_head[p] = highlight(p, src)
+                except Exception as e:  # colouring is a nicety; the map does without it
+                    log(f"could not colour {p}: {e}")
             try:
                 imports_by_path[p] = parse_imports(p, src.decode("utf-8", "replace"), FAMILY[lang_for(p)], layout)
             except Exception as e:  # a strange import line costs that file its imports, nothing more
@@ -1223,9 +1235,15 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         for c in changes:
             if c.old_path and lang_for(c.old_path) and not skip_path(c.old_path):
                 src = blobs.read(mb, c.old_path)
-                if src is not None and len(src) <= MAX_FILE_BYTES:
-                    old_defs[c.old_path] = extract(c.old_path, src)
-                    hl_base[c.old_path] = highlight(c.old_path, src)
+                if src is not None and len(src) > MAX_FILE_BYTES:
+                    unread.setdefault(c.path, f"too large to read (over {MAX_FILE_BYTES // 1000} KB), so its methods are not on the map")
+                elif src is not None:
+                    try:
+                        old_defs[c.old_path] = extract(c.old_path, src)
+                        hl_base[c.old_path] = highlight(c.old_path, src)
+                    except Exception as e:
+                        log(f"skipped the old {c.old_path}: {e}")
+                        partly_read.append(c.path)
     log(f"parsed {len(head_defs)} source files in {time.time() - t0:.1f}s"
         + (f"; {len(partly_read)} only partly (methods there may be missing)" if partly_read else ""))
 
@@ -1236,6 +1254,13 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     off_map = []
     for c in changes:
         lang_ok = lang_for(c.path) is not None and not skip_path(c.path)
+        if gitio.unusual(c.path) or c.path in unread or (c.old_path and c.old_path in unread):
+            # Not read, so its changes are unknown: say so rather than "changes outside any method".
+            why = unread.get(c.path) or unread.get(c.old_path or "") or "file name with control characters or bytes that are not UTF-8; not read"
+            off_map.append({"path": c.path, "added": c.added, "deleted": c.deleted, "reason": why})
+            if lang_ok:
+                partly_read.append(c.path)
+            continue
         if c.binary or not lang_ok:
             off_map.append({"path": c.path, "added": c.added, "deleted": c.deleted,
                             "reason": "binary file" if c.binary else "not a supported source file"})
@@ -1313,15 +1338,23 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     callers_of: dict[str, dict[str, dict]] = defaultdict(dict)  # target box id -> caller key -> info
     caller_defs: dict[str, Def] = {}
     typer = Typer(idx)
+    out_of_time = False
     for d in all_head:
         src_box = box_for(d)
+        if time.time() - t0 > time_limit:
+            log(f"stopped linking calls after {time_limit:.0f}s; some callers may be missing")
+            out_of_time = True
+            break
         for call in d.calls:
-            found = typer.targets(call, d)
+            try:
+                found = typer.targets(call, d)
+            except RecursionError:  # a crafted chain thousands of calls long: leave that call unlinked
+                found = []
             links = [(t, c, None) for t, c in found]
             direct = {id(t) for t, _ in found}
             # A call to an interface or base method may land in any override: link those too, dashed,
             # so a changed implementation does not look as if nothing calls it.
-            for t, _ in found:
+            for t, _ in found if not getattr(call, "_super", False) else []:  # super.f() never dispatches
                 for impl in implementations(t, call, idx):
                     if id(impl) not in direct:
                         direct.add(id(impl))
@@ -1597,4 +1630,6 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         "off_map": off_map,
         "partly_read": {"changed": sorted(set(partly_read) & {c.path for c in changes}),
                         "total": len(partly_read)},
+        "stopped_early": int(time_limit) if out_of_time or any(v.startswith("not read: prmap ran out")
+                                                               for v in unread.values()) else 0,
     }

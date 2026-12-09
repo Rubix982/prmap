@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--head", help="head ref (default: HEAD)")
     ap.add_argument("-o", "--out", type=Path, help="output HTML file")
     ap.add_argument("--depth", type=int, help="folder depth that defines a component (default: automatic)")
+    ap.add_argument("--time-limit", type=float, default=600, metavar="SECONDS",
+                    help="stop reading and linking after this long and draw what is done (default 600)")
     ap.add_argument("--max-callers", type=int, default=12,
                     help="outside callers drawn per method; the rest are listed in the side panel (default 12)")
     ap.add_argument("--json", action="store_true", help="also write the analysis as JSON next to the HTML")
@@ -51,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         repo, base, head, meta, cleanup = resolve_target(args)
         print(f"prmap: {meta['title']}", file=sys.stderr)
-        model = analyze(repo, base, head, meta, depth=args.depth, max_callers=args.max_callers)
+        model = analyze(repo, base, head, meta, depth=args.depth, max_callers=args.max_callers,
+                        time_limit=args.time_limit)
     except gitio.GitError as e:
         print(f"prmap: {e}", file=sys.stderr)
         return 1
@@ -96,6 +99,8 @@ def resolve_target(args) -> tuple[Path, str, str, dict, "Callable[[], None] | No
     target = args.target
     if target and (m := gitio.PR_URL.search(target)):
         slug, number = f"{m.group(1)}/{m.group(2)}", int(m.group(3))
+        if not gitio.SLUG.match(slug):
+            raise gitio.GitError(f"{slug!r} does not look like a GitHub owner/repo.")
         repo = cwd_repo if cwd_repo and (gitio.remote_slug(cwd_repo) or "").lower() == slug.lower() else None
         print(f"prmap: asking GitHub about {slug} #{number}", file=sys.stderr)
         pr = gitio.pr_info(number, slug, repo)
@@ -129,8 +134,8 @@ def resolve_target(args) -> tuple[Path, str, str, dict, "Callable[[], None] | No
         branch = subprocess.run(["git", "-C", str(cwd_repo), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
         head_label = branch or "HEAD"
-    n_commits = int(gitio.git(cwd_repo, "rev-list", "--count", f"{base}..{head}").strip() or 0)
-    subject = gitio.git(cwd_repo, "log", "-1", "--format=%s", head).strip()
+    n_commits = int(gitio.git(cwd_repo, "rev-list", "--count", "--end-of-options", f"{base}..{head}").strip() or 0)
+    subject = gitio.git(cwd_repo, "log", "-1", "--format=%s", "--end-of-options", head).strip()
     meta = {
         "title": subject if n_commits == 1 else f"{head_label} ({n_commits} commits)",
         "pr": None, "url": None, "author": None, "slug": gitio.remote_slug(cwd_repo),

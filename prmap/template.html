@@ -469,6 +469,7 @@ h1 {
 .lost { margin: 10px 0 0; font-size: 13px; color: var(--ink2); }
 .lost code { font: 12px var(--mono); color: var(--del); }
 .more { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
+.more.warnline { color: var(--del); font-weight: 600; margin-bottom: 10px; }
 .showall { margin: 6px 0 0; padding: 0; border: 0; background: none; color: var(--focus); cursor: pointer; font-size: 13px; }
 .testgroup { margin-top: 10px; }
 .testgroup summary { cursor: pointer; font-size: 13.5px; color: var(--ink2); padding: 4px 0; }
@@ -606,9 +607,17 @@ function el(tag, attrs, ...kids) {
 }
 function plural(n, one, many) { return `${n} ${n === 1 ? one : (many || one + "s")}`; }
 function listJoin(xs) { return xs.length <= 1 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
+// Each path segment is encoded on its own, so a file named "%2e%2e" stays a name ("%252e%252e") and
+// cannot climb out of the repo in the link: browsers resolve an encoded dot segment as "..". Git paths
+// never hold a real "." or ".." segment. Brackets are encoded too, for the Markdown notes.
+function encPath(path) {
+  return path.split("/").map(seg => encodeURIComponent(seg).replace(/[()'!*]/g,
+    ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase())).join("/");
+}
+
 function blobUrl(path, line, baseSide) {
   if (!M.meta.blob_base) return null;
-  return `${M.meta.blob_base}${baseSide ? M.meta.base_sha : M.meta.head_sha}/${path}#L${line}`;
+  return `${M.meta.blob_base}${baseSide ? M.meta.base_sha : M.meta.head_sha}/${encPath(path)}#L${Number(line) || 1}`;
 }
 
 // ---------------------------------------------------------------- header
@@ -667,18 +676,31 @@ function applyTheme(mode) {
   paintMarkers();
 }
 
+// Text from the PR (title, paths, method names) goes into Markdown that a reviewer pastes into a PR
+// comment: escape it, so a file name cannot become a link, an image, a heading or an @mention.
+function md(text) {
+  return String(text).replace(/[\r\n]+/g, " ").replace(/[\\`*_{}\[\]()<>#+!|~]/g, "\\$&").replace(/@/g, "@\u200b");
+}
+function mdCode(text) {
+  const t = String(text).replace(/[\r\n]+/g, " ");
+  const fence = "`".repeat(Math.max(0, ...(t.match(/`+/g) || []).map(r => r.length)) + 1);
+  return `${fence} ${t.replace(/@/g, "@\u200b")} ${fence}`;
+}
+
+window.prmapText = { encPath, md, mdCode };  // for the page's tests
+
 function reviewNotes() {
   const m = M.meta, link = (path, line, baseSide) => {
     const u = blobUrl(path, line, baseSide);
-    return u ? `[${path}:${line}](${u})` : `\`${path}:${line}\``;
+    return u ? `[${md(path + ":" + line)}](${u})` : mdCode(`${path}:${line}`);
   };
   const out = [];
-  out.push(`**${m.pr ? `#${m.pr} ` : ""}${m.title}**`, "", document.querySelector(".caption").textContent, "");
+  out.push(`**${m.pr ? `#${m.pr} ` : ""}${md(m.title)}**`, "", md(document.querySelector(".caption").textContent), "");
   if (M.hints.length) {
     out.push("**Worth a look**");
     for (const h of M.hints) {
       const b = boxes.get(h.box);
-      out.push(`- ${h.text} (${link(b.path, b.line, b.base_side)})`);
+      out.push(`- ${md(h.text)} (${link(b.path, b.line, b.base_side)})`);
     }
     out.push("");
   }
@@ -686,8 +708,8 @@ function reviewNotes() {
   for (const c of [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order)) {
     const ids = c.files.flatMap(f => f.boxes).map(id => boxes.get(id)).filter(b => b.status !== "context" && !b.test);
     if (!ids.length) continue;
-    const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} \`${b.qual}\`${b.sig_changed ? " (new signature)" : ""}`);
-    out.push(`- **${compLabel(c.name)}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
+    const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} ${mdCode(b.qual)}${b.sig_changed ? " (new signature)" : ""}`);
+    out.push(`- **${md(compLabel(c.name))}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
   }
   out.push("", "_Map made with prmap. + new, ~ changed, − removed. Check a \"probably\" before relying on it: its type was not known, two overloads fit, or it goes through an interface._");
   return out.join("\n");
@@ -1372,6 +1394,11 @@ function renderOverview() {
     kids.push(el("ul", { class: "offmap" }, M.off_map.map(f => el("li", null,
       el("span", { class: "p", text: f.path }), el("span", { class: "r", text: f.reason }),
       el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted }))))));
+  }
+  if (M.stopped_early) {
+    kids.push(el("p", { class: "more warnline", text:
+      `prmap stopped after ${Math.round(M.stopped_early / 60)} minutes, so this map is incomplete: some files were not read ` +
+      `and some calls were not linked. Run it again with a larger --time-limit.` }));
   }
   const pr = M.partly_read || { changed: [], total: 0 };
   if (pr.total) {

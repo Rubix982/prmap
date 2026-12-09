@@ -213,3 +213,39 @@ def test_untyped_arguments_cannot_fill_a_generic_and_library_tasks_are_known(tmp
     assert _callers(m, "Pipe.Exec #2") == [("Use.D", "sure", None)]
     assert _callers(m, "Pipe.From") == [("Use.E", "sure", None)]
     assert _callers(m, "Pipe.From #2") == []
+
+
+def test_tests_see_variables_of_their_describe_block_and_top_level_calls_are_typed(tmp_path):
+    # hono: `let one: Hono` in a describe block, `one.route(...)` in each `it`; `app.route` at the top level.
+    lib = "export class Hono { route(p: string) { return p } }\nexport class Other { route(p: string) { return p } }\n"
+    test = ("import { Hono } from './hono'\nconst app = new Hono()\napp.route('/top')\n"
+            "describe('grouped', () => {\n  let one: Hono\n  const two = new Hono()\n  two.route('/in-describe')\n"
+            "  it('works', () => { one.route('/x') })\n})\n")
+    base = {"src/hono.ts": lib, "src/hono.test.ts": test}
+    head = dict(base, **{"src/hono.ts": lib.replace("return p }", "return p + '/' }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Hono.route") == [("(top level)", "sure", None), ("grouped › works", "sure", None)]
+    assert _callers(m, "Other.route") == []
+
+
+def test_super_calls_reach_the_parent_and_never_dispatch(tmp_path):
+    ts = ("export class Base { route(p: string) { return p } }\n"
+          "export class Child extends Base { route(p: string) { super.route(p); return p } }\n"
+          "export class Other { route(p: string) { return p } }\n")
+    java = ("class Reader2 { int read(int n) { return n; } }\n"
+            "class Proxy extends java.io.FilterReader { int read(int n) { return super.read(n); } }\n"
+            "class Bounded extends Reader2 { int read(int n) { return super.read(n) + 1; } }\n")
+    py = ("class Base:\n    def save(self, x):\n        return x\n\n\nclass Child(Base):\n    def save(self, x):\n"
+          "        return super().save(x)\n\n\nclass Other:\n    def save(self, x):\n        return x\n")
+    cs = ("class CBase {\n    public virtual void Run(int x) { }\n}\nclass CChild : CBase {\n"
+          "    public override void Run(int x) { base.Run(x); }\n}\nclass COther {\n    public void Run(int x) { }\n}\n")
+    base = {"web/a.ts": ts, "src/R.java": java, "py/a.py": py, "cs/A.cs": cs}
+    head = {"web/a.ts": ts.replace("{ return p } }\nexport class Child", "{ return p + 1 } }\nexport class Child"),
+            "src/R.java": java.replace("return n; }", "return n + 1; }"),
+            "py/a.py": py.replace("        return x\n\n\nclass Child", "        return [x]\n\n\nclass Child"),
+            "cs/A.cs": cs.replace("virtual void Run(int x) { }", "virtual void Run(int x) { Log(); }")}
+    m = run(make_repo(tmp_path / "r", base, head))
+    assert _callers(m, "Base.route") == [("Child.route", "sure", None)]
+    assert _callers(m, "Reader2.read") == [("Bounded.read", "sure", None)]  # Proxy's super is java.io's, not Reader2's
+    assert _callers(m, "Base.save") == [("Child.save", "sure", None)]
+    assert _callers(m, "CBase.Run") == [("CChild.Run", "sure", None)]
