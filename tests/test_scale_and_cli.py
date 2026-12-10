@@ -113,3 +113,25 @@ def test_pr_refs_are_removed_from_a_users_repo(tmp_path):
 def test_a_silent_command_times_out_with_a_plain_message():
     with pytest.raises(gitio.GitError, match="no answer"):
         gitio.run(["sleep", "5"], timeout=0.3)
+
+
+def test_git_signs_in_to_github_as_gh_does(tmp_path, monkeypatch):
+    # `gh repo clone` lends git gh's login for the clone only; every later fetch of a private repo needs it too.
+    fake_gh = tmp_path / "bin" / "gh"
+    fake_gh.parent.mkdir()
+    fake_gh.write_text("#!/bin/sh\n[ \"$1 $2 $3\" = 'auth git-credential get' ] && printf 'username=x-access-token\\npassword=gho_fake\\n'\n")
+    fake_gh.chmod(0o755)
+    real_which = gitio.shutil.which
+    monkeypatch.setattr(gitio.shutil, "which", lambda name: str(fake_gh) if name == "gh" else real_which(name))
+    repo = make_repo(tmp_path / "r", {"a.py": "x = 1\n"}, {"a.py": "x = 2\n"})
+    out = gitio.git(repo, "credential", "fill", stdin=b"protocol=https\nhost=github.com\npath=acme/private.git\n\n")
+    assert "password=gho_fake" in out
+    assert gitio.git_env()["GIT_TERMINAL_PROMPT"] == "0"  # no login: fail at once, never wait on a prompt
+
+
+def test_a_refused_fetch_says_how_to_check_the_login():
+    err = gitio._failed("git fetch origin", "remote: Repository not found.\nfatal: repository not found")
+    assert "gh auth status" in str(err) and "single sign-on" in str(err)
+    sso = gitio._failed("gh pr view 7", "GraphQL: Resource protected by organization SAML enforcement.")
+    assert "single sign-on" in str(sso)
+    assert "gh auth status" not in str(gitio._failed("git cat-file", "fatal: bad object 4031aa"))

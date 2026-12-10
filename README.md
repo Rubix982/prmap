@@ -56,6 +56,15 @@ pip install -r requirements.txt       # the exact versions prmap was tested with
 pip install -e . --no-deps
 ```
 
+**Private and company repositories.** prmap signs in to GitHub as your `gh`
+login, for `gh` and for its own `git` commands (without changing your git
+settings), so it can map any PR that login can open on github.com. If your
+organisation uses single sign-on, GitHub may ask you to authorise `gh` for it.
+If it limits which apps may read its repositories, an admin approves the
+GitHub CLI once. A GitHub on its own domain (GitHub Enterprise Server) is not
+supported yet. The code stays on your machine: see
+[what prmap reads, sends and stores](docs/what-prmap-reads-sends-stores.md).
+
 To use it from any folder without activating the environment, put
 `.venv/bin/prmap` on your `PATH`, or add an alias to your shell's startup file:
 

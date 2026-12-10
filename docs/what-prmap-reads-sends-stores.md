@@ -15,8 +15,10 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
 
 ## Sends
 
-- **To GitHub:** the questions above, and `git fetch` of the PR's refs and missing file contents, over
-  your own `gh` and git credentials.
+- **To GitHub:** the questions above, and `git fetch` of the PR's refs and missing file contents, signed in
+  as your `gh` login. prmap's git commands borrow gh's credentials for https://github.com, as
+  `gh auth setup-git` would, but only for those commands: your git settings are not changed, and a missing
+  login fails at once instead of prompting.
 - **Nothing else.** No telemetry, no analytics, no AI model, no prmap server. There is no network call
   in the analysis itself.
 - **When the map file is opened**, nothing. It uses the system's fonts, and its policy lets it load

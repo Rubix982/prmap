@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -41,21 +43,48 @@ def run(args: list[str], cwd: Path | None = None, check: bool = True, timeout: f
         raise GitError(f"{' '.join(args[:3])} … gave no answer in {int(timeout or 0)}s. "
                        "Check your connection or GitHub's status, then try again.") from None
     if check and proc.returncode != 0:
-        raise GitError(f"{' '.join(args)} failed:\n{proc.stderr.decode('utf-8', 'replace').strip()}")
+        raise _failed(" ".join(args), proc.stderr.decode("utf-8", "replace").strip())
     return _decode(proc.stdout)
+
+
+def git_cmd(repo: Path) -> list[str]:
+    """git in `repo`, signed in to GitHub as gh is. `gh repo clone` lends git gh's login for the clone only,
+    so without this a private repo clones and then fails at the first fetch wherever git has no GitHub
+    credentials of its own. Only https://github.com URLs are affected; ssh remotes use the person's keys."""
+    gh = shutil.which("gh")
+    auth = ["-c", "credential.https://github.com.helper=",
+            "-c", f"credential.https://github.com.helper=!{shlex.quote(gh)} auth git-credential"] if gh else []
+    return ["git", *auth, "-C", str(repo)]
+
+
+def git_env() -> dict:
+    # No username prompt: a missing login fails at once (prmap serve has nobody to type one).
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+
+# What git and gh say when the login cannot see a repository (or it does not exist).
+NO_ACCESS = ("could not read Username", "Authentication failed", "Repository not found", "returned error: 403",
+             "Could not resolve to a Repository", "SAML enforcement")
+
+
+def _failed(command: str, stderr: str) -> GitError:
+    msg = f"{command} failed:\n{stderr}"
+    if any(s in stderr for s in NO_ACCESS):
+        msg += ("\nYour gh login cannot see this repository, or it does not exist. Run `gh auth status`; for an "
+                "organisation with single sign-on, the login also has to be authorised for that organisation.")
+    return GitError(msg)
 
 
 def git(repo: Path, *args: str, check: bool = True, timeout: float | None = None, stdin: bytes | None = None) -> str:
     # In a blobless clone even a diff downloads blobs, so every call gets the network time limit.
-    if stdin is None:
-        return run(["git", "-C", str(repo), *args], check=check, timeout=timeout or NETWORK_TIMEOUT)
     try:
-        proc = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True,
+        proc = subprocess.run([*git_cmd(repo), *args], input=stdin, capture_output=True, env=git_env(),
                               timeout=timeout or NETWORK_TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise GitError(f"git {args[0]} … gave no answer in {int(timeout or NETWORK_TIMEOUT)}s.") from None
+        raise GitError(f"git {args[0]} … gave no answer in {int(timeout or NETWORK_TIMEOUT)}s. "
+                       "Check your connection or GitHub's status, then try again.") from None
     if check and proc.returncode != 0:
-        raise GitError(f"git {' '.join(args)} failed:\n{proc.stderr.decode('utf-8', 'replace').strip()}")
+        raise _failed("git " + " ".join(args), proc.stderr.decode("utf-8", "replace").strip())
     return _decode(proc.stdout)
 
 
@@ -194,7 +223,8 @@ class BlobReader:
 
     def __enter__(self):
         self._proc = subprocess.Popen(
-            ["git", "-C", str(self.repo), "cat-file", "--batch"],
+            [*git_cmd(self.repo), "cat-file", "--batch"],  # may fetch a missing blob, so it signs in too
+            env=git_env(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
