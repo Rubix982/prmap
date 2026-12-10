@@ -371,5 +371,5 @@ a lead to check, not a fact.
 ## Licence
 
 MIT; see `LICENSE`. prmap's runtime dependencies (tree-sitter and its seven
-grammars) are MIT as well. The map file loads its typefaces from Google Fonts;
-the page `prmap serve` shows loads nothing from the network.
+grammars) are MIT as well. The map file loads its typefaces from Google Fonts,
+also when `prmap serve`'s page shows it; the page itself loads nothing else from the network.
