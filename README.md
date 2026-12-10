@@ -19,6 +19,25 @@ Reads Python, JavaScript, TypeScript (including TSX/JSX), Go, Java, Rust and C#.
 Each has been run on real pull requests and its call links checked by hand
 (see "How accurate the lines are").
 
+## The quickest way to try it
+
+```bash
+git clone https://github.com/Rubix982/prmap.git
+cd prmap
+./start.sh
+```
+
+`start.sh` checks for git, Python 3.10 or newer and the [GitHub CLI](https://cli.github.com) (logged in
+with `gh auth login`), installs prmap into `.venv` the first time (about a minute), and opens a
+page in your browser. Paste a pull request link, or pick one of the PRs waiting for your review, and the
+map appears when it is ready. The first map of a repository takes longest, while prmap copies its
+history (a minute and a half for a mid-sized Rust project); after that a map takes seconds.
+
+The page runs prmap with your own GitHub login, so only your computer can open it: the server listens on
+127.0.0.1 and lets in only the browser that opened the link it printed. Maps are saved in
+`~/.cache/prmap/_maps`, which `prmap --clear-cache` deletes along with the copies of repositories.
+`start.sh` runs on macOS and Linux; on Windows, use WSL.
+
 ## Setup (once)
 
 You need Python 3.10 or newer and git. For PR links and PR numbers you also

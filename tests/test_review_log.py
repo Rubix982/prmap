@@ -1,14 +1,8 @@
 """The step-1 review log: lines go into the table, and the count says when the stop number is hit."""
 
-import importlib.util
-from pathlib import Path
-
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("review_log", ROOT / "scripts" / "review_log.py")
-review_log = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(review_log)
+from prmap import reviewlog as review_log
 
 
 def test_a_line_round_trips_with_a_pipe_in_the_note(tmp_path):
@@ -25,7 +19,7 @@ def test_a_line_round_trips_with_a_pipe_in_the_note(tmp_path):
 def test_the_same_pr_is_not_counted_twice(tmp_path):
     log = tmp_path / "log.md"
     review_log.add(log, "https://github.com/o/r/pull/1", False, False, "")
-    with pytest.raises(SystemExit):
+    with pytest.raises(review_log.AlreadyLogged):
         review_log.add(log, "https://github.com/o/r/pull/1", True, False, "")
     assert len(review_log.rows(log)) == 1
 

@@ -21,10 +21,15 @@ prmap                                   map the current branch against the defau
 prmap 123                               map PR #123 of the current repo (uses gh)
 prmap https://github.com/o/r/pull/123   map any GitHub PR (clones into ~/.cache/prmap if needed)
 prmap --base main --head my-branch      map any two refs in a local repo
+prmap serve                             a page on this computer: paste a PR link, get its map
 """
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["serve"]:
+        from .serve import main as serve
+        return serve(argv[1:])
     ap = argparse.ArgumentParser(
         prog="prmap",
         description="Draw an interactive map of the methods a pull request adds, changes or removes, "
