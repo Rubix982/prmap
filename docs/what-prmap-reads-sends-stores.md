@@ -29,8 +29,9 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
 
 ## Stores
 
-- **One HTML file** (`prmap-….html`, or the `-o` path), containing the code of every changed method and
-  of the lines that call them. Share it only with people who may see the repository.
+- **One HTML file** (`prmap-….html`, or the `-o` path), containing every changed file whole (smallest
+  first, up to about 1.5 MB of code; past that, 30 lines around each changed method) and the lines that
+  call the changed methods. Share it only with people who may see the repository.
 - **With `--json`,** the same analysis as a JSON file next to it.
 - **From the page:** each map and its JSON in `~/.cache/prmap/_maps` (or `--out-dir`), with an index of
   their titles. `prmap --clear-cache` deletes them too. With `--log`, one line per PR in the review log

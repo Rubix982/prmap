@@ -101,8 +101,8 @@ flowchart TB
 ```
 *Figure 1. Only prmap talks to GitHub; the page it writes holds the PR's code and loads nothing.*
 
-Because the page contains the code of every changed method, share it only
-with people who may see the repository.
+Because the page contains every changed file whole (up to about 1.5 MB of
+code), share it only with people who may see the repository.
 
 ## Use
 
@@ -148,6 +148,10 @@ a test (`tests/test_hostile_input.py`).
 - **What each method takes and returns** is on its box: `(cart, coupon, idempotency_key=None) → Order`.
   A changed signature shows its new parameters in green, dropped ones struck through, and a
   changed return type in amber. "Returns" is only there when the code declares it.
+- **The code around a change**: bars above and below a method's code show
+  ten more lines of its file, or all of it to the top or the end. Changed files
+  are carried whole, smallest first, up to about 1.5 MB of code; past that a
+  method keeps 30 lines on each side.
 - **Hover a box or a line** for a short note: a method's parameters, return type, old signature and
   callers; a line's caller, callee, the calling line itself and whether it still fits.
 - **Select a box** to see who calls it, with the calling line itself

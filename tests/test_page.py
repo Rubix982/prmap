@@ -146,12 +146,16 @@ setTimeout(() => {
     box.click();
     const rows = () => document.querySelectorAll(".panel .diff .row").length;
     out.rowsBefore = rows();
-    out.upLabel = document.querySelector(".panel .diff .more.up").textContent;
-    document.querySelector(".panel .diff .more.up").click();
+    out.upLabel = document.querySelector(".panel .diff .more.up .step").textContent;
+    document.querySelector(".panel .diff .more.up .step").click();
     out.rowsAfterUp = rows();
     out.firstLine = document.querySelector(".panel .diff .row .t").textContent;
-    document.querySelector(".panel .diff .more.down").click();
+    document.querySelector(".panel .diff .more.down .step").click();
     out.rowsAfterDown = rows();
+    const allDown = document.querySelector(".panel .diff .more.down .all");
+    if (!allDown.hidden) allDown.click();
+    out.downBarHidden = document.querySelector(".panel .diff .more.down").hidden;
+    out.lastLine = [...document.querySelectorAll(".panel .diff .row .t")].pop().textContent;
     box.click();
   } catch (e) { out.error = String(e); }
   setTimeout(() => {
@@ -244,10 +248,12 @@ def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model,
     assert out["lit"] == 1 and " calls " in out["edgeTip"]
     # Nothing is fetched from the network.
     assert out["webFonts"] == []
-    # The code around the change: ten lines more each way, the file's own lines in order.
+    # The code around the change, from the whole file: ten lines more each way, then all of it.
     cb = next(b for b in demo_model["boxes"] if b["qual"] == "OrderService.create_order")
-    up, down = min(10, len(cb["before"])), min(10, len(cb["after"]))
+    a, lines = cb["around"], demo_model["sources"][cb["around"]["src"]]["lines"]
+    up, down = min(10, a["start"] - 1), min(10, len(lines) - a["end"])
     assert out["upLabel"] == f"{up} line{'s' if up != 1 else ''} above"
     assert out["rowsAfterUp"] == out["rowsBefore"] + up
-    assert out["firstLine"].strip() == cb["before"][-up][3].strip()
+    assert out["firstLine"].strip() == lines[a["start"] - 1 - up].strip()
     assert out["rowsAfterDown"] == out["rowsAfterUp"] + down
+    assert out["downBarHidden"] and out["lastLine"].strip() == lines[-1].strip()

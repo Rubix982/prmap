@@ -27,7 +27,8 @@ SKIP_DIRS = {
 }
 MAX_FILE_BYTES = 400_000
 MAX_DIFF_ROWS = 400
-CONTEXT_LINES = 30  # lines of the file kept above and below each changed method, to read around it
+CONTEXT_LINES = 30  # around a method whose file is not carried whole (see FULL_FILES_BUDGET)
+FULL_FILES_BUDGET = 1_500_000  # bytes of code: changed files carried whole, smallest first, up to this
 MAX_CONTEXT_BOXES = 300  # outside callers drawn in total; the rest are listed in the side panel
 
 
@@ -99,6 +100,17 @@ def context_rows(d: Def, lines: list[str] | None, hl: dict | None, other: Def | 
     before.reverse()
     after = walk(d.end, other.end if other else None, 1)
     return before, after
+
+
+def matching_run(lines: list[str], other: list[str], start: int, other_start: int, step: int) -> int:
+    """How many lines, going out from a method's first (step -1) or last (step 1) line, read the same in
+    both versions of the file: within that run the other version's line numbers are known."""
+    k = 0
+    while True:
+        n, o = start + step * (k + 1), other_start + step * (k + 1)
+        if not (1 <= n <= len(lines) and 1 <= o <= len(other)) or lines[n - 1] != other[o - 1]:
+            return k
+        k += 1
 
 
 def diff_rows(old: Def | None, new: Def | None, hl_old: dict | None = None,
@@ -624,6 +636,23 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     def loc(d: Def) -> dict:
         return {"path": d.path, "line": d.start}
 
+    # Changed files carried whole, so the page can show all the code around a change: smallest first,
+    # within a budget. A method in a file left out gets CONTEXT_LINES above and below instead.
+    wanted = {}
+    for b in boxes.values():
+        if b.status == "deleted" and b.old is not None:
+            wanted[f"base:{b.old.path}"] = (lines_base.get(b.old.path), hl_base.get(b.old.path))
+        elif b.status in ("added", "modified"):
+            wanted[f"head:{b.d.path}"] = (lines_head.get(b.d.path), hl_head.get(b.d.path))
+    sources: dict[str, dict] = {}
+    budget = FULL_FILES_BUDGET
+    for key, (lines, hl) in sorted(wanted.items(), key=lambda kv: sum(len(x) + 1 for x in kv[1][0] or [])):
+        size = sum(len(x) + 1 for x in lines or [])
+        if not lines or size > budget:
+            continue
+        budget -= size
+        sources[key] = {"lines": lines, "spans": [(hl or {}).get(i + 1) or [] for i in range(len(lines))]}
+
     out_boxes = []
     for b in boxes.values():
         d = b.d
@@ -634,14 +663,25 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             rows, plus, minus = diff_rows(old_d, new_d,
                                           hl_base.get(old_d.path) if old_d else None,
                                           hl_head.get(new_d.path) if new_d else None)
-            if new_d is not None:
-                around = context_rows(new_d, lines_head.get(new_d.path), hl_head.get(new_d.path),
-                                      old_d, lines_base.get(old_d.path) if old_d else None, new_side=True)
+            key = f"head:{new_d.path}" if new_d is not None else f"base:{old_d.path}"
+            if key in sources:
+                d0 = new_d or old_d
+                where = {"src": key, "start": d0.start, "end": d0.end, "new_side": new_d is not None}
+                old_lines = lines_base.get(old_d.path) if old_d is not None else None
+                if new_d is not None and old_lines:
+                    head_lines = lines_head[new_d.path]
+                    where.update(other_start=old_d.start, other_end=old_d.end,
+                                 match_above=matching_run(head_lines, old_lines, new_d.start, old_d.start, -1),
+                                 match_below=matching_run(head_lines, old_lines, new_d.end, old_d.end, 1))
+                around = ([], [], where)
+            elif new_d is not None:
+                around = (*context_rows(new_d, lines_head.get(new_d.path), hl_head.get(new_d.path),
+                                        old_d, lines_base.get(old_d.path) if old_d else None, new_side=True), None)
             else:
-                around = context_rows(old_d, lines_base.get(old_d.path), hl_base.get(old_d.path),
-                                      None, None, new_side=False)
+                around = (*context_rows(old_d, lines_base.get(old_d.path), hl_base.get(old_d.path),
+                                        None, None, new_side=False), None)
         else:
-            around = ([], [])
+            around = ([], [], None)
         sig_changed = bool(b.status == "modified" and b.old is not None and
                            re.sub(r"\s+", "", _params(b.old)) != re.sub(r"\s+", "", _params(d)))
         callers = []
@@ -677,7 +717,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "sig": d.signature, "old_sig": b.old.signature if sig_changed and b.old else None,
             "sig_changed": sig_changed, "note": b.note, "plus": plus, "minus": minus,
             "test": is_test_path(d.path), "component": b.component, "diff": rows,
-            "before": around[0], "after": around[1],
+            "before": around[0], "after": around[1], "around": around[2],
             "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
             "lost_calls": b.lost,
             "base_side": b.status == "deleted",
@@ -774,6 +814,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         "boxes": out_boxes,
         "edges": edges,
         "hints": hints,
+        "sources": sources,
         "off_map": off_map,
         "partly_read": {"changed": sorted(set(partly_read) & {c.path for c in changes}),
                         "total": len(partly_read)},

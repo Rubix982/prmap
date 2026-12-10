@@ -139,6 +139,7 @@ const app = {
 
   hideMap() {
     const frame = $("map");
+    frame.onload = null;  // emptying the frame fires "load"; it must not show the old map again
     frame.classList.remove("shown");
     frame.hidden = true;
     frame.removeAttribute("src");

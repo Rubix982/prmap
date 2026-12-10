@@ -1,6 +1,6 @@
 """What prmap reports for the demo PR, which plants one example of each case it should catch."""
 
-from conftest import box
+from conftest import box, make_repo
 
 
 def test_counts(demo_model):
@@ -86,14 +86,31 @@ def test_a_caller_left_behind_by_a_new_required_parameter(demo_model):
     assert any(h["box"] == b["id"] and h["level"] == "danger" for h in demo_model["hints"])
 
 
-def test_the_code_around_a_change_is_kept_and_numbered(demo_model):
+def test_changed_files_are_carried_whole_with_each_methods_place_in_them(demo_model):
     b = box(demo_model, "OrderService.create_order")
-    # Above: the class line, numbered in both versions while they still match.
-    assert b["before"][-1][:4] == ["x", 7, 6, "class OrderService:"]
-    assert all(r[0] == "x" and r[2] is not None for r in b["before"] + b["after"])
-    assert 0 < len(b["before"]) <= 30 and 0 < len(b["after"]) <= 30
-    # Below: the next method follows, numbered in both versions.
-    assert any(r[3].strip().startswith("def cancel_order") and r[1] and r[2] for r in b["after"])
-    # A removed method shows the old file around it, numbered on the old side only.
+    a = b["around"]
+    src = demo_model["sources"][a["src"]]
+    assert a["src"] == "head:shop/services/orders.py" and a["new_side"]
+    assert src["lines"][a["start"] - 1].strip().startswith("def create_order")
+    assert src["lines"][a["start"] - 2].strip() == "class OrderService:"
+    assert len(src["spans"]) == len(src["lines"])
+    # The old version reads the same for a while around the method: those lines keep both numbers.
+    assert a["other_start"] == 8 and a["match_above"] >= 1 and a["match_below"] >= 1
+    assert b["before"] == [] and b["after"] == []  # carried whole, so no windows
+    # A removed method is shown in the old file.
     gone = box(demo_model, "legacy_lookup", "deleted")
-    assert all(r[1] is not None and r[2] is None for r in gone["before"] + gone["after"])
+    assert gone["around"]["src"].startswith("base:") and not gone["around"]["new_side"]
+
+
+def test_files_past_the_budget_fall_back_to_thirty_lines(tmp_path, monkeypatch):
+    from prmap import analyze as an
+    monkeypatch.setattr(an, "FULL_FILES_BUDGET", 0)
+    body = "".join(f"x{i} = {i}\n" for i in range(60))
+    repo = make_repo(tmp_path / "r", {"a.py": body + "def f():\n    return 1\n" + body},
+                     {"a.py": body + "def f():\n    return 2\n" + body})
+    m = an.analyze(repo, "main", "feature", {"title": "t", "pr": None, "url": None, "author": None, "slug": None,
+                                             "base_label": "main", "head_label": "feature", "repo_name": "r"})
+    f = box(m, "f")
+    assert m["sources"] == {} and f["around"] is None
+    assert len(f["before"]) == 30 and len(f["after"]) == 30
+    assert f["before"][-1][1:4] == [60, 60, "x59 = 59"]

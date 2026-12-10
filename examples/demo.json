@@ -8,10 +8,10 @@
   "base_label": "main",
   "head_label": "rate-limit-checkout",
   "repo_name": "demo-shop",
-  "base_sha": "0defd91211678b89129467d27b7745466ea39bdd",
-  "head_sha": "6bc8faeae7efae9b89dce8e4606060c83799bcd0",
+  "base_sha": "3875c33b58ceb886d119fb6029275caad8837239",
+  "head_sha": "3c7bc5010708e53681e7f06ab5256a61f62ef839",
   "blob_base": null,
-  "generated": "2026-12-10 21:15"
+  "generated": "2026-12-10 21:23"
  },
  "summary": {
   "added": 6,
@@ -417,324 +417,18 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.services.orders import OrderService",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       26,
-       32,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "from shop.services.limits import RateLimiter",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       26,
-       32,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     3,
-     "from shop.db.models import Cart",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       20,
-       26,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     4,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     5,
-     "LIMITER = RateLimiter(per_minute=10, burst=3)",
-     [
-      [
-       10,
-       21,
-       "fn"
-      ],
-      [
-       33,
-       35,
-       "nu"
-      ],
-      [
-       43,
-       44,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     8,
-     "def get_cart(request):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       12,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "    cart = Cart.load(request.user_id)",
-     [
-      [
-       16,
-       20,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "    return cart.to_dict()",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       16,
-       23,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     12,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     13,
-     "def add_item(request, sku, qty=1):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       12,
-       "fn"
-      ],
-      [
-       31,
-       32,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     14,
-     "    cart = Cart.load(request.user_id)",
-     [
-      [
-       16,
-       20,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "    cart.add_line(sku, qty)",
-     [
-      [
-       9,
-       17,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "    cart.save()",
-     [
-      [
-       9,
-       13,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     17,
-     "    return cart.to_dict()",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       16,
-       23,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     18,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     19,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     20,
-     "def _client_key(request):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       15,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     21,
-     "    return request.headers.get(\"X-Client-Id\") or request.remote_addr",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       27,
-       30,
-       "fn"
-      ],
-      [
-       31,
-       44,
-       "st"
-      ],
-      [
-       46,
-       48,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     15,
-     22,
-     "",
-     []
-    ],
-    [
-     "x",
-     16,
-     23,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:shop/api/routes.py",
+    "start": 24,
+    "end": 30,
+    "new_side": true,
+    "other_start": 17,
+    "other_end": 21,
+    "match_above": 2,
+    "match_below": 0
+   },
    "callers": [],
    "caller_total": 0,
    "callees": [
@@ -905,384 +599,18 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     1,
-     1,
-     "class Order:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       11,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     2,
-     2,
-     "    def __init__(self, user_id, total):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       16,
-       "fn"
-      ],
-      [
-       17,
-       21,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     3,
-     3,
-     "        self.user_id = user_id",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     4,
-     4,
-     "        self.total = total",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     5,
-     5,
-     "        self.status = \"open\"",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ],
-      [
-       22,
-       28,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     6,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     7,
-     7,
-     "    def save(self):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       12,
-       "fn"
-      ],
-      [
-       13,
-       17,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     8,
-     8,
-     "        pass",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     9,
-     9,
-     "",
-     []
-    ],
-    [
-     "x",
-     10,
-     10,
-     "    def to_dict(self):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       15,
-       "fn"
-      ],
-      [
-       16,
-       20,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     11,
-     11,
-     "        return {\"user\": self.user_id, \"total\": self.total, \"status\": self.status}",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ],
-      [
-       16,
-       22,
-       "st"
-      ],
-      [
-       24,
-       28,
-       "kw"
-      ],
-      [
-       38,
-       45,
-       "st"
-      ],
-      [
-       47,
-       51,
-       "kw"
-      ],
-      [
-       59,
-       67,
-       "st"
-      ],
-      [
-       69,
-       73,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     12,
-     12,
-     "",
-     []
-    ],
-    [
-     "x",
-     13,
-     13,
-     "",
-     []
-    ],
-    [
-     "x",
-     14,
-     14,
-     "class Cart:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       10,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     15,
-     15,
-     "    @classmethod",
-     []
-    ],
-    [
-     "x",
-     16,
-     16,
-     "    def load(cls, user_id):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       12,
-       "fn"
-      ],
-      [
-       13,
-       16,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     17,
-     17,
-     "        return cls()",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ],
-      [
-       15,
-       18,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     18,
-     18,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     21,
-     21,
-     "",
-     []
-    ],
-    [
-     "x",
-     22,
-     22,
-     "    def save(self):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       12,
-       "fn"
-      ],
-      [
-       13,
-       17,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     23,
-     23,
-     "        pass",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     24,
-     24,
-     "",
-     []
-    ],
-    [
-     "x",
-     25,
-     25,
-     "    def to_dict(self):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       15,
-       "fn"
-      ],
-      [
-       16,
-       20,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     26,
-     26,
-     "        return {}",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/db/models.py",
+    "start": 19,
+    "end": 20,
+    "new_side": true,
+    "other_start": 19,
+    "other_end": 20,
+    "match_above": 18,
+    "match_below": 6
+   },
    "callers": [
     {
      "id": "b20",
@@ -1528,269 +856,18 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.db.models import Order",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       20,
-       26,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "from shop.db.queries import find_order, find_by_idempotency_key",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       21,
-       27,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     3,
-     "from shop.services.pricing import apply_discount, tax_for, round_cents",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       27,
-       33,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     5,
-     4,
-     "",
-     []
-    ],
-    [
-     "x",
-     6,
-     5,
-     "",
-     []
-    ],
-    [
-     "x",
-     7,
-     6,
-     "class OrderService:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       18,
-       "fn"
-      ]
-     ]
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     14,
-     18,
-     "",
-     []
-    ],
-    [
-     "x",
-     15,
-     19,
-     "    def cancel_order(self, order_id, reason):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       20,
-       "fn"
-      ],
-      [
-       21,
-       25,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     16,
-     20,
-     "        order = find_order(order_id)",
-     [
-      [
-       16,
-       26,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     17,
-     21,
-     "        order.status = \"cancelled\"",
-     [
-      [
-       23,
-       34,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     18,
-     22,
-     "        order.save()",
-     [
-      [
-       14,
-       18,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     19,
-     23,
-     "        return order",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     20,
-     24,
-     "",
-     []
-    ],
-    [
-     "x",
-     21,
-     25,
-     "    def _total(self, cart):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       14,
-       "fn"
-      ],
-      [
-       15,
-       19,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     26,
-     "        lines = [line for line in cart.lines if line.qty > 0]",
-     [
-      [
-       22,
-       25,
-       "kw"
-      ],
-      [
-       31,
-       33,
-       "kw"
-      ],
-      [
-       45,
-       47,
-       "kw"
-      ],
-      [
-       59,
-       60,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     27,
-     "        return round_cents(sum(line.price * line.qty for line in lines))",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ],
-      [
-       15,
-       26,
-       "fn"
-      ],
-      [
-       27,
-       30,
-       "fn"
-      ],
-      [
-       53,
-       56,
-       "kw"
-      ],
-      [
-       62,
-       64,
-       "kw"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/services/orders.py",
+    "start": 7,
+    "end": 17,
+    "new_side": true,
+    "other_start": 8,
+    "other_end": 13,
+    "match_above": 3,
+    "match_below": 8
+   },
    "callers": [
     {
      "id": "b18",
@@ -2073,346 +1150,18 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.db.models import Order",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       20,
-       26,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "from shop.db.queries import find_order, find_by_idempotency_key",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       21,
-       27,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     3,
-     "from shop.services.pricing import apply_discount, tax_for, round_cents",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       27,
-       33,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     4,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     5,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     6,
-     "class OrderService:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       18,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     7,
-     "    def create_order(self, cart, coupon, idempotency_key=None):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       20,
-       "fn"
-      ],
-      [
-       21,
-       25,
-       "kw"
-      ],
-      [
-       57,
-       61,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     8,
-     "        if idempotency_key:",
-     [
-      [
-       8,
-       10,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "            existing = find_by_idempotency_key(idempotency_key)",
-     [
-      [
-       23,
-       46,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "            if existing:",
-     [
-      [
-       12,
-       14,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "                return existing",
-     [
-      [
-       16,
-       22,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     12,
-     "        subtotal = self._total(cart)",
-     [
-      [
-       19,
-       23,
-       "kw"
-      ],
-      [
-       24,
-       30,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     13,
-     "        subtotal = apply_discount(subtotal, coupon)",
-     [
-      [
-       19,
-       33,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     14,
-     "        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
-     [
-      [
-       16,
-       21,
-       "fn"
-      ],
-      [
-       47,
-       54,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "        order.idempotency_key = idempotency_key",
-     []
-    ],
-    [
-     "x",
-     12,
-     16,
-     "        order.save()",
-     [
-      [
-       14,
-       18,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     13,
-     17,
-     "        return order",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     14,
-     18,
-     "",
-     []
-    ],
-    [
-     "x",
-     15,
-     19,
-     "    def cancel_order(self, order_id, reason):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       20,
-       "fn"
-      ],
-      [
-       21,
-       25,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     16,
-     20,
-     "        order = find_order(order_id)",
-     [
-      [
-       16,
-       26,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     17,
-     21,
-     "        order.status = \"cancelled\"",
-     [
-      [
-       23,
-       34,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     18,
-     22,
-     "        order.save()",
-     [
-      [
-       14,
-       18,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     19,
-     23,
-     "        return order",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     20,
-     24,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:shop/services/orders.py",
+    "start": 25,
+    "end": 27,
+    "new_side": true,
+    "other_start": 21,
+    "other_end": 22,
+    "match_above": 9,
+    "match_below": 0
+   },
    "callers": [
     {
      "id": "b2",
@@ -2607,170 +1356,18 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "RATES = {\"US\": 0.07, \"EU\": 0.2}",
-     [
-      [
-       9,
-       13,
-       "st"
-      ],
-      [
-       15,
-       19,
-       "nu"
-      ],
-      [
-       21,
-       25,
-       "st"
-      ],
-      [
-       27,
-       30,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "def round_cents(amount):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       15,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    return round(amount, 2)",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       11,
-       16,
-       "fn"
-      ],
-      [
-       25,
-       26,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     2,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     3,
-     7,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     8,
-     12,
-     "",
-     []
-    ],
-    [
-     "x",
-     9,
-     13,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     14,
-     "def tax_for(amount, region):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       11,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "    rate = RATES.get(region, 0.0)",
-     [
-      [
-       17,
-       20,
-       "fn"
-      ],
-      [
-       29,
-       32,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "    return amount * rate",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/services/pricing.py",
+    "start": 8,
+    "end": 11,
+    "new_side": true,
+    "other_start": 4,
+    "other_end": 7,
+    "match_above": 2,
+    "match_below": 2
+   },
    "callers": [
     {
      "id": "b2",
@@ -2887,94 +1484,18 @@
      []
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "import { formatPrice } from \"./format\";",
-     [
-      [
-       0,
-       6,
-       "kw"
-      ],
-      [
-       23,
-       27,
-       "kw"
-      ],
-      [
-       28,
-       38,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "function LineItem({ line }: { line: Line }) {",
-     [
-      [
-       0,
-       8,
-       "kw"
-      ],
-      [
-       9,
-       17,
-       "fn"
-      ],
-      [
-       36,
-       40,
-       "ty"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     4,
-     "  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;",
-     [
-      [
-       2,
-       8,
-       "kw"
-      ],
-      [
-       26,
-       37,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "}",
-     []
-    ],
-    [
-     "x",
-     2,
-     6,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:web/CartView.tsx",
+    "start": 7,
+    "end": 15,
+    "new_side": true,
+    "other_start": 3,
+    "other_end": 11,
+    "match_above": 1,
+    "match_below": 0
+   },
    "callers": [],
    "caller_total": 0,
    "callees": [
@@ -3177,6 +1698,16 @@
    ],
    "before": [],
    "after": [],
+   "around": {
+    "src": "head:web/format.ts",
+    "start": 1,
+    "end": 4,
+    "new_side": true,
+    "other_start": 1,
+    "other_end": 3,
+    "match_above": 0,
+    "match_below": 0
+   },
    "callers": [
     {
      "id": "b16",
@@ -3218,221 +1749,18 @@
    "test": false,
    "component": "shop/services",
    "diff": [],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "RATES = {\"US\": 0.07, \"EU\": 0.2}",
-     [
-      [
-       9,
-       13,
-       "st"
-      ],
-      [
-       15,
-       19,
-       "nu"
-      ],
-      [
-       21,
-       25,
-       "st"
-      ],
-      [
-       27,
-       30,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     3,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     4,
-     7,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     8,
-     "def apply_discount(amount, coupon):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       18,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "    if coupon is None or coupon.expired:",
-     [
-      [
-       4,
-       6,
-       "kw"
-      ],
-      [
-       14,
-       16,
-       "kw"
-      ],
-      [
-       17,
-       21,
-       "nu"
-      ],
-      [
-       22,
-       24,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "        return amount",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "    return max(0, amount * (1 - coupon.percent / 100))",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       11,
-       14,
-       "fn"
-      ],
-      [
-       15,
-       16,
-       "nu"
-      ],
-      [
-       28,
-       29,
-       "nu"
-      ],
-      [
-       49,
-       52,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     12,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     13,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     14,
-     "def tax_for(amount, region):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       11,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "    rate = RATES.get(region, 0.0)",
-     [
-      [
-       17,
-       20,
-       "fn"
-      ],
-      [
-       29,
-       32,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "    return amount * rate",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/services/pricing.py",
+    "start": 4,
+    "end": 5,
+    "new_side": true,
+    "other_start": 1,
+    "other_end": 2,
+    "match_above": 0,
+    "match_below": 2
+   },
    "callers": [
     {
      "id": "b3",
@@ -3556,212 +1884,18 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "RATES = {\"US\": 0.07, \"EU\": 0.2}",
-     [
-      [
-       9,
-       13,
-       "st"
-      ],
-      [
-       15,
-       19,
-       "nu"
-      ],
-      [
-       21,
-       25,
-       "st"
-      ],
-      [
-       27,
-       30,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "def round_cents(amount):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       15,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    return round(amount, 2)",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       11,
-       16,
-       "fn"
-      ],
-      [
-       25,
-       26,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     8,
-     "def apply_discount(amount, coupon):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       18,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "    if coupon is None or coupon.expired:",
-     [
-      [
-       4,
-       6,
-       "kw"
-      ],
-      [
-       14,
-       16,
-       "kw"
-      ],
-      [
-       17,
-       21,
-       "nu"
-      ],
-      [
-       22,
-       24,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "        return amount",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "    return max(0, amount * (1 - coupon.percent / 100))",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       11,
-       14,
-       "fn"
-      ],
-      [
-       15,
-       16,
-       "nu"
-      ],
-      [
-       28,
-       29,
-       "nu"
-      ],
-      [
-       49,
-       52,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     8,
-     12,
-     "",
-     []
-    ],
-    [
-     "x",
-     9,
-     13,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:shop/services/pricing.py",
+    "start": 14,
+    "end": 16,
+    "new_side": true,
+    "other_start": 10,
+    "other_end": 12,
+    "match_above": 2,
+    "match_below": 0
+   },
    "callers": [
     {
      "id": "b2",
@@ -3850,425 +1984,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.services.orders import OrderService",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       26,
-       32,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "from shop.services.limits import RateLimiter",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       26,
-       32,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     3,
-     "from shop.db.models import Cart",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       20,
-       26,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     4,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     5,
-     "LIMITER = RateLimiter(per_minute=10, burst=3)",
-     [
-      [
-       10,
-       21,
-       "fn"
-      ],
-      [
-       33,
-       35,
-       "nu"
-      ],
-      [
-       43,
-       44,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     8,
-     "def get_cart(request):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       12,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "    cart = Cart.load(request.user_id)",
-     [
-      [
-       16,
-       20,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "    return cart.to_dict()",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       16,
-       23,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     12,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     13,
-     "def add_item(request, sku, qty=1):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       12,
-       "fn"
-      ],
-      [
-       31,
-       32,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     14,
-     "    cart = Cart.load(request.user_id)",
-     [
-      [
-       16,
-       20,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "    cart.add_line(sku, qty)",
-     [
-      [
-       9,
-       17,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "    cart.save()",
-     [
-      [
-       9,
-       13,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     17,
-     "    return cart.to_dict()",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       16,
-       23,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     18,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     19,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     null,
-     22,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     23,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     24,
-     "def checkout(request):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       12,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     25,
-     "    if not LIMITER.allow(_client_key(request)):",
-     [
-      [
-       4,
-       6,
-       "kw"
-      ],
-      [
-       7,
-       10,
-       "kw"
-      ],
-      [
-       19,
-       24,
-       "fn"
-      ],
-      [
-       25,
-       36,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     26,
-     "        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ],
-      [
-       16,
-       23,
-       "st"
-      ],
-      [
-       25,
-       68,
-       "st"
-      ],
-      [
-       71,
-       74,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     27,
-     "    cart = Cart.load(request.user_id)",
-     [
-      [
-       16,
-       20,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     28,
-     "    service = OrderService()",
-     [
-      [
-       14,
-       26,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     29,
-     "    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
-     [
-      [
-       20,
-       32,
-       "fn"
-      ],
-      [
-       87,
-       90,
-       "fn"
-      ],
-      [
-       91,
-       108,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     30,
-     "    return {\"order\": order.to_dict()}",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       12,
-       19,
-       "st"
-      ],
-      [
-       27,
-       34,
-       "fn"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/api/routes.py",
+    "start": 20,
+    "end": 21,
+    "new_side": true
+   },
    "callers": [
     {
      "id": "b0",
@@ -4347,101 +2070,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.db.models import Order",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       20,
-       26,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "def find_order(order_id):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       14,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    return Order(None, 0)",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       11,
-       16,
-       "fn"
-      ],
-      [
-       17,
-       21,
-       "nu"
-      ],
-      [
-       23,
-       24,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:shop/db/queries.py",
+    "start": 8,
+    "end": 9,
+    "new_side": true
+   },
    "callers": [
     {
      "id": "b2",
@@ -4551,297 +2187,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "import time",
-     [
-      [
-       0,
-       6,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "class RateLimiter:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       17,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    \"\"\"Token bucket per client key.\"\"\"",
-     [
-      [
-       4,
-       38,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     null,
-     11,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     12,
-     "    def allow(self, key):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       13,
-       "fn"
-      ],
-      [
-       14,
-       18,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     13,
-     "        tokens, last = self._refill(key)",
-     [
-      [
-       23,
-       27,
-       "kw"
-      ],
-      [
-       28,
-       35,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     14,
-     "        if tokens < 1:",
-     [
-      [
-       8,
-       10,
-       "kw"
-      ],
-      [
-       20,
-       21,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "            return False",
-     [
-      [
-       12,
-       18,
-       "kw"
-      ],
-      [
-       19,
-       24,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "        self.buckets[key] = (tokens - 1, last)",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ],
-      [
-       38,
-       39,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     17,
-     "        return True",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ],
-      [
-       15,
-       19,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     18,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     19,
-     "    def _refill(self, key):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       15,
-       "fn"
-      ],
-      [
-       16,
-       20,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     20,
-     "        now = time.monotonic()",
-     [
-      [
-       19,
-       28,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     21,
-     "        tokens, last = self.buckets.get(key, (self.burst, now))",
-     [
-      [
-       23,
-       27,
-       "kw"
-      ],
-      [
-       36,
-       39,
-       "fn"
-      ],
-      [
-       46,
-       50,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     22,
-     "        tokens = min(self.burst, tokens + (now - last) * self.rate)",
-     [
-      [
-       17,
-       20,
-       "fn"
-      ],
-      [
-       21,
-       25,
-       "kw"
-      ],
-      [
-       57,
-       61,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     23,
-     "        return tokens, now",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/services/limits.py",
+    "start": 7,
+    "end": 10,
+    "new_side": true
+   },
    "callers": [
     {
      "id": "b21",
@@ -5011,251 +2364,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "import time",
-     [
-      [
-       0,
-       6,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "class RateLimiter:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       17,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    \"\"\"Token bucket per client key.\"\"\"",
-     [
-      [
-       4,
-       38,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "    def __init__(self, per_minute, burst):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       16,
-       "fn"
-      ],
-      [
-       17,
-       21,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     8,
-     "        self.rate = per_minute / 60.0",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ],
-      [
-       33,
-       37,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "        self.burst = burst",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "        self.buckets = {}",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     null,
-     18,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     19,
-     "    def _refill(self, key):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       15,
-       "fn"
-      ],
-      [
-       16,
-       20,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     20,
-     "        now = time.monotonic()",
-     [
-      [
-       19,
-       28,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     21,
-     "        tokens, last = self.buckets.get(key, (self.burst, now))",
-     [
-      [
-       23,
-       27,
-       "kw"
-      ],
-      [
-       36,
-       39,
-       "fn"
-      ],
-      [
-       46,
-       50,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     22,
-     "        tokens = min(self.burst, tokens + (now - last) * self.rate)",
-     [
-      [
-       17,
-       20,
-       "fn"
-      ],
-      [
-       21,
-       25,
-       "kw"
-      ],
-      [
-       57,
-       61,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     23,
-     "        return tokens, now",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:shop/services/limits.py",
+    "start": 12,
+    "end": 17,
+    "new_side": true
+   },
    "callers": [
     {
      "id": "b0",
@@ -5421,268 +2537,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "import time",
-     [
-      [
-       0,
-       6,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "class RateLimiter:",
-     [
-      [
-       0,
-       5,
-       "kw"
-      ],
-      [
-       6,
-       17,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    \"\"\"Token bucket per client key.\"\"\"",
-     [
-      [
-       4,
-       38,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "    def __init__(self, per_minute, burst):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       16,
-       "fn"
-      ],
-      [
-       17,
-       21,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     8,
-     "        self.rate = per_minute / 60.0",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ],
-      [
-       33,
-       37,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "        self.burst = burst",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     10,
-     "        self.buckets = {}",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     12,
-     "    def allow(self, key):",
-     [
-      [
-       4,
-       7,
-       "kw"
-      ],
-      [
-       8,
-       13,
-       "fn"
-      ],
-      [
-       14,
-       18,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     13,
-     "        tokens, last = self._refill(key)",
-     [
-      [
-       23,
-       27,
-       "kw"
-      ],
-      [
-       28,
-       35,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     14,
-     "        if tokens < 1:",
-     [
-      [
-       8,
-       10,
-       "kw"
-      ],
-      [
-       20,
-       21,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     15,
-     "            return False",
-     [
-      [
-       12,
-       18,
-       "kw"
-      ],
-      [
-       19,
-       24,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "        self.buckets[key] = (tokens - 1, last)",
-     [
-      [
-       8,
-       12,
-       "kw"
-      ],
-      [
-       38,
-       39,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     17,
-     "        return True",
-     [
-      [
-       8,
-       14,
-       "kw"
-      ],
-      [
-       15,
-       19,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     18,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:shop/services/limits.py",
+    "start": 19,
+    "end": 23,
+    "new_side": true
+   },
    "callers": [
     {
      "id": "b12",
@@ -5832,41 +2694,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.services.limits import RateLimiter",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       26,
-       32,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "head:tests/test_limits.py",
+    "start": 4,
+    "end": 7,
+    "new_side": true
+   },
    "callers": [],
    "caller_total": 0,
    "callees": [
@@ -6013,188 +2848,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "from shop.services.orders import OrderService",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       26,
-       32,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     3,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     4,
-     "def test_create_order(cart):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       21,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     5,
-     "    order = OrderService().create_order(cart, None)",
-     [
-      [
-       12,
-       24,
-       "fn"
-      ],
-      [
-       27,
-       39,
-       "fn"
-      ],
-      [
-       46,
-       50,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     6,
-     "    assert order.total > 0",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       25,
-       26,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     7,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     8,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     null,
-     13,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     14,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     15,
-     "def test_cancel(order_id):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       15,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     16,
-     "    order = OrderService().cancel_order(order_id, reason=\"test\")",
-     [
-      [
-       12,
-       24,
-       "fn"
-      ],
-      [
-       27,
-       39,
-       "fn"
-      ],
-      [
-       57,
-       63,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     17,
-     "    assert order.status == \"cancelled\"",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       27,
-       38,
-       "st"
-      ]
-     ]
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:tests/test_orders.py",
+    "start": 9,
+    "end": 12,
+    "new_side": true
+   },
    "callers": [],
    "caller_total": 0,
    "callees": [
@@ -6284,143 +2945,14 @@
      []
     ]
    ],
-   "before": [
-    [
-     "x",
-     null,
-     1,
-     "import { formatPrice } from \"./format\";",
-     [
-      [
-       0,
-       6,
-       "kw"
-      ],
-      [
-       23,
-       27,
-       "kw"
-      ],
-      [
-       28,
-       38,
-       "st"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     2,
-     "",
-     []
-    ]
-   ],
-   "after": [
-    [
-     "x",
-     null,
-     6,
-     "",
-     []
-    ],
-    [
-     "x",
-     null,
-     7,
-     "export function CartView({ cart }: { cart: Cart }) {",
-     [
-      [
-       0,
-       6,
-       "kw"
-      ],
-      [
-       7,
-       15,
-       "kw"
-      ],
-      [
-       16,
-       24,
-       "fn"
-      ],
-      [
-       43,
-       47,
-       "ty"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     8,
-     "  return (",
-     [
-      [
-       2,
-       8,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     9,
-     "    <ul>",
-     []
-    ],
-    [
-     "x",
-     null,
-     10,
-     "      {cart.lines.map((l) => (",
-     [
-      [
-       18,
-       21,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     null,
-     11,
-     "        <LineItem key={l.sku} line={l} />",
-     []
-    ],
-    [
-     "x",
-     null,
-     12,
-     "      ))}",
-     []
-    ],
-    [
-     "x",
-     null,
-     13,
-     "    </ul>",
-     []
-    ],
-    [
-     "x",
-     null,
-     14,
-     "  );",
-     []
-    ],
-    [
-     "x",
-     null,
-     15,
-     "}",
-     []
-    ]
-   ],
+   "before": [],
+   "after": [],
+   "around": {
+    "src": "head:web/CartView.tsx",
+    "start": 3,
+    "end": 5,
+    "new_side": true
+   },
    "callers": [
     {
      "id": "b5",
@@ -6546,101 +3078,14 @@
      ]
     ]
    ],
-   "before": [
-    [
-     "x",
-     1,
-     null,
-     "from shop.db.models import Order",
-     [
-      [
-       0,
-       4,
-       "kw"
-      ],
-      [
-       20,
-       26,
-       "kw"
-      ]
-     ]
-    ],
-    [
-     "x",
-     2,
-     null,
-     "",
-     []
-    ],
-    [
-     "x",
-     3,
-     null,
-     "",
-     []
-    ],
-    [
-     "x",
-     4,
-     null,
-     "def find_order(order_id):",
-     [
-      [
-       0,
-       3,
-       "kw"
-      ],
-      [
-       4,
-       14,
-       "fn"
-      ]
-     ]
-    ],
-    [
-     "x",
-     5,
-     null,
-     "    return Order(None, 0)",
-     [
-      [
-       4,
-       10,
-       "kw"
-      ],
-      [
-       11,
-       16,
-       "fn"
-      ],
-      [
-       17,
-       21,
-       "nu"
-      ],
-      [
-       23,
-       24,
-       "nu"
-      ]
-     ]
-    ],
-    [
-     "x",
-     6,
-     null,
-     "",
-     []
-    ],
-    [
-     "x",
-     7,
-     null,
-     "",
-     []
-    ]
-   ],
+   "before": [],
    "after": [],
+   "around": {
+    "src": "base:shop/db/queries.py",
+    "start": 8,
+    "end": 10,
+    "new_side": false
+   },
    "callers": [
     {
      "id": "b22",
@@ -6684,6 +3129,7 @@
    "diff": [],
    "before": [],
    "after": [],
+   "around": null,
    "callers": [],
    "caller_total": 0,
    "callees": [],
@@ -6712,6 +3158,7 @@
    "diff": [],
    "before": [],
    "after": [],
+   "around": null,
    "callers": [],
    "caller_total": 0,
    "callees": [],
@@ -6740,6 +3187,7 @@
    "diff": [],
    "before": [],
    "after": [],
+   "around": null,
    "callers": [],
    "caller_total": 0,
    "callees": [],
@@ -6768,6 +3216,7 @@
    "diff": [],
    "before": [],
    "after": [],
+   "around": null,
    "callers": [],
    "caller_total": 0,
    "callees": [],
@@ -6796,6 +3245,7 @@
    "diff": [],
    "before": [],
    "after": [],
+   "around": null,
    "callers": [],
    "caller_total": 0,
    "callees": [],
@@ -6824,6 +3274,7 @@
    "diff": [],
    "before": [],
    "after": [],
+   "around": null,
    "callers": [],
    "caller_total": 0,
    "callees": [],
@@ -6970,6 +3421,2032 @@
    "text": "OrderService.create_order changed its signature; its 2 callers outside this PR still fit it"
   }
  ],
+ "sources": {
+  "head:shop/db/queries.py": {
+   "lines": [
+    "from shop.db.models import Order",
+    "",
+    "",
+    "def find_order(order_id):",
+    "    return Order(None, 0)",
+    "",
+    "",
+    "def find_by_idempotency_key(key):",
+    "    return None"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      20,
+      26,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      14,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      11,
+      16,
+      "fn"
+     ],
+     [
+      17,
+      21,
+      "nu"
+     ],
+     [
+      23,
+      24,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      27,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      11,
+      15,
+      "nu"
+     ]
+    ]
+   ]
+  },
+  "head:web/format.ts": {
+   "lines": [
+    "export function formatPrice(amount: number, currency = \"USD\"): string {",
+    "  const symbol = currency === \"EUR\" ? \"\u20ac\" : \"$\";",
+    "  return symbol + amount.toFixed(2);",
+    "}"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      6,
+      "kw"
+     ],
+     [
+      7,
+      15,
+      "kw"
+     ],
+     [
+      16,
+      27,
+      "fn"
+     ],
+     [
+      36,
+      42,
+      "nu"
+     ],
+     [
+      55,
+      60,
+      "st"
+     ],
+     [
+      63,
+      69,
+      "st"
+     ]
+    ],
+    [
+     [
+      2,
+      7,
+      "kw"
+     ],
+     [
+      30,
+      35,
+      "st"
+     ],
+     [
+      38,
+      41,
+      "st"
+     ],
+     [
+      44,
+      47,
+      "st"
+     ]
+    ],
+    [
+     [
+      2,
+      8,
+      "kw"
+     ],
+     [
+      25,
+      32,
+      "fn"
+     ],
+     [
+      33,
+      34,
+      "nu"
+     ]
+    ],
+    []
+   ]
+  },
+  "base:shop/db/queries.py": {
+   "lines": [
+    "from shop.db.models import Order",
+    "",
+    "",
+    "def find_order(order_id):",
+    "    return Order(None, 0)",
+    "",
+    "",
+    "def legacy_lookup(user_id):",
+    "    \"\"\"Old reporting path.\"\"\"",
+    "    return [find_order(i) for i in range(3)]"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      20,
+      26,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      14,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      11,
+      16,
+      "fn"
+     ],
+     [
+      17,
+      21,
+      "nu"
+     ],
+     [
+      23,
+      24,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      17,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      29,
+      "st"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      12,
+      22,
+      "fn"
+     ],
+     [
+      26,
+      29,
+      "kw"
+     ],
+     [
+      32,
+      34,
+      "kw"
+     ],
+     [
+      35,
+      40,
+      "fn"
+     ],
+     [
+      41,
+      42,
+      "nu"
+     ]
+    ]
+   ]
+  },
+  "head:tests/test_limits.py": {
+   "lines": [
+    "from shop.services.limits import RateLimiter",
+    "",
+    "",
+    "def test_burst_then_block():",
+    "    limiter = RateLimiter(per_minute=1, burst=2)",
+    "    assert limiter.allow(\"a\") and limiter.allow(\"a\")",
+    "    assert not limiter.allow(\"a\")"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      26,
+      32,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      25,
+      "fn"
+     ]
+    ],
+    [
+     [
+      14,
+      25,
+      "fn"
+     ],
+     [
+      37,
+      38,
+      "nu"
+     ],
+     [
+      46,
+      47,
+      "nu"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      19,
+      24,
+      "fn"
+     ],
+     [
+      25,
+      28,
+      "st"
+     ],
+     [
+      30,
+      33,
+      "kw"
+     ],
+     [
+      42,
+      47,
+      "fn"
+     ],
+     [
+      48,
+      51,
+      "st"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      11,
+      14,
+      "kw"
+     ],
+     [
+      23,
+      28,
+      "fn"
+     ],
+     [
+      29,
+      32,
+      "st"
+     ]
+    ]
+   ]
+  },
+  "head:shop/services/pricing.py": {
+   "lines": [
+    "RATES = {\"US\": 0.07, \"EU\": 0.2}",
+    "",
+    "",
+    "def round_cents(amount):",
+    "    return round(amount, 2)",
+    "",
+    "",
+    "def apply_discount(amount, coupon):",
+    "    if coupon is None or coupon.expired:",
+    "        return amount",
+    "    return max(0, amount * (1 - coupon.percent / 100))",
+    "",
+    "",
+    "def tax_for(amount, region):",
+    "    rate = RATES.get(region, 0.0)",
+    "    return amount * rate"
+   ],
+   "spans": [
+    [
+     [
+      9,
+      13,
+      "st"
+     ],
+     [
+      15,
+      19,
+      "nu"
+     ],
+     [
+      21,
+      25,
+      "st"
+     ],
+     [
+      27,
+      30,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      15,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      11,
+      16,
+      "fn"
+     ],
+     [
+      25,
+      26,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      18,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      6,
+      "kw"
+     ],
+     [
+      14,
+      16,
+      "kw"
+     ],
+     [
+      17,
+      21,
+      "nu"
+     ],
+     [
+      22,
+      24,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      11,
+      14,
+      "fn"
+     ],
+     [
+      15,
+      16,
+      "nu"
+     ],
+     [
+      28,
+      29,
+      "nu"
+     ],
+     [
+      49,
+      52,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      11,
+      "fn"
+     ]
+    ],
+    [
+     [
+      17,
+      20,
+      "fn"
+     ],
+     [
+      29,
+      32,
+      "nu"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ]
+    ]
+   ]
+  },
+  "head:web/CartView.tsx": {
+   "lines": [
+    "import { formatPrice } from \"./format\";",
+    "",
+    "function LineItem({ line }: { line: Line }) {",
+    "  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;",
+    "}",
+    "",
+    "export function CartView({ cart }: { cart: Cart }) {",
+    "  return (",
+    "    <ul>",
+    "      {cart.lines.map((l) => (",
+    "        <LineItem key={l.sku} line={l} />",
+    "      ))}",
+    "    </ul>",
+    "  );",
+    "}"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      6,
+      "kw"
+     ],
+     [
+      23,
+      27,
+      "kw"
+     ],
+     [
+      28,
+      38,
+      "st"
+     ]
+    ],
+    [],
+    [
+     [
+      0,
+      8,
+      "kw"
+     ],
+     [
+      9,
+      17,
+      "fn"
+     ],
+     [
+      36,
+      40,
+      "ty"
+     ]
+    ],
+    [
+     [
+      2,
+      8,
+      "kw"
+     ],
+     [
+      26,
+      37,
+      "fn"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      6,
+      "kw"
+     ],
+     [
+      7,
+      15,
+      "kw"
+     ],
+     [
+      16,
+      24,
+      "fn"
+     ],
+     [
+      43,
+      47,
+      "ty"
+     ]
+    ],
+    [
+     [
+      2,
+      8,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      18,
+      21,
+      "fn"
+     ]
+    ],
+    [],
+    [],
+    [],
+    [],
+    []
+   ]
+  },
+  "head:tests/test_orders.py": {
+   "lines": [
+    "from shop.services.orders import OrderService",
+    "",
+    "",
+    "def test_create_order(cart):",
+    "    order = OrderService().create_order(cart, None)",
+    "    assert order.total > 0",
+    "",
+    "",
+    "def test_create_order_is_idempotent(cart):",
+    "    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
+    "    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
+    "    assert first is second",
+    "",
+    "",
+    "def test_cancel(order_id):",
+    "    order = OrderService().cancel_order(order_id, reason=\"test\")",
+    "    assert order.status == \"cancelled\""
+   ],
+   "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      26,
+      32,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      21,
+      "fn"
+     ]
+    ],
+    [
+     [
+      12,
+      24,
+      "fn"
+     ],
+     [
+      27,
+      39,
+      "fn"
+     ],
+     [
+      46,
+      50,
+      "nu"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      25,
+      26,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      35,
+      "fn"
+     ]
+    ],
+    [
+     [
+      12,
+      24,
+      "fn"
+     ],
+     [
+      27,
+      39,
+      "fn"
+     ],
+     [
+      46,
+      50,
+      "nu"
+     ],
+     [
+      68,
+      72,
+      "st"
+     ]
+    ],
+    [
+     [
+      13,
+      25,
+      "fn"
+     ],
+     [
+      28,
+      40,
+      "fn"
+     ],
+     [
+      47,
+      51,
+      "nu"
+     ],
+     [
+      69,
+      73,
+      "st"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      17,
+      19,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      15,
+      "fn"
+     ]
+    ],
+    [
+     [
+      12,
+      24,
+      "fn"
+     ],
+     [
+      27,
+      39,
+      "fn"
+     ],
+     [
+      57,
+      63,
+      "st"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      27,
+      38,
+      "st"
+     ]
+    ]
+   ]
+  },
+  "head:shop/db/models.py": {
+   "lines": [
+    "class Order:",
+    "    def __init__(self, user_id, total):",
+    "        self.user_id = user_id",
+    "        self.total = total",
+    "        self.status = \"open\"",
+    "",
+    "    def save(self):",
+    "        pass",
+    "",
+    "    def to_dict(self):",
+    "        return {\"user\": self.user_id, \"total\": self.total, \"status\": self.status}",
+    "",
+    "",
+    "class Cart:",
+    "    @classmethod",
+    "    def load(cls, user_id):",
+    "        return cls()",
+    "",
+    "    def add_line(self, sku, qty, price):",
+    "        self.lines.append((sku, qty, price))",
+    "",
+    "    def save(self):",
+    "        pass",
+    "",
+    "    def to_dict(self):",
+    "        return {}"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      5,
+      "kw"
+     ],
+     [
+      6,
+      11,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      16,
+      "fn"
+     ],
+     [
+      17,
+      21,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ],
+     [
+      22,
+      28,
+      "st"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      12,
+      "fn"
+     ],
+     [
+      13,
+      17,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      15,
+      "fn"
+     ],
+     [
+      16,
+      20,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ],
+     [
+      16,
+      22,
+      "st"
+     ],
+     [
+      24,
+      28,
+      "kw"
+     ],
+     [
+      38,
+      45,
+      "st"
+     ],
+     [
+      47,
+      51,
+      "kw"
+     ],
+     [
+      59,
+      67,
+      "st"
+     ],
+     [
+      69,
+      73,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      5,
+      "kw"
+     ],
+     [
+      6,
+      10,
+      "fn"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      12,
+      "fn"
+     ],
+     [
+      13,
+      16,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ],
+     [
+      15,
+      18,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      16,
+      "fn"
+     ],
+     [
+      17,
+      21,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ],
+     [
+      19,
+      25,
+      "fn"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      12,
+      "fn"
+     ],
+     [
+      13,
+      17,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      15,
+      "fn"
+     ],
+     [
+      16,
+      20,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ]
+    ]
+   ]
+  },
+  "head:shop/services/limits.py": {
+   "lines": [
+    "import time",
+    "",
+    "",
+    "class RateLimiter:",
+    "    \"\"\"Token bucket per client key.\"\"\"",
+    "",
+    "    def __init__(self, per_minute, burst):",
+    "        self.rate = per_minute / 60.0",
+    "        self.burst = burst",
+    "        self.buckets = {}",
+    "",
+    "    def allow(self, key):",
+    "        tokens, last = self._refill(key)",
+    "        if tokens < 1:",
+    "            return False",
+    "        self.buckets[key] = (tokens - 1, last)",
+    "        return True",
+    "",
+    "    def _refill(self, key):",
+    "        now = time.monotonic()",
+    "        tokens, last = self.buckets.get(key, (self.burst, now))",
+    "        tokens = min(self.burst, tokens + (now - last) * self.rate)",
+    "        return tokens, now"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      6,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      5,
+      "kw"
+     ],
+     [
+      6,
+      17,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      38,
+      "st"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      16,
+      "fn"
+     ],
+     [
+      17,
+      21,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ],
+     [
+      33,
+      37,
+      "nu"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      13,
+      "fn"
+     ],
+     [
+      14,
+      18,
+      "kw"
+     ]
+    ],
+    [
+     [
+      23,
+      27,
+      "kw"
+     ],
+     [
+      28,
+      35,
+      "fn"
+     ]
+    ],
+    [
+     [
+      8,
+      10,
+      "kw"
+     ],
+     [
+      20,
+      21,
+      "nu"
+     ]
+    ],
+    [
+     [
+      12,
+      18,
+      "kw"
+     ],
+     [
+      19,
+      24,
+      "nu"
+     ]
+    ],
+    [
+     [
+      8,
+      12,
+      "kw"
+     ],
+     [
+      38,
+      39,
+      "nu"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ],
+     [
+      15,
+      19,
+      "nu"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      15,
+      "fn"
+     ],
+     [
+      16,
+      20,
+      "kw"
+     ]
+    ],
+    [
+     [
+      19,
+      28,
+      "fn"
+     ]
+    ],
+    [
+     [
+      23,
+      27,
+      "kw"
+     ],
+     [
+      36,
+      39,
+      "fn"
+     ],
+     [
+      46,
+      50,
+      "kw"
+     ]
+    ],
+    [
+     [
+      17,
+      20,
+      "fn"
+     ],
+     [
+      21,
+      25,
+      "kw"
+     ],
+     [
+      57,
+      61,
+      "kw"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ]
+    ]
+   ]
+  },
+  "head:shop/api/routes.py": {
+   "lines": [
+    "from shop.services.orders import OrderService",
+    "from shop.services.limits import RateLimiter",
+    "from shop.db.models import Cart",
+    "",
+    "LIMITER = RateLimiter(per_minute=10, burst=3)",
+    "",
+    "",
+    "def get_cart(request):",
+    "    cart = Cart.load(request.user_id)",
+    "    return cart.to_dict()",
+    "",
+    "",
+    "def add_item(request, sku, qty=1):",
+    "    cart = Cart.load(request.user_id)",
+    "    cart.add_line(sku, qty)",
+    "    cart.save()",
+    "    return cart.to_dict()",
+    "",
+    "",
+    "def _client_key(request):",
+    "    return request.headers.get(\"X-Client-Id\") or request.remote_addr",
+    "",
+    "",
+    "def checkout(request):",
+    "    if not LIMITER.allow(_client_key(request)):",
+    "        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",
+    "    cart = Cart.load(request.user_id)",
+    "    service = OrderService()",
+    "    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
+    "    return {\"order\": order.to_dict()}"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      26,
+      32,
+      "kw"
+     ]
+    ],
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      26,
+      32,
+      "kw"
+     ]
+    ],
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      20,
+      26,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      10,
+      21,
+      "fn"
+     ],
+     [
+      33,
+      35,
+      "nu"
+     ],
+     [
+      43,
+      44,
+      "nu"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      12,
+      "fn"
+     ]
+    ],
+    [
+     [
+      16,
+      20,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      16,
+      23,
+      "fn"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      12,
+      "fn"
+     ],
+     [
+      31,
+      32,
+      "nu"
+     ]
+    ],
+    [
+     [
+      16,
+      20,
+      "fn"
+     ]
+    ],
+    [
+     [
+      9,
+      17,
+      "fn"
+     ]
+    ],
+    [
+     [
+      9,
+      13,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      16,
+      23,
+      "fn"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      15,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      27,
+      30,
+      "fn"
+     ],
+     [
+      31,
+      44,
+      "st"
+     ],
+     [
+      46,
+      48,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      3,
+      "kw"
+     ],
+     [
+      4,
+      12,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      6,
+      "kw"
+     ],
+     [
+      7,
+      10,
+      "kw"
+     ],
+     [
+      19,
+      24,
+      "fn"
+     ],
+     [
+      25,
+      36,
+      "fn"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ],
+     [
+      16,
+      23,
+      "st"
+     ],
+     [
+      25,
+      68,
+      "st"
+     ],
+     [
+      71,
+      74,
+      "nu"
+     ]
+    ],
+    [
+     [
+      16,
+      20,
+      "fn"
+     ]
+    ],
+    [
+     [
+      14,
+      26,
+      "fn"
+     ]
+    ],
+    [
+     [
+      20,
+      32,
+      "fn"
+     ],
+     [
+      87,
+      90,
+      "fn"
+     ],
+     [
+      91,
+      108,
+      "st"
+     ]
+    ],
+    [
+     [
+      4,
+      10,
+      "kw"
+     ],
+     [
+      12,
+      19,
+      "st"
+     ],
+     [
+      27,
+      34,
+      "fn"
+     ]
+    ]
+   ]
+  },
+  "head:shop/services/orders.py": {
+   "lines": [
+    "from shop.db.models import Order",
+    "from shop.db.queries import find_order, find_by_idempotency_key",
+    "from shop.services.pricing import apply_discount, tax_for, round_cents",
+    "",
+    "",
+    "class OrderService:",
+    "    def create_order(self, cart, coupon, idempotency_key=None):",
+    "        if idempotency_key:",
+    "            existing = find_by_idempotency_key(idempotency_key)",
+    "            if existing:",
+    "                return existing",
+    "        subtotal = self._total(cart)",
+    "        subtotal = apply_discount(subtotal, coupon)",
+    "        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
+    "        order.idempotency_key = idempotency_key",
+    "        order.save()",
+    "        return order",
+    "",
+    "    def cancel_order(self, order_id, reason):",
+    "        order = find_order(order_id)",
+    "        order.status = \"cancelled\"",
+    "        order.save()",
+    "        return order",
+    "",
+    "    def _total(self, cart):",
+    "        lines = [line for line in cart.lines if line.qty > 0]",
+    "        return round_cents(sum(line.price * line.qty for line in lines))"
+   ],
+   "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      20,
+      26,
+      "kw"
+     ]
+    ],
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      21,
+      27,
+      "kw"
+     ]
+    ],
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      27,
+      33,
+      "kw"
+     ]
+    ],
+    [],
+    [],
+    [
+     [
+      0,
+      5,
+      "kw"
+     ],
+     [
+      6,
+      18,
+      "fn"
+     ]
+    ],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      20,
+      "fn"
+     ],
+     [
+      21,
+      25,
+      "kw"
+     ],
+     [
+      57,
+      61,
+      "nu"
+     ]
+    ],
+    [
+     [
+      8,
+      10,
+      "kw"
+     ]
+    ],
+    [
+     [
+      23,
+      46,
+      "fn"
+     ]
+    ],
+    [
+     [
+      12,
+      14,
+      "kw"
+     ]
+    ],
+    [
+     [
+      16,
+      22,
+      "kw"
+     ]
+    ],
+    [
+     [
+      19,
+      23,
+      "kw"
+     ],
+     [
+      24,
+      30,
+      "fn"
+     ]
+    ],
+    [
+     [
+      19,
+      33,
+      "fn"
+     ]
+    ],
+    [
+     [
+      16,
+      21,
+      "fn"
+     ],
+     [
+      47,
+      54,
+      "fn"
+     ]
+    ],
+    [],
+    [
+     [
+      14,
+      18,
+      "fn"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      20,
+      "fn"
+     ],
+     [
+      21,
+      25,
+      "kw"
+     ]
+    ],
+    [
+     [
+      16,
+      26,
+      "fn"
+     ]
+    ],
+    [
+     [
+      23,
+      34,
+      "st"
+     ]
+    ],
+    [
+     [
+      14,
+      18,
+      "fn"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ]
+    ],
+    [],
+    [
+     [
+      4,
+      7,
+      "kw"
+     ],
+     [
+      8,
+      14,
+      "fn"
+     ],
+     [
+      15,
+      19,
+      "kw"
+     ]
+    ],
+    [
+     [
+      22,
+      25,
+      "kw"
+     ],
+     [
+      31,
+      33,
+      "kw"
+     ],
+     [
+      45,
+      47,
+      "kw"
+     ],
+     [
+      59,
+      60,
+      "nu"
+     ]
+    ],
+    [
+     [
+      8,
+      14,
+      "kw"
+     ],
+     [
+      15,
+      26,
+      "fn"
+     ],
+     [
+      27,
+      30,
+      "fn"
+     ],
+     [
+      53,
+      56,
+      "kw"
+     ],
+     [
+      62,
+      64,
+      "kw"
+     ]
+    ]
+   ]
+  }
+ },
  "off_map": [
   {
    "path": "README.md",
