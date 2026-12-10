@@ -121,6 +121,8 @@ prmap 123                                      # PR #123 of the repo you're in
 prmap                                          # your current branch vs the default branch
 prmap --base main --head my-branch             # any two refs in a local repo
 prmap redraw prmap-*.html                      # give map files written earlier the current look
+prmap 123 --text                               # the map as plain text, for a terminal or an AI agent
+prmap text prmap-*.html                        # maps written earlier, as plain text
 ```
 
 It writes `prmap-….html` in the current folder and opens it in your browser.
@@ -163,6 +165,15 @@ a test (`tests/test_hostile_input.py`).
   method keeps 30 lines on each side.
 - **Hover a box or a line** for a short note: a method's parameters, return type, old signature and
   callers; a line's caller, callee, the calling line itself and whether it still fits.
+- **Reached from**: for each changed method, the routes, scheduled jobs and
+  other entry points whose calls lead to it, each with the methods on the way:
+  `POST /checkout` › `checkout` › `OrderService.create_order`. Routes are read
+  from Spring, JAX-RS, ASP.NET, Flask and FastAPI annotations, joined to the
+  class's path; where none is found, the chain ends at a method nothing in the
+  repo calls. It walks up to eight steps back, counts tests without following
+  them, and prefers a chain of sure links to a shorter one with a guess. A step
+  through an interface is marked "probably", since prmap cannot know which
+  implementation runs.
 - **Select a box** to see who calls it, with the calling line itself
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
@@ -375,6 +386,10 @@ a lead to check, not a fact.
   integer (`int` to `long` passes), knows variance only for the common library
   collections and for C# interfaces that declare `out`/`in`, and says nothing
   about unbounded type parameters. Plain JavaScript is not checked at all.
+- Routes are recognised only from annotations and decorators. A handler
+  registered by passing a function to a router call (Express, Hono, gin, axum,
+  ASP.NET minimal APIs) or a NestJS controller is not named: its chains end at
+  "nothing in the repo calls it".
 - No links between languages (a TS frontend calling a Python API).
 - Changes outside any method (imports, constants, config) aren't boxes; those
   files are listed under "Changed files not on the map".

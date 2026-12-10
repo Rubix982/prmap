@@ -1,0 +1,89 @@
+"""Walk back from a changed method, through the calls prmap resolved across the whole repo, to where outside
+code comes in: a route, a scheduled job, a main, or a method nothing in the repo calls.
+
+Each chain is the one with the fewest guessed links, then the fewest steps, so a chain of sure links is
+preferred to a shorter one through a guess. Tests are counted but not walked through: a test is not how a
+change reaches users, and following them is where the walk would spread (hono#5693: 948 of the 951 methods
+three steps back were tests)."""
+
+from __future__ import annotations
+
+import heapq
+import itertools
+
+from .entry import entry_of
+from .model import Def
+from .resolve import is_test_path, pretty
+
+MAX_HOPS = 8        # steps back from the changed method
+MAX_NODES = 4000    # methods visited per changed method, so one hub cannot stall a run
+MAX_ENDS = 12       # chains kept per changed method; the rest are counted
+
+Link = tuple  # (caller Def, confidence, line of the call in the caller, interface it went through or None)
+
+
+def is_test(d: Def) -> bool:
+    return d.kind == "test" or is_test_path(d.path)
+
+
+def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict:
+    """`first`: the changed method's callers as the map keeps them. `up`: id(method) -> id(caller) -> link,
+    for every call resolved in the repo."""
+    best = {id(start): (0, 0)}  # (guessed links, steps)
+    toward: dict[int, tuple] = {}  # id(method) -> (id of the next method toward the change, link)
+    defs = {id(start): start}
+    tests: set[int] = set()
+    entries: dict[int, str] = {}
+    roots: list[int] = []
+    deeper = False
+    order = itertools.count()
+    heap = [(0, 0, next(order), id(start))]
+    while heap:
+        weak, hops, _, nid = heapq.heappop(heap)
+        if best[nid] != (weak, hops):
+            continue  # reached again more cheaply
+        d = defs[nid]
+        if nid != id(start):
+            label = entry_of(d)
+            if label:
+                entries[nid] = label  # the framework calls it: the walk stops here
+                continue
+        links = first if nid == id(start) else list(up.get(nid, {}).values())
+        live = [ln for ln in links if ln[0] is not d and not is_test(ln[0])]
+        tests.update(id(ln[0]) for ln in links if is_test(ln[0]))
+        if not live:
+            if nid != id(start):
+                roots.append(nid)
+            continue
+        if hops >= MAX_HOPS:
+            deeper = True
+            continue
+        for link in live:
+            c, conf = link[0], link[1]
+            cost = (weak + (conf != "sure"), hops + 1)
+            cid = id(c)
+            if cid in best and best[cid] <= cost:
+                continue
+            if cid not in best and len(best) >= MAX_NODES:
+                deeper = True
+                continue
+            best[cid], defs[cid], toward[cid] = cost, c, (nid, link)
+            heapq.heappush(heap, (*cost, next(order), cid))
+
+    def chain(nid: int) -> list[dict]:
+        steps = []
+        while nid != id(start):
+            nxt, (c, conf, line, via) = toward[nid]
+            steps.append({"name": pretty(c.qual), "path": c.path, "line": c.start, "call_line": line,
+                          "sure": conf == "sure", "via": via})
+            nid = nxt
+        return steps  # from where it comes in, down to the changed method's direct caller
+
+    ends = [{"label": entries.get(n), "sure": best[n][0] == 0, "steps": chain(n)} for n in [*entries, *roots]]
+    ends.sort(key=lambda e: (e["label"] is None, not e["sure"], len(e["steps"]), e["label"] or "",
+                             e["steps"][0]["path"], e["steps"][0]["line"]))
+    kept = ends[:MAX_ENDS]
+    left = ends[MAX_ENDS:]
+    return {"ends": kept, "entry": entry_of(start),
+            "more_entries": sum(1 for e in left if e["label"]), "more_roots": sum(1 for e in left if not e["label"]),
+            "entries": len(entries), "methods": len(best) - 1, "tests": len(tests), "deeper": deeper}

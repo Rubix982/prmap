@@ -16,7 +16,7 @@ import tree_sitter as ts
 from .model import Call, Def, Param  # noqa: F401 (re-exported)
 from .syntax import (CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
                      _sig, _strip_generics, _text, _unwrap, arg_compat, call_shape, call_type_args, class_bases,
-                     describe_arg, expr_of, fit, js_function_arg, modifiers_of, params_node, parse_params,
+                     describe_arg, expr_of, fit, js_function_arg, marks_of, modifiers_of, params_node, parse_params,
                      receiver_node, receiver_of, returns_of, declared_return, type_params_of, visibility,
                      _lambda_param_names, _lambda_param_types)
 from .typetext import args_of, clean, type_name
@@ -139,6 +139,7 @@ class Extractor:
         self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
         self.base_order: dict = {}  # class -> its bases as written, the parent class first
         self._block_decls: dict = {}  # block position -> declarations in it (see _outer_scope)
+        self.class_marks: dict[str, list[str]] = {}  # class -> its annotations / attributes / decorators
 
     # ---- per-language hooks
     def container_name(self, node: ts.Node) -> str | None:
@@ -519,6 +520,7 @@ class Extractor:
                     ft.setdefault(k, v)
                     if not k.startswith("self."):
                         ft.setdefault("self." + k, v)
+            self.class_marks.setdefault(cname, marks_of(self.lang, node))
             self.bases.setdefault(cname, set()).update(class_bases(self.lang, node))
             self.base_order.setdefault(cname, class_bases(self.lang, node, ordered=True))
             # A Java enum constant with a body overrides its enum's methods; an anonymous class extends
@@ -575,6 +577,8 @@ class Extractor:
                 d.typed = self.lang != "javascript"
                 d.private, d.crate_only = visibility(self.lang, node)
                 d.modifiers = modifiers_of(self.lang, node)
+                d.marks = marks_of(self.lang, node)
+                d.class_marks = self.class_marks.get(container, []) if container else []
                 d.returns = returns_of(self.lang, node, container, kind)
                 d.ret_text = declared_return(self.lang, node)
                 d.bases = self.bases.setdefault(container, set()) if container else set()

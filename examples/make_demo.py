@@ -11,16 +11,24 @@ from pathlib import Path
 
 BASE = {
     "README.md": "# shop\n\nA toy shop backend.\n",
+    "shop/web.py": '''
+        from flask import Flask
+
+        app = Flask(__name__)
+    ''',
     "shop/api/routes.py": '''
+        from shop.web import app
         from shop.services.orders import OrderService
         from shop.db.models import Cart
 
 
+        @app.get("/cart")
         def get_cart(request):
             cart = Cart.load(request.user_id)
             return cart.to_dict()
 
 
+        @app.post("/cart/items")
         def add_item(request, sku, qty=1):
             cart = Cart.load(request.user_id)
             cart.add_line(sku, qty)
@@ -28,6 +36,7 @@ BASE = {
             return cart.to_dict()
 
 
+        @app.post("/checkout")
         def checkout(request):
             cart = Cart.load(request.user_id)
             service = OrderService()
@@ -35,14 +44,17 @@ BASE = {
             return {"order": order.to_dict()}
     ''',
     "shop/api/admin.py": '''
+        from shop.web import app
         from shop.services.orders import OrderService
 
 
+        @app.post("/admin/orders/<order_id>/refund")
         def refund(request, order_id):
             service = OrderService()
             return service.cancel_order(order_id, reason="refund")
 
 
+        @app.post("/admin/carts/import")
         def bulk_import(request, carts):
             service = OrderService()
             return [service.create_order(c, None) for c in carts]
@@ -178,7 +190,9 @@ BASE = {
 HEAD = {
     "README.md": "# shop\n\nA toy shop backend.\n\nCheckout is rate limited per client (see `shop/services/limits.py`).\n",
     "config/limits.yaml": "checkout:\n  per_minute: 10\n  burst: 3\n",
+    "shop/web.py": BASE["shop/web.py"],
     "shop/api/routes.py": '''
+        from shop.web import app
         from shop.services.orders import OrderService
         from shop.services.limits import RateLimiter
         from shop.db.models import Cart
@@ -186,11 +200,13 @@ HEAD = {
         LIMITER = RateLimiter(per_minute=10, burst=3)
 
 
+        @app.get("/cart")
         def get_cart(request):
             cart = Cart.load(request.user_id)
             return cart.to_dict()
 
 
+        @app.post("/cart/items")
         def add_item(request, sku, qty=1):
             cart = Cart.load(request.user_id)
             cart.add_line(sku, qty)
@@ -202,6 +218,7 @@ HEAD = {
             return request.headers.get("X-Client-Id") or request.remote_addr
 
 
+        @app.post("/checkout")
         def checkout(request):
             if not LIMITER.allow(_client_key(request)):
                 return {"error": "too many checkouts, try again in a minute"}, 429

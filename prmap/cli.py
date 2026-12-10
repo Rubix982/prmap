@@ -13,6 +13,7 @@ from typing import Callable
 from . import gitio
 from .analyze import analyze
 from .render import model_of, render
+from .text import as_text
 
 CACHE = Path.home() / ".cache" / "prmap"
 
@@ -23,6 +24,8 @@ prmap https://github.com/o/r/pull/123   map any GitHub PR (clones into ~/.cache/
 prmap --base main --head my-branch      map any two refs in a local repo
 prmap serve                             a page on this computer: paste a PR link, get its map
 prmap redraw prmap-*.html               draw map files written earlier with the current look
+prmap 123 --text                        print the map as plain text (for a terminal or an AI agent)
+prmap text prmap-*.html                 print maps written earlier as plain text
 """
 
 
@@ -33,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         return serve(argv[1:])
     if argv[:1] == ["redraw"]:
         return redraw(argv[1:])
+    if argv[:1] == ["text"]:
+        return text(argv[1:])
     ap = argparse.ArgumentParser(
         prog="prmap",
         description="Draw an interactive map of the methods a pull request adds, changes or removes, "
@@ -50,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-callers", type=int, default=12,
                     help="outside callers drawn per method; the rest are listed in the side panel (default 12)")
     ap.add_argument("--json", action="store_true", help="also write the analysis as JSON next to the HTML")
+    ap.add_argument("--text", action="store_true",
+                    help="print the map as plain text, for a terminal or an AI agent, instead of writing a page "
+                         "(with -o, the page is written too)")
     ap.add_argument("--no-open", action="store_true", help="don't open the result in a browser")
     ap.add_argument("--clear-cache", action="store_true",
                     help=f"delete the clones prmap keeps in {CACHE} and exit")
@@ -70,12 +78,16 @@ def main(argv: list[str] | None = None) -> int:
         if cleanup:
             cleanup()
 
+    if args.text:
+        sys.stdout.write(as_text(model))
+        if not args.out:
+            return 0
     out = args.out or Path.cwd() / default_name(meta)
     out.write_text(render(model), encoding="utf-8")
     if args.json:
         out.with_suffix(".json").write_text(json.dumps(model, indent=1), encoding="utf-8")
     print(f"prmap: wrote {out}", file=sys.stderr)
-    if not args.no_open:
+    if not args.no_open and not args.text:
         webbrowser.open(out.resolve().as_uri())
     return 0
 
@@ -101,6 +113,31 @@ def redraw(paths: list[str]) -> int:
         path.write_text(render(model), encoding="utf-8")
         print(f"prmap: redrew {path}", file=sys.stderr)
     return 1 if failed else 0
+
+
+def text(paths: list[str]) -> int:
+    """Print saved maps (a map page, or its --json file) as plain text."""
+    if not paths:
+        print("usage: prmap text MAP.html|MAP.json ...", file=sys.stderr)
+        return 2
+    status = 0
+    for path in paths:
+        try:
+            raw = Path(path).read_text(encoding="utf-8")
+        except OSError as e:
+            print(f"prmap: {path}: {e.strerror}", file=sys.stderr)
+            status = 1
+            continue
+        try:
+            model = json.loads(raw) if path.endswith(".json") else model_of(raw)
+        except ValueError:
+            model = None
+        if not model or "boxes" not in model:
+            print(f"prmap: {path} is not a prmap map", file=sys.stderr)
+            status = 1
+            continue
+        sys.stdout.write(as_text(model))
+    return status
 
 
 def clear_cache() -> int:

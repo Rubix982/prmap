@@ -8,10 +8,10 @@
   "base_label": "main",
   "head_label": "rate-limit-checkout",
   "repo_name": "demo-shop",
-  "base_sha": "3875c33b58ceb886d119fb6029275caad8837239",
-  "head_sha": "3c7bc5010708e53681e7f06ab5256a61f62ef839",
+  "base_sha": "03a3dd2f52de7a9b740d2a3285a0001751881a1d",
+  "head_sha": "acf38c12ec0026915c9a19080675b30d50624c22",
   "blob_base": null,
-  "generated": "2026-12-10 21:23"
+  "generated": "2026-12-10 23:21"
  },
  "summary": {
   "added": 6,
@@ -245,8 +245,8 @@
    "kind": "function",
    "status": "modified",
    "path": "shop/api/routes.py",
-   "line": 24,
-   "end": 30,
+   "line": 27,
+   "end": 34,
    "lang": "python",
    "sig": "checkout(request)",
    "old_sig": null,
@@ -259,8 +259,26 @@
    "diff": [
     [
      "c",
-     17,
-     24,
+     20,
+     27,
+     "@app.post(\"/checkout\")",
+     [
+      [
+       5,
+       9,
+       "fn"
+      ],
+      [
+       10,
+       21,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "c",
+     21,
+     28,
      "def checkout(request):",
      [
       [
@@ -278,7 +296,7 @@
     [
      "a",
      null,
-     25,
+     29,
      "    if not LIMITER.allow(_client_key(request)):",
      [
       [
@@ -306,7 +324,7 @@
     [
      "a",
      null,
-     26,
+     30,
      "        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",
      [
       [
@@ -333,8 +351,8 @@
     ],
     [
      "c",
-     18,
-     27,
+     22,
+     31,
      "    cart = Cart.load(request.user_id)",
      [
       [
@@ -346,8 +364,8 @@
     ],
     [
      "c",
-     19,
-     28,
+     23,
+     32,
      "    service = OrderService()",
      [
       [
@@ -359,7 +377,7 @@
     ],
     [
      "d",
-     20,
+     24,
      null,
      "    order = service.create_order(cart, request.coupon)",
      [
@@ -373,7 +391,7 @@
     [
      "a",
      null,
-     29,
+     33,
      "    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
      [
       [
@@ -395,8 +413,8 @@
     ],
     [
      "c",
-     21,
-     30,
+     25,
+     34,
      "    return {\"order\": order.to_dict()}",
      [
       [
@@ -421,11 +439,11 @@
    "after": [],
    "around": {
     "src": "head:shop/api/routes.py",
-    "start": 24,
-    "end": 30,
+    "start": 27,
+    "end": 34,
     "new_side": true,
-    "other_start": 17,
-    "other_end": 21,
+    "other_start": 20,
+    "other_end": 25,
     "match_above": 2,
     "match_below": 0
    },
@@ -442,20 +460,20 @@
      "touched": true,
      "new": true,
      "removed_target": false,
-     "call_line": 25,
+     "call_line": 29,
      "code": "if not LIMITER.allow(_client_key(request)):"
     },
     {
      "id": "b9",
      "name": "_client_key",
      "path": "shop/api/routes.py",
-     "line": 20,
+     "line": 23,
      "confidence": "sure",
      "ref": false,
      "touched": true,
      "new": true,
      "removed_target": false,
-     "call_line": 25,
+     "call_line": 29,
      "code": "if not LIMITER.allow(_client_key(request)):"
     },
     {
@@ -468,7 +486,7 @@
      "touched": false,
      "new": false,
      "removed_target": false,
-     "call_line": 27,
+     "call_line": 31,
      "code": "cart = Cart.load(request.user_id)"
     },
     {
@@ -481,7 +499,7 @@
      "touched": true,
      "new": false,
      "removed_target": false,
-     "call_line": 29,
+     "call_line": 33,
      "code": "order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"
     },
     {
@@ -494,12 +512,22 @@
      "touched": false,
      "new": false,
      "removed_target": false,
-     "call_line": 30,
+     "call_line": 34,
      "code": "return {\"order\": order.to_dict()}"
     }
    ],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [],
+    "entry": "POST /checkout",
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 0,
+    "methods": 0,
+    "tests": 0,
+    "deeper": false
+   }
   },
   {
    "id": "b1",
@@ -616,7 +644,7 @@
      "id": "b20",
      "name": "add_item",
      "path": "shop/api/routes.py",
-     "line": 15,
+     "line": 18,
      "confidence": "sure",
      "ref": false,
      "via": null,
@@ -630,7 +658,32 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /cart/items",
+      "sure": true,
+      "steps": [
+       {
+        "name": "add_item",
+        "path": "shop/api/routes.py",
+        "line": 15,
+        "call_line": 18,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 1,
+    "methods": 1,
+    "tests": 0,
+    "deeper": false
+   }
   },
   {
    "id": "b2",
@@ -873,7 +926,7 @@
      "id": "b18",
      "name": "bulk_import",
      "path": "shop/api/admin.py",
-     "line": 11,
+     "line": 14,
      "confidence": "sure",
      "ref": false,
      "via": null,
@@ -887,7 +940,7 @@
      "id": "b0",
      "name": "checkout",
      "path": "shop/api/routes.py",
-     "line": 29,
+     "line": 33,
      "confidence": "sure",
      "ref": false,
      "via": null,
@@ -1010,7 +1063,46 @@
    "lost_calls": [
     "compute_tax"
    ],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /admin/carts/import",
+      "sure": true,
+      "steps": [
+       {
+        "name": "bulk_import",
+        "path": "shop/api/admin.py",
+        "line": 11,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 33,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 2,
+    "methods": 2,
+    "tests": 2,
+    "deeper": false
+   }
   },
   {
    "id": "b3",
@@ -1195,7 +1287,62 @@
     }
    ],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /admin/carts/import",
+      "sure": true,
+      "steps": [
+       {
+        "name": "bulk_import",
+        "path": "shop/api/admin.py",
+        "line": 11,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 12,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 33,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 12,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 2,
+    "methods": 3,
+    "tests": 2,
+    "deeper": false
+   }
   },
   {
    "id": "b4",
@@ -1387,7 +1534,62 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /admin/carts/import",
+      "sure": true,
+      "steps": [
+       {
+        "name": "bulk_import",
+        "path": "shop/api/admin.py",
+        "line": 11,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 13,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 33,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 13,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 2,
+    "methods": 3,
+    "tests": 2,
+    "deeper": false
+   }
   },
   {
    "id": "b5",
@@ -1516,7 +1718,17 @@
    "lost_calls": [
     "formatPrice"
    ],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 0,
+    "methods": 0,
+    "tests": 0,
+    "deeper": false
+   }
   },
   {
    "id": "b6",
@@ -1727,7 +1939,40 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": null,
+      "sure": true,
+      "steps": [
+       {
+        "name": "CartView",
+        "path": "web/CartView.tsx",
+        "line": 7,
+        "call_line": 11,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "LineItem",
+        "path": "web/CartView.tsx",
+        "line": 3,
+        "call_line": 4,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 0,
+    "methods": 2,
+    "tests": 0,
+    "deeper": false
+   }
   },
   {
    "id": "b7",
@@ -1794,7 +2039,100 @@
    "caller_total": 2,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /admin/carts/import",
+      "sure": true,
+      "steps": [
+       {
+        "name": "bulk_import",
+        "path": "shop/api/admin.py",
+        "line": 11,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 12,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService._total",
+        "path": "shop/services/orders.py",
+        "line": 25,
+        "call_line": 27,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 33,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 12,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService._total",
+        "path": "shop/services/orders.py",
+        "line": 25,
+        "call_line": 27,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": null,
+      "sure": true,
+      "steps": [
+       {
+        "name": "daily_report",
+        "path": "shop/cli/report.py",
+        "line": 5,
+        "call_line": 7,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "format_price",
+        "path": "shop/utils/money.py",
+        "line": 4,
+        "call_line": 5,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 2,
+    "methods": 6,
+    "tests": 2,
+    "deeper": false
+   }
   },
   {
    "id": "b8",
@@ -1915,7 +2253,62 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /admin/carts/import",
+      "sure": true,
+      "steps": [
+       {
+        "name": "bulk_import",
+        "path": "shop/api/admin.py",
+        "line": 11,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 33,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 2,
+    "methods": 3,
+    "tests": 2,
+    "deeper": false
+   }
   },
   {
    "id": "b9",
@@ -1925,8 +2318,8 @@
    "kind": "function",
    "status": "added",
    "path": "shop/api/routes.py",
-   "line": 20,
-   "end": 21,
+   "line": 23,
+   "end": 24,
    "lang": "python",
    "sig": "_client_key(request)",
    "old_sig": null,
@@ -1940,7 +2333,7 @@
     [
      "a",
      null,
-     20,
+     23,
      "def _client_key(request):",
      [
       [
@@ -1958,7 +2351,7 @@
     [
      "a",
      null,
-     21,
+     24,
      "    return request.headers.get(\"X-Client-Id\") or request.remote_addr",
      [
       [
@@ -1988,8 +2381,8 @@
    "after": [],
    "around": {
     "src": "head:shop/api/routes.py",
-    "start": 20,
-    "end": 21,
+    "start": 23,
+    "end": 24,
     "new_side": true
    },
    "callers": [
@@ -1997,7 +2390,7 @@
      "id": "b0",
      "name": "checkout",
      "path": "shop/api/routes.py",
-     "line": 25,
+     "line": 29,
      "confidence": "sure",
      "ref": false,
      "via": null,
@@ -2011,7 +2404,32 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 29,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 1,
+    "methods": 1,
+    "tests": 0,
+    "deeper": false
+   }
   },
   {
    "id": "b10",
@@ -2097,7 +2515,62 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /admin/carts/import",
+      "sure": true,
+      "steps": [
+       {
+        "name": "bulk_import",
+        "path": "shop/api/admin.py",
+        "line": 11,
+        "call_line": 14,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 9,
+        "sure": true,
+        "via": null
+       }
+      ]
+     },
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 33,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "OrderService.create_order",
+        "path": "shop/services/orders.py",
+        "line": 7,
+        "call_line": 9,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 2,
+    "methods": 3,
+    "tests": 2,
+    "deeper": false
+   }
   },
   {
    "id": "b11",
@@ -2200,7 +2673,7 @@
      "id": "b21",
      "name": "(top level)",
      "path": "shop/api/routes.py",
-     "line": 5,
+     "line": 6,
      "confidence": "sure",
      "ref": false,
      "via": null,
@@ -2228,7 +2701,32 @@
    "caller_total": 2,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": null,
+      "sure": true,
+      "steps": [
+       {
+        "name": "(top level)",
+        "path": "shop/api/routes.py",
+        "line": 1,
+        "call_line": 6,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 0,
+    "methods": 1,
+    "tests": 1,
+    "deeper": false
+   }
   },
   {
    "id": "b12",
@@ -2377,7 +2875,7 @@
      "id": "b0",
      "name": "checkout",
      "path": "shop/api/routes.py",
-     "line": 25,
+     "line": 29,
      "confidence": "sure",
      "ref": false,
      "via": null,
@@ -2419,7 +2917,32 @@
     }
    ],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 29,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 1,
+    "methods": 1,
+    "tests": 1,
+    "deeper": false
+   }
   },
   {
    "id": "b13",
@@ -2564,7 +3087,40 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": "POST /checkout",
+      "sure": true,
+      "steps": [
+       {
+        "name": "checkout",
+        "path": "shop/api/routes.py",
+        "line": 27,
+        "call_line": 29,
+        "sure": true,
+        "via": null
+       },
+       {
+        "name": "RateLimiter.allow",
+        "path": "shop/services/limits.py",
+        "line": 12,
+        "call_line": 13,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 1,
+    "methods": 2,
+    "tests": 1,
+    "deeper": false
+   }
   },
   {
    "id": "b14",
@@ -2733,7 +3289,8 @@
     }
    ],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b15",
@@ -2874,7 +3431,8 @@
     }
    ],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b16",
@@ -2986,7 +3544,32 @@
     }
    ],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": {
+    "ends": [
+     {
+      "label": null,
+      "sure": true,
+      "steps": [
+       {
+        "name": "CartView",
+        "path": "web/CartView.tsx",
+        "line": 7,
+        "call_line": 11,
+        "sure": true,
+        "via": null
+       }
+      ]
+     }
+    ],
+    "entry": null,
+    "more_entries": 0,
+    "more_roots": 0,
+    "entries": 0,
+    "methods": 1,
+    "tests": 0,
+    "deeper": false
+   }
   },
   {
    "id": "b17",
@@ -3105,7 +3688,8 @@
    "caller_total": 1,
    "callees": [],
    "lost_calls": [],
-   "base_side": true
+   "base_side": true,
+   "reach": null
   },
   {
    "id": "b18",
@@ -3115,8 +3699,8 @@
    "kind": "function",
    "status": "context",
    "path": "shop/api/admin.py",
-   "line": 9,
-   "end": 11,
+   "line": 11,
+   "end": 14,
    "lang": "python",
    "sig": "bulk_import(request, carts)",
    "old_sig": null,
@@ -3134,7 +3718,8 @@
    "caller_total": 0,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b19",
@@ -3163,7 +3748,8 @@
    "caller_total": 0,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b20",
@@ -3173,8 +3759,8 @@
    "kind": "function",
    "status": "context",
    "path": "shop/api/routes.py",
-   "line": 13,
-   "end": 17,
+   "line": 15,
+   "end": 20,
    "lang": "python",
    "sig": "add_item(request, sku, qty=1)",
    "old_sig": null,
@@ -3192,7 +3778,8 @@
    "caller_total": 0,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b21",
@@ -3203,7 +3790,7 @@
    "status": "context",
    "path": "shop/api/routes.py",
    "line": 1,
-   "end": 31,
+   "end": 35,
    "lang": "python",
    "sig": "",
    "old_sig": null,
@@ -3221,7 +3808,8 @@
    "caller_total": 0,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b22",
@@ -3250,7 +3838,8 @@
    "caller_total": 0,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   },
   {
    "id": "b23",
@@ -3279,7 +3868,8 @@
    "caller_total": 0,
    "callees": [],
    "lost_calls": [],
-   "base_side": false
+   "base_side": false,
+   "reach": null
   }
  ],
  "edges": [
@@ -4839,6 +5429,7 @@
   },
   "head:shop/api/routes.py": {
    "lines": [
+    "from shop.web import app",
     "from shop.services.orders import OrderService",
     "from shop.services.limits import RateLimiter",
     "from shop.db.models import Cart",
@@ -4846,11 +5437,13 @@
     "LIMITER = RateLimiter(per_minute=10, burst=3)",
     "",
     "",
+    "@app.get(\"/cart\")",
     "def get_cart(request):",
     "    cart = Cart.load(request.user_id)",
     "    return cart.to_dict()",
     "",
     "",
+    "@app.post(\"/cart/items\")",
     "def add_item(request, sku, qty=1):",
     "    cart = Cart.load(request.user_id)",
     "    cart.add_line(sku, qty)",
@@ -4862,6 +5455,7 @@
     "    return request.headers.get(\"X-Client-Id\") or request.remote_addr",
     "",
     "",
+    "@app.post(\"/checkout\")",
     "def checkout(request):",
     "    if not LIMITER.allow(_client_key(request)):",
     "        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",
@@ -4871,6 +5465,18 @@
     "    return {\"order\": order.to_dict()}"
    ],
    "spans": [
+    [
+     [
+      0,
+      4,
+      "kw"
+     ],
+     [
+      14,
+      20,
+      "kw"
+     ]
+    ],
     [
      [
       0,
@@ -4929,6 +5535,18 @@
     [],
     [
      [
+      5,
+      8,
+      "fn"
+     ],
+     [
+      9,
+      16,
+      "st"
+     ]
+    ],
+    [
+     [
       0,
       3,
       "kw"
@@ -4960,6 +5578,18 @@
     ],
     [],
     [],
+    [
+     [
+      5,
+      9,
+      "fn"
+     ],
+     [
+      10,
+      23,
+      "st"
+     ]
+    ],
     [
      [
       0,
@@ -5048,6 +5678,18 @@
     ],
     [],
     [],
+    [
+     [
+      5,
+      9,
+      "fn"
+     ],
+     [
+      10,
+      21,
+      "st"
+     ]
+    ],
     [
      [
       0,

@@ -18,6 +18,7 @@ from .langs import FAMILY, extract, extract_full, lang_for
 from .model import Def
 from .resolve import _drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty
 from .syntax import fit
+from .trace import reach
 from .typer import Typer
 
 SKIP_DIRS = {
@@ -486,6 +487,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         return b if b is not None and b.d is d else None
 
     callers_of: dict[str, dict[str, dict]] = defaultdict(dict)  # target box id -> caller key -> info
+    up: dict[int, dict[int, tuple]] = defaultdict(dict)  # id(method) -> id(caller) -> link, repo-wide (trace.py)
     caller_defs: dict[str, Def] = {}
     typer = Typer(idx)
     out_of_time = False
@@ -516,6 +518,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             for target, conf, via in links:
                 if target is d:
                     continue
+                seen = up[id(target)].get(id(d))
+                if seen is None or (conf == "sure" and seen[1] != "sure"):
+                    up[id(target)][id(d)] = (d, conf, call.line, via)
                 tbox = box_for(target)
                 if tbox is None and src_box is None:
                     continue
@@ -721,6 +726,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
             "lost_calls": b.lost,
             "base_side": b.status == "deleted",
+            "reach": (reach(d, [(c["def"], c["confidence"], c["line"], c.get("via"))
+                                for c in callers_of.get(b.id, {}).values()], up)
+                      if b.status in ("added", "modified") and not is_test_path(d.path) and d.kind != "test" else None),
         })
 
     by_id = {b["id"]: b for b in out_boxes}

@@ -156,6 +156,7 @@ setTimeout(() => {
     if (!allDown.hidden) allDown.click();
     out.downBarHidden = document.querySelector(".panel .diff .more.down").hidden;
     out.lastLine = [...document.querySelectorAll(".panel .diff .row .t")].pop().textContent;
+    out.reach = [...document.querySelectorAll(".panel .rel.reach li")].map(li => li.innerText.replace(/\\s+/g, " "));
     box.click();
   } catch (e) { out.error = String(e); }
   setTimeout(() => {

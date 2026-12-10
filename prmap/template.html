@@ -480,6 +480,11 @@ h1 {
 .rel .tg.newcall { color: var(--new); font-weight: 600; }
 .rel .tg.dead { color: var(--del); font-weight: 600; }
 .rel .tg.fits { color: var(--new); font-weight: 600; }
+.rel .nm.route { font-weight: 600; }
+.rel .nm.quiet { font: 12.5px/1.4 var(--sans); color: var(--ink2); }
+.rel .chain { grid-column: 1; font: 11.5px/1.5 var(--mono); color: var(--ink2); overflow-wrap: break-word; }
+.rel .chain i { font-style: normal; opacity: .55; padding: 0 4px; }
+.rel .chain b { font-weight: 600; color: var(--ink); }
 .lost { margin: 10px 0 0; font-size: 13px; color: var(--ink2); }
 .lost code { font: 12px var(--mono); color: var(--del); }
 .more { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
@@ -1709,6 +1714,27 @@ function relItem(c, kind) {
   return el("li", null, el("div", { class: "item" }, body));
 }
 
+// One way outside code reaches a changed method: where it comes in (a route, a job, or a method nothing in
+// the repo calls), then each method on the way down. Opens where it comes in: on the map if it is drawn there.
+function reachItem(e, b) {
+  const top = e.steps[0];
+  const drawn = [...boxes.values()].find(x => x.path === top.path && x.line === top.line && boxEl.has(x.id)
+                                             && !boxEl.get(x.id).hidden);
+  const names = [...e.steps.map(s => s.name), b.qual];
+  // Lines break after a dot or an arrow, never inside a name: Service.<wbr>method.
+  const name = (n) => n.split(".").flatMap((part, i) => i ? [".", el("wbr"), part] : [part]);
+  const chain = el("span", { class: "chain" },
+    names.flatMap((n, i) => [...(i ? [el("i", { text: "›" }), el("wbr")] : []),
+                             i === names.length - 1 ? el("b", null, name(n)) : el("span", null, name(n))]));
+  const loose = top.name === "(top level)" ? "Top-level code, run when its file loads" : "Nothing in the repo calls it";
+  const body = [el("span", { class: e.label ? "nm route" : "nm quiet", text: e.label || loose }),
+                chain, el("span", { class: "tg", text: e.sure ? "" : "probably" })];
+  if (drawn) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(drawn.id, true) }, body));
+  const url = blobUrl(top.path, top.call_line, false);
+  if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
+  return el("li", null, el("div", { class: "item" }, body));
+}
+
 function relList(items, kind, cap = 10) {
   const ul = el("ul", { class: "rel" }, items.slice(0, cap).map(c => relItem(c, kind)));
   if (items.length <= cap) return [ul];
@@ -1897,6 +1923,26 @@ function renderDetail(b) {
         el("summary", null, `Called from ${plural(tests.length, "test")}` + (inPr ? `, ${inPr} of them in this PR` : "")),
         ...relList(tests, "caller")));
     }
+  }
+  const r = b.reach;
+  if (r && r.entry) kids.push(el("p", { class: "note", text: `Itself an entry point: ${r.entry}` }));
+  if (r && r.ends.length) {
+    const total = r.ends.length + r.more_entries + r.more_roots;
+    kids.push(el("h2", null, "Reached from", el("span", { class: "ct", text: total })));
+    const ul = el("ul", { class: "rel reach" }, r.ends.slice(0, 5).map(e => reachItem(e, b)));
+    kids.push(ul);
+    if (r.ends.length > 5) {
+      const more = el("button", { class: "showall", type: "button", onclick: () => {
+        ul.append(...r.ends.slice(5).map(e => reachItem(e, b)));
+        more.remove();
+      } }, `Show all ${r.ends.length}`);
+      kids.push(more);
+    }
+    const bits = [`${plural(r.methods, "method")} on the way`];
+    if (r.tests) bits.push(`${plural(r.tests, "test")} not followed`);
+    if (r.more_entries + r.more_roots) bits.push(`${r.more_entries + r.more_roots} more not listed`);
+    if (r.deeper) bits.push("some chains go deeper than 8 steps");
+    kids.push(el("p", { class: "more", text: bits.join(", ") + "." }));
   }
   const callees = b.status === "context"
     ? (outEdges.get(b.id) || []).map(e => { const t = boxes.get(e.to);

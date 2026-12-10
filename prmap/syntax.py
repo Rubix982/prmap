@@ -1021,6 +1021,23 @@ def modifiers_of(lang: str, node: ts.Node) -> set[str]:
     return set()
 
 
+def marks_of(lang: str, node: ts.Node) -> list[str]:
+    """Annotations, attributes and decorators on a method or class, as written with spaces collapsed:
+    @GetMapping("/x") in Java, HttpGet("x") in C#, @app.route("/x") in Python. They say how a framework
+    reaches a method nobody in the repo calls (see entry.py)."""
+    def norm(n):
+        return " ".join(_text(n).split())
+    if lang == "java":
+        return [norm(a) for m in node.children if m.type == "modifiers"
+                for a in m.children if a.type in ("annotation", "marker_annotation")]
+    if lang == "csharp":
+        return [norm(a) for al in node.children if al.type == "attribute_list"
+                for a in al.named_children if a.type == "attribute"]
+    if lang == "python" and node.parent is not None and node.parent.type == "decorated_definition":
+        return [norm(c) for c in node.parent.children if c.type == "decorator"]
+    return []
+
+
 def visibility(lang: str, node: ts.Node) -> tuple[bool, bool]:
     """(private to its class, private to its crate) from the declaration's modifiers."""
     if lang == "rust":

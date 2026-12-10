@@ -58,6 +58,8 @@ class Def:
     modifiers: set = field(default_factory=set)  # static, abstract, virtual, override, ... as written
     ret_text: str | None = None  # the return type exactly as declared, void and Task included
     locals: set = field(default_factory=set)  # every name bound inside it: f() then calls the local, not a def
+    marks: list = field(default_factory=list)  # annotations, attributes, decorators as written: @GetMapping("/x")
+    class_marks: list = field(default_factory=list)  # the same on its class: @RequestMapping("/api")
 
     def code_at(self, line: int) -> str:
         """The source line a call sits on, trimmed."""
