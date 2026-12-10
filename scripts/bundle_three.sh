@@ -10,20 +10,23 @@ trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 npm init -y >/dev/null
 npm install --silent "three@$THREE" "esbuild@$ESBUILD"
-NAMES=$(python3 - "$ROOT/prmap/static/app.js" <<'PY'
+# One export line for the core names app.js imports, one for each add-on it imports.
+python3 - "$ROOT/prmap/static/app.js" > entry.js <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
 block = re.search(r'import \{(.*?)\} from "\./three\.js";', src, re.S).group(1)
-addons = {"OrbitControls", "CSS2DObject", "CSS2DRenderer", "RoundedBoxGeometry"}
-print(", ".join(n.strip() for n in block.split(",") if n.strip() and n.strip() not in addons))
+names = [n.strip() for n in block.split(",") if n.strip()]
+addons = {
+    "OrbitControls": "three/examples/jsm/controls/OrbitControls.js",
+    "CSS2DObject": "three/examples/jsm/renderers/CSS2DRenderer.js",
+    "CSS2DRenderer": "three/examples/jsm/renderers/CSS2DRenderer.js",
+    "RoundedBoxGeometry": "three/examples/jsm/geometries/RoundedBoxGeometry.js",
+}
+print("export { %s } from \"three\";" % ", ".join(n for n in names if n not in addons))
+for n in names:
+    if n in addons:
+        print("export { %s } from \"%s\";" % (n, addons[n]))
 PY
-)
-cat > entry.js <<JS
-export { $NAMES } from "three";
-export { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-export { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
-export { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-JS
 npx esbuild entry.js --bundle --format=esm --minify --legal-comments=inline --target=es2020 --outfile=three.js
 {
   printf '// three.js %s (https://threejs.org), MIT licence: see THREE-LICENSE.txt. Only the parts prmap uses,\n' "$THREE"

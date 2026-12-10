@@ -30,11 +30,13 @@ cd prmap
 `start.sh` checks for git, Python 3.10 or newer and the [GitHub CLI](https://cli.github.com) (logged in
 with `gh auth login`), installs prmap into `.venv` the first time (about a minute), and opens a
 page in your browser. Paste a pull request link anywhere on it, or pick one of the PRs waiting for your
-review, and the map builds on the page. Each folder is a plate and each method a stone. The changed
-methods drop in last, and the ripple each one sends out wakes the methods that call it: a thread draws
-from caller to callee, a caller that no longer fits turns red, and callers too many to draw circle their
-method as grains. Hover a stone to see only its neighbours; click it for its change and its callers with
-their calling lines. **2D** opens the flat map that `prmap <link>` writes, with search and lists.
+review, and the map builds on the page, seen from straight above. Each folder is a plate and each
+method a row on it with a stone at its start. The changed methods drop in last, and the ripple each one
+sends out wakes the methods that call it: a line runs from the caller's row into the method it calls,
+straight with rounded bends as in the 2D map, a caller that no longer fits turns red, and callers too
+many to draw circle their method as grains. Drag to move, scroll to zoom. Hover a row to see only its
+neighbours; click it for its change and its callers with their calling lines. **2D** opens the flat
+map that `prmap <link>` writes, with search and lists.
 
 The first map of a repository takes longest, while prmap copies its history (a minute and a half for a
 mid-sized Rust project); after that a map takes seconds.

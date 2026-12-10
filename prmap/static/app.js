@@ -1,13 +1,16 @@
-// prmap's page. Paste a pull request and its map builds in place: each folder is a plate on a table,
-// each method a stone, and every changed method drops in and sends a ripple out to the methods that
-// call it. Everything shown comes from the analysis prmap writes as JSON; text from the pull request
-// is only ever set as text, never parsed as HTML.
+// prmap's page. Paste a pull request and its map builds in place, seen from straight above: each folder
+// is a plate on a table, each method a row on it with a stone at its start. Lines run the way the 2D map
+// runs them: out of a caller's row, down a trunk beside the target's column, and into the target with
+// an arrow, straight, with rounded bends. Changed methods drop in and the ripple each sends out wakes the
+// methods that call it. Everything shown comes from the analysis prmap writes as JSON; text from the
+// pull request is drawn as text and never parsed as HTML.
 
 import {
-  Color, CubicBezierCurve3, DirectionalLight, Fog, Group, HemisphereLight, InstancedMesh,
-  LatheGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera,
-  PlaneGeometry, Raycaster, Scene, ShaderMaterial, ShadowMaterial, SphereGeometry, TubeGeometry, Vector2,
-  Vector3, Vector4, WebGLRenderer, OrbitControls, CSS2DObject, CSS2DRenderer, RoundedBoxGeometry,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, CurvePath, DirectionalLight, Fog, Group,
+  HemisphereLight, InstancedMesh, LatheGeometry, LineCurve3, MOUSE, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera, PlaneGeometry, QuadraticBezierCurve3,
+  Raycaster, SRGBColorSpace, Scene, ShaderMaterial, ShadowMaterial, SphereGeometry, TOUCH, TubeGeometry,
+  Vector2, Vector3, Vector4, WebGLRenderer, OrbitControls, RoundedBoxGeometry,
 } from "./three.js";
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +44,7 @@ function colors() {
   return {
     table: c("--table"), plate: c("--plate"), plateTest: c("--plate-test"), stone: c("--stone"),
     stoneTest: c("--stone-test"), thread: c("--thread"), ripple: c("--ripple"), mod: c("--mod"),
-    add: c("--add"), del: c("--del"), focus: c("--focus"),
+    add: c("--add"), del: c("--del"), focus: c("--focus"), ink: c("--ink"), ink2: c("--ink2"), ink3: c("--ink3"),
   };
 }
 
@@ -59,7 +62,60 @@ const PR_LINK = /^\s*(?:(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-
 function looksLikePr(text) { return PR_LINK.test(text || ""); }
 function shortRef(slug, number) { return slug ? `${slug}#${number}` : "example"; }
 
+// ---------------------------------------------------------------------------------------- sizes
+// World units. Seen from above, x runs right and z runs down the screen.
+
+const PLATE_H = 0.3;      // plate thickness
+const ROW = 0.92;         // one method per row
+const HEAD = 0.95;        // room for the folder's name at the top of a plate
+const PAD = 0.32;         // inside a plate, left and right
+const STONE_X = PAD + 0.3;
+const TEXT_X = STONE_X + 0.42;
+const TEXT_H = 0.3;       // height of a method name
+const GAP_X = 3.6;        // between columns: room for the trunks
+const GAP_Z = 0.85;       // between plates in a column
+const LINE_Y = PLATE_H + 0.02;
+const ARROW = 0.24;
+const RIPPLES = 24;
+const MONO = '500 64px "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+const MONO_BOLD = MONO.replace("500", "700");
+const SANS_BOLD = '650 64px -apple-system, "Segoe UI", system-ui, sans-serif';
+
 // ---------------------------------------------------------------------------------------- the world
+
+const RIPPLE_VERTEX = `
+varying vec2 vP;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vP = w.xz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+// Ripples are drawn in the table itself: thin rings of constant width, passing under the plates.
+const RIPPLE_FRAGMENT = `
+uniform float uTime;
+uniform vec3 uColor;
+uniform vec4 uR[${RIPPLES}];
+uniform vec2 uS[${RIPPLES}];
+varying vec2 vP;
+void main() {
+  float a = 0.0;
+  for (int i = 0; i < ${RIPPLES}; i++) {
+    vec4 r = uR[i];
+    float age = uTime - r.z;
+    if (age < 0.0 || r.w <= 0.0) continue;
+    float rad = age * uS[i].x;
+    float life = rad / uS[i].y;
+    if (life > 1.0) continue;
+    float dist = distance(vP, r.xy);
+    float w = 0.05 + 0.012 * rad;
+    a += r.w * (1.0 - smoothstep(0.0, w, abs(dist - rad))) * pow(1.0 - life, 1.5);
+    a += r.w * 0.4 * (1.0 - smoothstep(0.0, w, abs(dist - rad * 0.7))) * pow(1.0 - life, 2.2);
+  }
+  gl_FragColor = vec4(uColor, clamp(a, 0.0, 0.9));
+  #include <colorspace_fragment>
+}`;
+
+const TOP = 0.0001; // looking straight down; a hair off vertical keeps "up" on the screen pointing at -z
 
 class World {
   constructor(stage) {
@@ -68,37 +124,36 @@ class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     stage.append(this.renderer.domElement);
-    this.labels = new CSS2DRenderer();
-    this.labels.domElement.className = "labels";
-    stage.append(this.labels.domElement);
 
     this.scene = new Scene();
-    this.camera = new PerspectiveCamera(34, 1, 0.1, 600);
-    this.camera.position.set(0, 30, 20);
+    this.camera = new PerspectiveCamera(28, 1, 0.1, 800);
+    this.camera.position.set(0, 34, TOP);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     Object.assign(this.controls, {
-      enableDamping: true, dampingFactor: 0.08, minDistance: 4, maxDistance: 160,
-      minPolarAngle: 0.08, maxPolarAngle: 1.25, screenSpacePanning: false, zoomToCursor: true,
+      enableRotate: false, enableDamping: true, dampingFactor: 0.1, minDistance: 3, maxDistance: 300,
+      screenSpacePanning: true, zoomToCursor: true,
     });
+    this.controls.mouseButtons = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+    this.controls.touches = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_PAN };
     this.controls.addEventListener("start", () => { this.cameraTween = null; });
 
     this.hemi = new HemisphereLight(0xffffff, 0xffffff, 1.5);
     this.sun = new DirectionalLight(0xffffff, 1.7);
-    this.sun.position.set(-14, 26, 16);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.radius = 5;
-    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.radius = 4;
+    this.sun.shadow.bias = -0.0005;
     this.scene.add(this.hemi, this.sun, this.sun.target);
+    this.placeSun(0, 0, 20);
 
-    this.floor = new Mesh(new PlaneGeometry(800, 800), new ShadowMaterial({ opacity: 0.14 }));
+    this.floor = new Mesh(new PlaneGeometry(1200, 1200), new ShadowMaterial({ opacity: 0.14 }));
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.receiveShadow = true;
     this.scene.add(this.floor);
 
     this.ripples = Array.from({ length: RIPPLES }, () => new Vector4(0, 0, -1e6, 0));
     this.rippleShape = Array.from({ length: RIPPLES }, () => new Vector2(1, 1));
-    this.water = new Mesh(new PlaneGeometry(600, 600), new ShaderMaterial({
+    this.water = new Mesh(new PlaneGeometry(1200, 1200), new ShaderMaterial({
       transparent: true, depthWrite: false,
       uniforms: { uTime: { value: 0 }, uColor: { value: new Color() }, uR: { value: this.ripples }, uS: { value: this.rippleShape } },
       vertexShader: RIPPLE_VERTEX, fragmentShader: RIPPLE_FRAGMENT,
@@ -107,6 +162,7 @@ class World {
     this.water.position.y = 0.004;
     this.scene.add(this.water);
     this.rippleNext = 0;
+
     this.tweens = new Set();
     this.frameHooks = new Set();
     this.now = performance.now();
@@ -116,15 +172,23 @@ class World {
     this.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
+  // The light comes from the upper left, so every plate and stone casts a short shadow down and right.
+  placeSun(x, z, size) {
+    this.sun.position.set(x - 7, 30, z - 9);
+    this.sun.target.position.set(x, 0, z);
+    Object.assign(this.sun.shadow.camera, { left: -size, right: size, top: size, bottom: -size, near: 1, far: 100 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+  }
+
   applyColors() {
     this.c = colors();
     this.scene.background = this.c.table;
-    this.scene.fog = new Fog(this.c.table, 70, 190);
+    this.scene.fog = new Fog(this.c.table, 120, 400);
     this.hemi.groundColor = this.c.table;
     const dark = darkMode.matches;
     this.hemi.intensity = dark ? 0.9 : 1.5;
     this.sun.intensity = dark ? 1.0 : 1.7;
-    this.floor.material.opacity = dark ? 0.35 : 0.14;
+    this.floor.material.opacity = dark ? 0.35 : 0.13;
     this.water.material.uniforms.uColor.value.copy(this.c.ripple);
   }
 
@@ -133,7 +197,6 @@ class World {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.labels.setSize(w, h);
   }
 
   tween({ delay = 0, dur, ease: fn = ease.out, step, done }) {
@@ -175,58 +238,30 @@ class World {
     for (const hook of this.frameHooks) hook(time / 1000, dt);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
-    this.labels.render(this.scene, this.camera);
   }
+}
+
+// From straight above: the camera that shows every point inside the part of the screen the page's
+// own controls leave free (insets in pixels: the name in the top corner, the legend at the bottom,
+// the drawer on the right when it is open).
+function fitView(cam, points, { top = 104, bottom = 52, left = 24, right = 24, margin = 0.97 } = {}) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+  const W = innerWidth, H = innerHeight;
+  const fw = Math.max(0.3, (W - left - right) / W), fh = Math.max(0.3, (H - top - bottom) / H);
+  const tan = Math.tan((cam.fov * Math.PI) / 360);
+  const height = Math.max((x1 - x0) / (2 * tan * cam.aspect * fw * margin), (z1 - z0) / (2 * tan * fh * margin), 5);
+  const halfW = tan * height * cam.aspect, halfH = tan * height;
+  const cx = (x0 + x1) / 2 - ((left - right) / W) * halfW;
+  const cz = (z0 + z1) / 2 - ((top - bottom) / H) * halfH;
+  return { target: new Vector3(cx, 0, cz), position: new Vector3(cx, height + PLATE_H, cz + TOP) };
+}
+
+function drawerWidth() {
+  return innerWidth > 900 ? Math.min(560, innerWidth - 24) + 36 : 24;
 }
 
 // ---------------------------------------------------------------------------------------- shapes
-
-// Find the camera that shows every point, at a fixed angle, inside the free part of the screen (the
-// left part when the drawer is open), by projecting the points rather than assuming a symmetric map.
-function fitView(cam, points, { polar = 0.92, free = 1, margin = 0.86 } = {}) {
-  const probe = cam.clone();
-  // On a tall screen the map turns a quarter, so its long side runs down the screen.
-  const turn = cam.aspect < 0.85 ? Math.PI / 2 : 0;
-  const dir = new Vector3(Math.sin(polar) * Math.sin(turn), Math.cos(polar), Math.sin(polar) * Math.cos(turn));
-  const target = points.reduce((a, p) => a.add(p), new Vector3()).multiplyScalar(1 / points.length);
-  target.y = 0;
-  const v = new Vector3();
-  const place = (d) => { probe.position.copy(target).addScaledVector(dir, d); probe.lookAt(target); probe.updateMatrixWorld(); };
-  const extent = () => {
-    const e = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
-    for (const p of points) {
-      v.copy(p).project(probe);
-      if (v.z > 1) return null;
-      e.x0 = Math.min(e.x0, v.x); e.x1 = Math.max(e.x1, v.x); e.y0 = Math.min(e.y0, v.y); e.y1 = Math.max(e.y1, v.y);
-    }
-    return e;
-  };
-  let dist = 20;
-  for (let pass = 0; pass < 4; pass++) {
-    let lo = 3, hi = 600;
-    for (let i = 0; i < 26; i++) {
-      const mid = (lo + hi) / 2;
-      place(mid);
-      const e = extent();
-      if (e && (e.x1 - e.x0) / 2 <= margin * free && (e.y1 - e.y0) / 2 <= margin) hi = mid; else lo = mid;
-    }
-    dist = hi;
-    place(dist);
-    const e = extent();
-    if (!e) break;
-    const halfH = Math.tan((probe.fov * Math.PI) / 360) * dist, halfW = halfH * probe.aspect;
-    const right = new Vector3().setFromMatrixColumn(probe.matrixWorld, 0);
-    const up = new Vector3().setFromMatrixColumn(probe.matrixWorld, 1);
-    target.addScaledVector(right, ((e.x0 + e.x1) / 2 - (free - 1)) * halfW);
-    target.addScaledVector(up, ((e.y0 + e.y1) / 2) * halfH);
-  }
-  place(dist);
-  return { target: target.clone(), position: probe.position.clone() };
-}
-
-function drawerShare() {
-  return innerWidth > 900 ? (Math.min(560, innerWidth - 24) + 24) / innerWidth : 0;
-}
 
 const pebbles = new Map();
 function pebble(r, h) {
@@ -243,86 +278,208 @@ function pebble(r, h) {
   return pebbles.get(key);
 }
 
-const PLATE_H = 0.42, CELL = 1.4, PAD = 0.55, FRONT = 0.62, GAP_X = 4.4, GAP_Z = 1.3, RIPPLES = 24;
-
-function sizeOf(box) {
-  if (box.status === "context") return box.test ? { r: 0.34, h: 0.24 } : { r: 0.4, h: 0.28 };
-  const callers = box.caller_total || 0;
-  return { r: Math.min(0.62, 0.5 + 0.025 * Math.log2(1 + callers)), h: 0.42 };
+// Text drawn into the table: white on a canvas, tinted by its material, so it dims and recolours like
+// everything else and scales with the zoom.
+const measurer = document.createElement("canvas").getContext("2d");
+function textWidth(text, font, height) {
+  measurer.font = font;
+  return (measurer.measureText(text).width / 64) * height;
+}
+function fitText(text, font, height, max) {
+  if (textWidth(text, font, height) <= max) return text;
+  let lo = 0, hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (textWidth(text.slice(0, mid) + "…", font, height) <= max) lo = mid; else hi = mid - 1;
+  }
+  return text.slice(0, lo) + "…";
+}
+function textMesh(text, font, height, color) {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(text).width) + 8, h = 84;
+  canvas.width = w;
+  canvas.height = h;
+  ctx.font = font;
+  ctx.fillStyle = "#fff";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 4, h / 2);
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  map.anisotropy = 4;
+  const worldH = (height * h) / 64;
+  const mesh = new Mesh(new PlaneGeometry((w / h) * worldH, worldH),
+    new MeshBasicMaterial({ map, color, transparent: true, depthWrite: false }));
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.userData.width = (w / h) * worldH;
+  mesh.renderOrder = 3;
+  return mesh;
 }
 
-// Ripples are drawn in the table itself: thin rings of constant width, passing under the plates.
-const RIPPLE_VERTEX = `
-varying vec2 vP;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vP = w.xz;
-  gl_Position = projectionMatrix * viewMatrix * w;
-}`;
-const RIPPLE_FRAGMENT = `
-uniform float uTime;
-uniform vec3 uColor;
-uniform vec4 uR[${24}];
-uniform vec2 uS[${24}];
-varying vec2 vP;
-void main() {
-  float a = 0.0;
-  for (int i = 0; i < ${24}; i++) {
-    vec4 r = uR[i];
-    float age = uTime - r.z;
-    if (age < 0.0 || r.w <= 0.0) continue;
-    float rad = age * uS[i].x;
-    float life = rad / uS[i].y;
-    if (life > 1.0) continue;
-    float dist = distance(vP, r.xy);
-    float w = 0.05 + 0.012 * rad;
-    a += r.w * (1.0 - smoothstep(0.0, w, abs(dist - rad))) * pow(1.0 - life, 1.5);
-    a += r.w * 0.4 * (1.0 - smoothstep(0.0, w, abs(dist - rad * 0.7))) * pow(1.0 - life, 2.2);
-  }
-  gl_FragColor = vec4(uColor, clamp(a, 0.0, 0.9));
-  #include <colorspace_fragment>
-}`;
+function arrowGeometry() {
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(new Float32Array([0, 0, 0, -ARROW, 0, -0.1, -ARROW, 0, 0.1]), 3));
+  g.setIndex([0, 1, 2]);
+  return g;
+}
+
+function sizeOf(box) {
+  if (box.status === "context") return box.test ? { r: 0.22, h: 0.16 } : { r: 0.25, h: 0.18 };
+  return { r: 0.31, h: 0.26 };
+}
+
+// ---------------------------------------------------------------------------------------- layout
+// Columns by the analysis's rank (callers to the left of what they call), plates stacked in each
+// column, one row per method in the order of the files, as the 2D map lays them out.
 
 function layout(model) {
   const boxes = new Map(model.boxes.map((b) => [b.id, b]));
   const plates = model.components.map((comp) => {
     const ids = comp.files.flatMap((f) => f.boxes).filter((id) => boxes.has(id));
-    ids.sort((a, b) => (boxes.get(a).status === "context") - (boxes.get(b).status === "context"));
-    const n = Math.max(ids.length, 1);
-    const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(n * 1.6))));
-    const rows = Math.ceil(n / cols);
-    return { comp, ids, cols, w: cols * CELL + PAD, d: rows * CELL + PAD + FRONT, x: 0, z: 0 };
+    let need = 0;
+    for (const id of ids) {
+      const b = boxes.get(id);
+      need = Math.max(need, textWidth(b.qual || b.name, b.status === "context" ? MONO : MONO_BOLD, TEXT_H) + 1.4);
+    }
+    return { comp, ids, need, d: HEAD + ids.length * ROW + 0.25, x: 0, z: 0, w: 0 };
   });
   const ranks = [...new Set(plates.map((p) => p.comp.rank))].sort((a, b) => a - b);
+  const cols = [];
   let x = 0;
   for (const rank of ranks) {
     const column = plates.filter((p) => p.comp.rank === rank).sort((a, b) => a.comp.order - b.comp.order);
-    const width = Math.max(...column.map((p) => p.w));
+    const width = Math.min(11, Math.max(4.6, TEXT_X + Math.max(...column.map((p) => p.need)) + PAD));
     let z = 0;
-    for (const p of column) { p.x = x + width / 2; p.z = z + p.d / 2; z += p.d + GAP_Z; }
-    const depth = z - GAP_Z;
-    for (const p of column) p.z -= depth / 2;
+    for (const p of column) { p.w = width; p.x = x + width / 2; p.z = z + p.d / 2; z += p.d + GAP_Z; }
+    cols[rank] = { l: x, r: x + width, plates: column };
     x += width + GAP_X;
   }
-  const shift = (x - GAP_X) / 2;
-  const stones = new Map();
-  let minZ = Infinity, maxZ = -Infinity;
+  // Centre the map on the origin.
+  const all = plates.length ? plates : [];
+  const minZ = Math.min(...all.map((p) => p.z - p.d / 2), 0), maxZ = Math.max(...all.map((p) => p.z + p.d / 2), 1);
+  const dx = -(x - GAP_X) / 2, dz = -(minZ + maxZ) / 2;
+  for (const p of plates) { p.x += dx; p.z += dz; }
+  for (const c of cols) if (c) { c.l += dx; c.r += dx; }
+  const rows = new Map();
   for (const p of plates) {
-    p.x -= shift;
-    minZ = Math.min(minZ, p.z - p.d / 2);
-    maxZ = Math.max(maxZ, p.z + p.d / 2);
+    const left = p.x - p.w / 2, top = p.z - p.d / 2;
     p.ids.forEach((id, i) => {
-      const col = i % p.cols, row = Math.floor(i / p.cols);
       const box = boxes.get(id);
-      stones.set(id, {
-        box, plate: p, ...sizeOf(box),
-        x: p.x - p.w / 2 + PAD / 2 + CELL / 2 + col * CELL,
-        z: p.z - p.d / 2 + PAD / 2 + CELL / 2 + row * CELL,
+      const size = sizeOf(box);
+      const sx = left + STONE_X;
+      rows.set(id, {
+        box, plate: p, ...size, i, col: p.comp.rank,
+        x: sx, z: top + HEAD + (i + 0.5) * ROW,
+        start: sx - size.r - 0.03, end: left + p.w, textX: left + TEXT_X,
       });
     });
   }
-  const width = Math.max(x - GAP_X, 4);
-  return { plates, stones, width, depth: Math.max(maxZ - minZ, 4), centreZ: (minZ + maxZ) / 2 };
+  return { plates, cols, rows, width: Math.max(x - GAP_X, 4), depth: maxZ - minZ };
+}
+
+// The 2D map's routing: every target gets its own trunk beside its column, and lines that skip a
+// column travel along a free band between the plates of the columns in between.
+function routes(L, edges) {
+  const lanes = new Map();
+  const lane = (side, col, key) => {
+    const k = side + col;
+    if (!lanes.has(k)) lanes.set(k, new Map());
+    const m = lanes.get(k);
+    if (!m.has(key)) m.set(key, m.size);
+    return m.get(key);
+  };
+  const step = 0.16, maxLanes = Math.max(1, Math.floor((GAP_X / 2 - 0.4) / step));
+  const Lx = (col, key) => L.cols[col].l - 0.4 - (lane("L", col, key) % maxLanes) * step;
+  const Rx = (col, key) => L.cols[col].r + 0.4 + (lane("R", col, key) % maxLanes) * step;
+  const used = new Map();
+  const corridor = (c1, c2, want) => {
+    let free = [[-Infinity, Infinity]];
+    for (let k = Math.min(c1, c2) + 1; k < Math.max(c1, c2); k++) {
+      if (!L.cols[k]) continue;
+      const gaps = [];
+      let z = -Infinity;
+      for (const p of L.cols[k].plates) {
+        const t = p.z - p.d / 2, b = p.z + p.d / 2;
+        if (t - 0.2 > z) gaps.push([z, t - 0.2]);
+        z = Math.max(z, b + 0.2);
+      }
+      gaps.push([z, Infinity]);
+      const next = [];
+      for (const [a, b] of free) for (const [c, d] of gaps) {
+        const lo = Math.max(a, c), hi = Math.min(b, d);
+        if (hi - lo >= 0.3) next.push([lo, hi]);
+      }
+      free = next;
+    }
+    if (!free.length) return want;
+    let best = free[0], bestD = Infinity;
+    for (const iv of free) {
+      const d = Math.abs(Math.min(Math.max(want, iv[0]), iv[1]) - want);
+      if (d < bestD) { bestD = d; best = iv; }
+    }
+    const key = `${best[0]}`;
+    const n = used.get(key) || 0;
+    used.set(key, n + 1);
+    if (best[1] === Infinity) return best[0] + 0.3 + n * 0.16;
+    if (best[0] === -Infinity) return best[1] - 0.3 - n * 0.16;
+    const room = Math.max(1, Math.floor((best[1] - best[0] - 0.2) / 0.16));
+    return (best[0] + best[1]) / 2 + ((n % room) - (room - 1) / 2) * 0.16;
+  };
+  const out = [];
+  const list = edges.filter((e) => L.rows.has(e.from) && L.rows.has(e.to) && e.from !== e.to);
+  list.sort((a, b) => L.rows.get(a.to).z - L.rows.get(b.to).z);
+  for (const e of list) {
+    const A = L.rows.get(e.from), B = L.rows.get(e.to);
+    const between = [];
+    for (let k = Math.min(A.col, B.col) + 1; k < Math.max(A.col, B.col); k++) if (L.cols[k]) between.push(k);
+    let pts;
+    if (B.col === A.col) {
+      const x = Rx(B.col, e.to);
+      pts = [[A.end, A.z], [x, A.z], [x, B.z], [B.end, B.z]];
+    } else if (B.col > A.col && !between.length) {
+      const x = Lx(B.col, e.to);
+      pts = [[A.end, A.z], [x, A.z], [x, B.z], [B.start, B.z]];
+    } else if (B.col < A.col && !between.length) {
+      const x = Rx(B.col, e.to);
+      pts = [[A.start, A.z], [x, A.z], [x, B.z], [B.end, B.z]];
+    } else {
+      const z = corridor(A.col, B.col, (A.z + B.z) / 2);
+      if (B.col > A.col) {
+        const x1 = Rx(A.col, "from:" + e.from), x2 = Lx(B.col, e.to);
+        pts = [[A.end, A.z], [x1, A.z], [x1, z], [x2, z], [x2, B.z], [B.start, B.z]];
+      } else {
+        const x1 = Lx(A.col, "from:" + e.from), x2 = Rx(B.col, e.to);
+        pts = [[A.start, A.z], [x1, A.z], [x1, z], [x2, z], [x2, B.z], [B.end, B.z]];
+      }
+    }
+    out.push({ e, pts: pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-6) });
+  }
+  return out;
+}
+
+// Straight runs joined by rounded bends, ending short of the arrow's tip.
+function elbowPath(pts, radius = 0.24) {
+  const v = (p) => new Vector3(p[0], LINE_Y, p[1]);
+  const path = new CurvePath();
+  const end = pts.at(-1), prev = pts.at(-2);
+  const len = Math.hypot(end[0] - prev[0], end[1] - prev[1]);
+  const cut = Math.min(ARROW * 0.8, len * 0.6);
+  const last = [end[0] - ((end[0] - prev[0]) / len) * cut, end[1] - ((end[1] - prev[1]) / len) * cut];
+  const p = [...pts.slice(0, -1), last];
+  let from = v(p[0]);
+  for (let i = 1; i < p.length - 1; i++) {
+    const [x0, z0] = p[i - 1], [x1, z1] = p[i], [x2, z2] = p[i + 1];
+    const d1 = Math.hypot(x1 - x0, z1 - z0), d2 = Math.hypot(x2 - x1, z2 - z1);
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    const a = v([x1 - ((x1 - x0) / d1) * r, z1 - ((z1 - z0) / d1) * r]);
+    const b = v([x1 + ((x2 - x1) / d2) * r, z1 + ((z2 - z1) / d2) * r]);
+    if (from.distanceTo(a) > 1e-4) path.add(new LineCurve3(from, a));
+    path.add(new QuadraticBezierCurve3(a, v([x1, z1]), b));
+    from = b;
+  }
+  path.add(new LineCurve3(from, v(p.at(-1))));
+  return { path, tip: v(end), angle: Math.atan2(-(end[1] - prev[1]), end[0] - prev[0]) };
 }
 
 // ---------------------------------------------------------------------------------------- one map
@@ -343,12 +500,12 @@ class MapView {
     this.focused = null;
     this.findBreaks();
     this.buildPlates();
-    this.buildStones();
+    this.buildRows();
     this.buildEdges();
     this.buildGrains();
-    this.fitShadows();
-    const f = this.framing(), dist = f.position.distanceTo(f.target);
-    Object.assign(world.scene.fog, { near: dist + 25, far: dist * 2.6 + 70 });
+    const f = this.framing(), height = f.position.y;
+    Object.assign(world.scene.fog, { near: height * 2, far: height * 5 + 100 });
+    world.placeSun(0, 0, Math.max(this.L.width, this.L.depth) / 2 + 8);
     this.hook = (t, dt) => this.tick(t, dt);
     world.frameHooks.add(this.hook);
     if (entrance && !still.matches) this.enter(); else this.settle();
@@ -356,22 +513,21 @@ class MapView {
 
   findBreaks() {
     this.breakEdges = new Set();
-    this.breakStones = new Set();
+    this.breakRows = new Set();
     this.hiddenBreaks = new Map();
     for (const b of this.model.boxes) {
       if (b.status === "context") continue;
       for (const c of b.callers || []) {
         if (c.fit !== "breaks") continue;
-        if (c.id && this.L.stones.has(c.id)) { this.breakEdges.add(`${c.id}>${b.id}`); this.breakStones.add(c.id); }
+        if (c.id && this.L.rows.has(c.id)) { this.breakEdges.add(`${c.id}>${b.id}`); this.breakRows.add(c.id); }
         else this.hiddenBreaks.set(b.id, (this.hiddenBreaks.get(b.id) || 0) + 1);
       }
     }
     // Anything still calling a method the pull request removes will break.
     for (const e of this.model.edges) {
-      const to = this.L.stones.get(e.to);
-      if (to?.box.status === "deleted" && this.L.stones.has(e.from)) {
+      if (this.L.rows.get(e.to)?.box.status === "deleted" && this.L.rows.has(e.from)) {
         this.breakEdges.add(`${e.from}>${e.to}`);
-        this.breakStones.add(e.from);
+        this.breakRows.add(e.from);
       }
     }
   }
@@ -386,95 +542,101 @@ class MapView {
   buildPlates() {
     this.plateMeshes = [];
     for (const p of this.L.plates) {
-      const mat = new MeshStandardMaterial({ color: p.comp.test ? this.c.plateTest : this.c.plate, roughness: 0.92 });
-      const mesh = new Mesh(new RoundedBoxGeometry(p.w, PLATE_H, p.d, 4, 0.14), mat);
+      const mat = new MeshStandardMaterial({ color: p.comp.test ? this.c.plateTest : this.c.plate, roughness: 0.92, transparent: true });
+      const mesh = new Mesh(new RoundedBoxGeometry(p.w, PLATE_H, p.d, 4, 0.12), mat);
       mesh.position.set(p.x, PLATE_H / 2, p.z);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData.plate = p;
       this.group.add(mesh);
       p.mesh = mesh;
       const parts = (p.comp.name || "").split("/").filter(Boolean);
-      const text = parts.length ? parts.slice(-2).join("/") : "repository root";
-      const label = new CSS2DObject(el("div", { class: "lbl plate" + (p.comp.test ? " test" : ""), text, title: p.comp.name }));
-      label.center.set(0, 0.5);
-      label.position.set(-p.w / 2 + 0.4, PLATE_H / 2 + 0.01, p.d / 2 - FRONT / 2);
-      mesh.add(label);
-      p.label = label;
+      const name = fitText(parts.length ? parts.slice(-2).join("/") : "repository root", SANS_BOLD, 0.3, p.w - 2 * PAD);
+      p.title = textMesh(name, SANS_BOLD, 0.3, p.comp.test ? this.c.ink3 : this.c.ink2);
+      p.title.position.set(p.x - p.w / 2 + PAD + p.title.userData.width / 2, PLATE_H + 0.006, p.z - p.d / 2 + HEAD / 2 + 0.05);
+      this.group.add(p.title);
       this.plateMeshes.push(mesh);
     }
   }
 
-  buildStones() {
-    this.stoneMeshes = [];
-    for (const [id, s] of this.L.stones) {
-      const changed = s.box.status !== "context";
-      const color = this.breakStones.has(id) ? this.c.del : this.statusColor(s.box);
+  buildRows() {
+    this.hitMeshes = [];
+    for (const [id, s] of this.L.rows) {
+      const box = s.box, changed = box.status !== "context";
+      const color = this.breakRows.has(id) ? this.c.del : this.statusColor(box);
       const mat = new MeshStandardMaterial({
         color, roughness: changed ? 0.35 : 0.55, transparent: true,
         emissive: changed ? color : new Color(0), emissiveIntensity: changed ? 0.12 : 0,
       });
-      if (s.box.status === "deleted") { mat.opacity = 0.38; mat.emissiveIntensity = 0.3; }
-      const mesh = new Mesh(pebble(s.r, s.h), mat);
-      mesh.position.set(s.x, PLATE_H, s.z);
-      mesh.castShadow = true;
-      mesh.userData.id = id;
-      this.group.add(mesh);
-      s.mesh = mesh;
+      if (box.status === "deleted") { mat.opacity = 0.4; mat.emissiveIntensity = 0.3; }
+      s.mesh = new Mesh(pebble(s.r, s.h), mat);
+      s.mesh.position.set(s.x, PLATE_H, s.z);
+      s.mesh.castShadow = true;
       s.restY = PLATE_H;
-      s.top = new Vector3(s.x, PLATE_H + s.h * 1.09, s.z);
       s.edges = [];
-      this.stoneMeshes.push(mesh);
+      this.group.add(s.mesh);
 
-      const lines = [el("span", { text: s.box.qual || s.box.name })];
-      if (changed) {
-        const total = s.box.caller_total || 0;
-        const breaks = (s.box.callers || []).filter((c) => c.fit === "breaks").length;
-        if (breaks) lines.push(el("small", { class: "bad", text: `${breaks} ${breaks === 1 ? "caller breaks" : "callers break"}` }));
-        else if (total) lines.push(el("small", { text: `${total} ${total === 1 ? "caller" : "callers"}` }));
-        else if (s.box.status === "added" && !s.box.test) lines.push(el("small", { text: "nothing calls it yet" }));
+      // The row: a quiet band you can hover, the method's name, and for a changed method its callers.
+      const row = new Mesh(new PlaneGeometry(s.plate.w - 0.16, ROW - 0.08),
+        new MeshBasicMaterial({ color: this.c.focus, transparent: true, opacity: 0, depthWrite: false }));
+      row.rotation.x = -Math.PI / 2;
+      row.position.set(s.plate.x, PLATE_H + 0.003, s.z);
+      row.userData.id = id;
+      row.renderOrder = 1;
+      s.row = row;
+      this.group.add(row);
+      this.hitMeshes.push(row);
+
+      let room = s.end - s.textX - PAD;
+      const parts = [];
+      const total = box.caller_total || 0;
+      const breaks = (box.callers || []).filter((c) => c.fit === "breaks").length;
+      if (changed && (breaks || total)) {
+        const count = breaks ? `${breaks} break` : String(total);
+        const m = textMesh(count, MONO, 0.24, breaks ? this.c.del : this.c.ink3);
+        m.position.set(s.end - PAD - m.userData.width / 2, PLATE_H + 0.006, s.z);
+        parts.push(m);
+        room -= m.userData.width + 0.3;
       }
-      const label = new CSS2DObject(el("div", { class: "lbl off" + (changed ? " changed" : "") }, lines));
-      label.center.set(0.5, 1);
-      label.position.set(0, s.h * 1.1, 0);
-      mesh.add(label);
-      s.label = label;
-      s.alwaysLabelled = changed;
-      const breaks = (s.box.callers || []).filter((c) => c.fit === "breaks").length;
-      s.priority = breaks * 1000 + (s.box.status === "deleted" ? 500 : 0) + (s.box.caller_total || 0) + (changed ? 1 : 0);
+      const font = changed ? MONO_BOLD : MONO;
+      const label = fitText(box.qual || box.name, font, TEXT_H, room);
+      const tint = changed ? this.c.ink : box.test ? this.c.ink3 : this.c.ink2;
+      const text = textMesh(label, font, TEXT_H, tint);
+      text.position.set(s.textX + text.userData.width / 2, PLATE_H + 0.006, s.z);
+      parts.push(text);
+      for (const m of parts) this.group.add(m);
+      s.texts = parts;
     }
   }
 
   buildEdges() {
-    const dotGeo = new SphereGeometry(0.034, 8, 6);
+    const dotGeo = new SphereGeometry(0.032, 8, 6);
+    const arrowGeo = arrowGeometry();
     const dots = [];
-    for (const e of this.model.edges) {
-      const a = this.L.stones.get(e.from), b = this.L.stones.get(e.to);
-      if (!a || !b || a === b) continue;
-      const start = a.top, end = b.top;
-      const dist = start.distanceTo(end);
-      const lift = 0.6 + dist * 0.16;
-      const dir = end.clone().sub(start).setY(0).normalize();
-      const curve = new CubicBezierCurve3(
-        start, start.clone().add(new Vector3(0, lift, 0)).addScaledVector(dir, dist * 0.12),
-        end.clone().add(new Vector3(0, lift, 0)).addScaledVector(dir, -dist * 0.12), end);
-      const length = curve.getLength();
+    for (const { e, pts } of routes(this.L, this.model.edges)) {
+      const a = this.L.rows.get(e.from), b = this.L.rows.get(e.to);
+      const { path, tip, angle } = elbowPath(pts);
+      const length = path.getLength();
       const broken = this.breakEdges.has(`${e.from}>${e.to}`);
-      const edge = { from: a, to: b, curve, length, broken, sure: e.confidence === "sure", drawn: 0, t: Math.random() };
+      const edge = { from: a, to: b, path, corners: pts, length, broken, sure: e.confidence === "sure" && !e.ref, drawn: 0, t: Math.random() };
+      const color = broken ? this.c.del : this.c.thread;
       if (edge.sure) {
-        const segments = Math.min(140, Math.max(24, Math.ceil(length * 7)));
-        const geo = new TubeGeometry(curve, segments, e.ref ? 0.014 : 0.022, 6, false);
+        const segments = Math.min(400, Math.max(30, Math.ceil(length * 12)));
+        const geo = new TubeGeometry(path, segments, 0.022, 6, false);
         edge.indexCount = geo.index.count;
         geo.setDrawRange(0, 0);
-        edge.mesh = new Mesh(geo, new MeshBasicMaterial({
-          color: broken ? this.c.del : this.c.thread, transparent: true, opacity: broken ? 0.9 : 0.5, depthWrite: false,
-        }));
-        edge.mesh.renderOrder = 1;
+        edge.mesh = new Mesh(geo, new MeshBasicMaterial({ color, transparent: true, opacity: broken ? 0.95 : 0.6, depthWrite: false }));
+        edge.mesh.renderOrder = 2;
         this.group.add(edge.mesh);
       } else {
-        const n = Math.max(4, Math.round(length / 0.2));
+        const n = Math.max(4, Math.round(length / 0.17));
         edge.dots = [];
-        for (let i = 1; i < n; i++) { edge.dots.push(dots.length); dots.push({ edge, p: curve.getPointAt(i / n) }); }
+        for (let i = 1; i <= n; i++) { edge.dots.push(dots.length); dots.push({ edge, p: path.getPointAt(i / n) }); }
       }
+      edge.arrow = new Mesh(arrowGeo, new MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false }));
+      edge.arrow.position.copy(tip);
+      edge.arrow.rotation.y = angle;
+      edge.arrow.renderOrder = 2;
+      this.group.add(edge.arrow);
       a.edges.push(edge);
       b.edges.push(edge);
       this.edges.push(edge);
@@ -483,39 +645,39 @@ class MapView {
     if (dots.length) {
       this.dots = new InstancedMesh(dotGeo, new MeshBasicMaterial({ transparent: true, depthWrite: false }), dots.length);
       dots.forEach((d, i) => this.dots.setColorAt(i, d.edge.broken ? this.c.del : this.c.thread));
-      this.dots.renderOrder = 1;
+      this.dots.renderOrder = 2;
       this.group.add(this.dots);
     }
-    const beadCount = this.edges.reduce((n, e) => n + (e.length > 7 ? 2 : 1), 0);
+    const beadCount = this.edges.reduce((n, e) => n + (e.length > 9 ? 2 : 1), 0);
     if (beadCount) {
-      this.beads = new InstancedMesh(new SphereGeometry(0.06, 12, 8), new MeshBasicMaterial(), beadCount);
+      this.beads = new InstancedMesh(new SphereGeometry(0.055, 12, 8), new MeshBasicMaterial(), beadCount);
       let i = 0;
       for (const e of this.edges) {
         e.beads = [];
-        for (let k = 0; k < (e.length > 7 ? 2 : 1); k++, i++) {
+        for (let k = 0; k < (e.length > 9 ? 2 : 1); k++, i++) {
           e.beads.push({ index: i, offset: k / 2 });
           this.beads.setColorAt(i, e.broken ? this.c.del : this.c.focus);
         }
       }
+      this.beads.renderOrder = 4;
       this.group.add(this.beads);
     }
     this.dummy = new Object3D();
   }
 
   buildGrains() {
-    // Callers too many to draw become grains circling the method they call: weight you can see.
-    const geo = new SphereGeometry(0.06, 8, 6);
+    // Callers too many to draw circle the method they call: weight you can see.
+    const geo = new SphereGeometry(0.04, 8, 6);
     const list = [];
-    for (const [id, s] of this.L.stones) {
+    for (const [id, s] of this.L.rows) {
       if (s.box.status === "context") continue;
-      const drawn = new Set((s.box.callers || []).map((c) => c.id).filter((cid) => cid && this.L.stones.has(cid)));
-      const n = Math.min(320, Math.max(0, (s.box.caller_total || 0) - drawn.size));
+      const drawn = new Set((s.box.callers || []).map((c) => c.id).filter((cid) => cid && this.L.rows.has(cid)));
+      const n = Math.min(240, Math.max(0, (s.box.caller_total || 0) - drawn.size));
       const red = this.hiddenBreaks.get(id) || 0;
       for (let i = 0; i < n; i++) {
         list.push({
-          stone: s, red: i < red, angle: Math.random() * Math.PI * 2, speed: 0.15 + Math.random() * 0.35,
-          radius: s.r + 0.12 + Math.random() * 0.42, y: s.h + 0.1 + Math.random() * Math.min(1.6, 0.3 + n * 0.012),
-          grow: 1,
+          stone: s, red: i < red, angle: (i / n) * Math.PI * 2 + Math.random() * 0.3, speed: 0.25 + Math.random() * 0.3,
+          radius: s.r + 0.07 + Math.random() * 0.06, y: s.h + 0.02 + Math.random() * 0.06, grow: 1,
         });
       }
     }
@@ -527,22 +689,14 @@ class MapView {
     this.group.add(this.grains);
   }
 
-  fitShadows() {
-    const size = Math.max(this.L.width, this.L.depth) / 2 + 6;
-    const cam = this.world.sun.shadow.camera;
-    Object.assign(cam, { left: -size, right: size, top: size, bottom: -size, near: 1, far: 120 });
-    cam.updateProjectionMatrix();
-    this.world.sun.target.position.set(0, 0, this.L.centreZ);
-    this.world.sun.position.set(-14, 26, this.L.centreZ + 16);
-  }
-
   framing() {
     const pts = [];
     for (const p of this.L.plates) {
-      for (const dx of [-0.5, 0.5]) for (const dz of [-0.5, 0.5]) for (const y of [0, PLATE_H + 1.4]) {
-        pts.push(new Vector3(p.x + dx * p.w, y, p.z + dz * p.d));
-      }
+      pts.push(new Vector3(p.x - p.w / 2 - 0.4, 0, p.z - p.d / 2 - 0.3), new Vector3(p.x + p.w / 2 + 0.4, 0, p.z + p.d / 2 + 0.3));
     }
+    // Lines that go round the plates stay in view too.
+    for (const e of this.edges) for (const [x, z] of e.corners) pts.push(new Vector3(x, 0, z));
+    if (!pts.length) pts.push(new Vector3(-4, 0, -4), new Vector3(4, 0, 4));
     return fitView(this.world.camera, pts);
   }
 
@@ -550,7 +704,6 @@ class MapView {
 
   settle() {
     for (const e of this.edges) this.draw(e, 1);
-    for (const g of this.grainList) g.grow = 1;
     const f = this.framing();
     this.world.controls.target.copy(f.target);
     this.world.camera.position.copy(f.position);
@@ -562,65 +715,73 @@ class MapView {
       const count = Math.floor((edge.indexCount / 36) * k) * 36;
       edge.mesh.geometry.setDrawRange(0, k >= 1 ? edge.indexCount : count);
     }
+    edge.arrow.material.opacity = k >= 1 ? edge.mesh?.material.opacity ?? 0.8 : 0;
   }
 
-  // The orchestrated moment: plates rise, callers settle, then each changed method drops in, heaviest
-  // first, and its ripple wakes the methods that call it as it reaches them.
+  // The orchestrated moment: plates come up, rows settle, then each changed method drops in, heaviest
+  // first, and its ripple wakes the methods that call it as it reaches them; each woken caller's line
+  // runs along its route into what it calls.
   enter() {
     const w = this.world;
-    const plates = [...this.L.plates].sort((a, b) => a.x - b.x);
+    const fade = (meshes, delay, dur = 0.5) => {
+      for (const m of meshes) m.material.opacity = 0;
+      w.tween({ delay, dur, step: (k) => { for (const m of meshes) m.material.opacity = k * (m.userData.opacity ?? 1); } });
+    };
+    const plates = [...this.L.plates].sort((a, b) => a.x - b.x || a.z - b.z);
     plates.forEach((p, i) => {
-      p.mesh.position.y = -0.8;
-      p.label.element.classList.add("off");
-      w.tween({ delay: 0.06 * i, dur: 0.7, ease: ease.back,
-                step: (k) => { p.mesh.position.y = -0.8 + (PLATE_H / 2 + 0.8) * k; },
-                done: () => p.label.element.classList.remove("off") });
+      p.mesh.scale.set(0.94, 1, 0.94);
+      w.tween({ delay: 0.05 * i, dur: 0.6, ease: ease.back, step: (k) => p.mesh.scale.set(0.94 + 0.06 * k, 1, 0.94 + 0.06 * k) });
+      fade([p.mesh, p.title], 0.05 * i, 0.45);
     });
-    const context = [...this.L.stones.values()].filter((s) => s.box.status === "context").sort((a, b) => a.x - b.x);
+    const rows = [...this.L.rows.values()];
+    const context = rows.filter((s) => s.box.status === "context").sort((a, b) => a.x - b.x || a.z - b.z);
     context.forEach((s, j) => {
+      const delay = 0.3 + 0.5 * (j / Math.max(1, context.length - 1));
       s.mesh.visible = false;
-      const delay = 0.35 + 0.6 * (j / Math.max(1, context.length - 1));
-      w.tween({ delay, dur: 0.55, ease: ease.back,
-                step: (k) => { s.mesh.visible = true; s.mesh.position.y = s.restY + 4 * (1 - k); } });
+      w.tween({ delay, dur: 0.5, ease: ease.back, step: (k) => { s.mesh.visible = true; s.mesh.position.y = s.restY + 3 * (1 - k); } });
+      for (const m of s.texts) m.userData.opacity = 1;
+      fade(s.texts, delay + 0.2, 0.4);
     });
-    const changed = [...this.L.stones.values()].filter((s) => s.box.status !== "context")
+    const changed = rows.filter((s) => s.box.status !== "context")
       .sort((a, b) => (b.box.caller_total || 0) - (a.box.caller_total || 0));
-    const speed = 7;
+    const speed = 8;
     const landed = new Map();
     changed.forEach((s, i) => {
       s.mesh.visible = false;
-      s.landed = false;
-      const start = 1.0 + Math.min(0.3, 1.6 / changed.length) * i;
-      landed.set(s, start + 0.5);
-      w.tween({ delay: start, dur: 0.5, ease: ease.in,
-                step: (k) => { s.mesh.visible = true; s.mesh.position.y = s.restY + 7 * (1 - k); },
+      const start = 0.9 + Math.min(0.28, 1.5 / changed.length) * i;
+      landed.set(s, start + 0.45);
+      for (const m of s.texts) m.userData.opacity = 1;
+      fade(s.texts, start + 0.4, 0.35);
+      w.tween({ delay: start, dur: 0.45, ease: ease.in,
+                step: (k) => { s.mesh.visible = true; s.mesh.position.y = s.restY + 6 * (1 - k); },
                 done: () => {
-                  this.bob(s, 0.12);
-                  w.ripple(s.x, s.z, { reach: 18, speed, strength: 0.55 });
-                  s.landed = true;
+                  this.bob(s, 0.1);
+                  w.ripple(s.x, s.z, { reach: 20, speed, strength: 0.55 });
                   for (const g of this.grainList) if (g.stone === s) g.grow = 0.001;
                 } });
     });
     for (const g of this.grainList) g.grow = 0;
-    // Each line draws when the later of its two ends has been reached by the other's ripple.
     for (const e of this.edges) {
       const fromLand = landed.get(e.from), toLand = landed.get(e.to);
       const dist = Math.hypot(e.from.x - e.to.x, e.from.z - e.to.z);
-      let at = 1.8;
+      let at = 1.6;
       if (toLand) at = Math.max(toLand + dist / speed, fromLand || 0);
       else if (fromLand) at = fromLand + dist / speed;
-      w.tween({ delay: at, dur: 0.5, ease: ease.out, step: (k) => this.draw(e, k),
-                done: () => { if (e.to.box.status !== "context") this.bob(e.from, e.broken ? 0.2 : 0.09); } });
+      w.tween({ delay: at, dur: Math.min(0.9, 0.25 + e.length / 30), ease: ease.out, step: (k) => this.draw(e, k),
+                done: () => { if (e.to.box.status !== "context") this.bob(e.from, e.broken ? 0.16 : 0.07); } });
     }
     const f = this.framing();
-    w.flyTo(f.target, f.position, 2.6);
+    const from = f.position.clone();
+    from.y = f.position.y * 1.3;
+    w.controls.target.copy(f.target);
+    w.camera.position.copy(from);
+    w.flyTo(f.target, f.position, 2.4);
   }
 
   bob(s, amp) { s.bobAt = this.world.now / 1000; s.bobAmp = amp; }
 
   tick(t, dt) {
-    if (t - (this.placedAt || 0) > 0.12) { this.placedAt = t; this.placeLabels(); }
-    for (const s of this.L.stones.values()) {
+    for (const s of this.L.rows.values()) {
       if (s.bobAt == null) continue;
       const age = t - s.bobAt;
       if (age > 1.6) { s.mesh.position.y = s.restY; s.bobAt = null; continue; }
@@ -630,10 +791,11 @@ class MapView {
     if (this.beads) {
       for (const e of this.edges) {
         const on = e.drawn >= 1 && this.edgeVisible(e);
-        if (!still.matches) e.t = (e.t + (dt * 2.6) / e.length) % 1;
+        if (!still.matches) e.t = (e.t + (dt * 2.4) / e.length) % 1;
         for (const b of e.beads) {
           if (on) {
-            d.position.copy(e.curve.getPointAt(still.matches ? 0.7 : (e.t + b.offset) % 1));
+            d.position.copy(e.path.getPointAt(still.matches ? 0.5 : (e.t + b.offset) % 1));
+            d.position.y += 0.03;
             d.scale.setScalar(1);
           } else d.scale.setScalar(0);
           d.updateMatrix();
@@ -654,13 +816,14 @@ class MapView {
       this.dots.instanceMatrix.needsUpdate = true;
     }
     if (this.grains) {
+      const centre = this.focused || this.hovered;
       this.grainList.forEach((g, i) => {
         if (g.grow > 0 && g.grow < 1) g.grow = Math.min(1, g.grow + dt * 1.2);
         if (!still.matches) g.angle += dt * g.speed;
-        const spread = 1 + 3 * (1 - ease.out(g.grow));
+        const spread = 1 + 4 * (1 - ease.out(g.grow));
         const s = g.stone;
         d.position.set(s.x + Math.cos(g.angle) * g.radius * spread, s.mesh.position.y + g.y, s.z + Math.sin(g.angle) * g.radius * spread);
-        d.scale.setScalar(g.grow > 0 ? this.grainScale(g) : 0);
+        d.scale.setScalar(g.grow > 0 ? (!centre || centre === s ? 1 : 0.4) : 0);
         d.updateMatrix();
         this.grains.setMatrixAt(i, d.matrix);
       });
@@ -681,78 +844,35 @@ class MapView {
     return !s || e.from === s || e.to === s;
   }
 
-  grainScale(g) {
-    const s = this.focused || this.hovered;
-    return !s || g.stone === s ? 1 : 0.35;
-  }
-
   attend() {
     const s = this.focused || this.hovered;
     const near = s ? this.around(s) : null;
-    for (const stone of this.L.stones.values()) {
-      const on = !near || near.has(stone);
-      stone.mesh.material.opacity = (on ? 1 : 0.18) * (stone.box.status === "deleted" ? 0.38 : 1);
-      stone.mesh.material.depthWrite = on;
+    for (const row of this.L.rows.values()) {
+      const on = !near || near.has(row);
+      row.mesh.material.opacity = (on ? 1 : 0.2) * (row.box.status === "deleted" ? 0.4 : 1);
+      row.mesh.material.depthWrite = on;
+      for (const m of row.texts) m.material.opacity = on ? 1 : 0.22;
+      row.row.material.opacity = row === this.focused ? 0.16 : row === this.hovered ? 0.1 : 0;
     }
-    this.placeLabels();
     for (const e of this.edges) {
       const on = this.edgeVisible(e);
-      if (e.mesh) {
-        e.mesh.material.opacity = on ? (s ? 0.95 : e.broken ? 0.9 : 0.5) : 0.06;
-        e.mesh.material.color.copy(e.broken ? this.c.del : s && on ? this.c.focus : this.c.thread);
-      }
+      const col = e.broken ? this.c.del : s && on ? this.c.focus : this.c.thread;
+      const opacity = on ? (s ? 0.95 : e.broken ? 0.95 : 0.6) : 0.07;
+      if (e.mesh) { e.mesh.material.opacity = opacity; e.mesh.material.color.copy(col); }
+      if (e.drawn >= 1) { e.arrow.material.opacity = e.mesh ? opacity : on ? 0.9 : 0.07; e.arrow.material.color.copy(col); }
       if (e.dots) {
-        const col = e.broken ? this.c.del : s && on ? this.c.focus : this.c.thread;
         const faded = col.clone().lerp(this.c.table, on ? 0 : 0.85);
         for (const i of e.dots) this.dots.setColorAt(i, faded);
       }
     }
     if (this.dots?.instanceColor) this.dots.instanceColor.needsUpdate = true;
-    for (const p of this.L.plates) p.label.element.classList.toggle("dim", Boolean(s));
-
-  }
-
-  // Names appear by importance and never overlap: breaking methods first, then the most called. A
-  // hovered or opened method shows its own name and its neighbours' before anything else.
-  placeLabels() {
-    const cam = this.world.camera, W = innerWidth, H = innerHeight;
-    const centre = this.focused || this.hovered;
-    const near = centre ? this.around(centre) : null;
-    const candidates = [];
-    for (const s of this.L.stones.values()) {
-      const wanted = near ? near.has(s) : s.alwaysLabelled && s.landed !== false;
-      if (!wanted) { s.label.element.classList.add("off"); continue; }
-      candidates.push({ s, rank: (s === centre ? 1e9 : 0) + s.priority });
-    }
-    candidates.sort((a, b) => b.rank - a.rank);
-    const placed = [], v = new Vector3();
-    for (const { s } of candidates) {
-      const node = s.label.element;
-      v.set(s.x, s.mesh.position.y + s.h * 1.1, s.z).project(cam);
-      const x = ((v.x + 1) / 2) * W, y = ((1 - v.y) / 2) * H;
-      const w = s.labelW || (s.labelW = node.offsetWidth) || 120;
-      const h = s.labelH || (s.labelH = node.offsetHeight) || 28;
-      const r = { l: x - w / 2 - 6, r: x + w / 2 + 6, t: y - h - 10, b: y + 2 };
-      const clash = v.z > 1 || r.l < 4 || r.r > W - 4 || r.t < 64 || r.b > H - 8
-        || placed.some((q) => r.l < q.r && r.r > q.l && r.t < q.b && r.b > q.t);
-      node.classList.toggle("off", clash);
-      if (!clash) placed.push(r);
-    }
-  }
-
-  flyToPlate(p) {
-    const pts = [];
-    for (const dx of [-0.5, 0.5]) for (const dz of [-0.5, 0.5]) for (const y of [0, PLATE_H + 1.2]) {
-      pts.push(new Vector3(p.x + dx * (p.w + 1.5), y, p.z + dz * (p.d + 1.5)));
-    }
-    const f = fitView(this.world.camera, pts, { margin: 0.7 });
-    this.world.flyTo(f.target, f.position, 0.9);
+    for (const p of this.L.plates) p.title.material.opacity = s ? 0.35 : 1;
   }
 
   hover(s) {
     if (this.hovered === s) return;
     this.hovered = s;
-    if (!this.focused) this.attend();
+    this.attend();
   }
 
   focus(s) {
@@ -762,16 +882,21 @@ class MapView {
     // Frame the method with everything it is connected to, beside the drawer.
     const pts = [];
     for (const n of this.around(s)) {
-      for (const dx of [-1.2, 1.2]) for (const dz of [-1.2, 1.2]) pts.push(new Vector3(n.x + dx, PLATE_H, n.z + dz));
-      pts.push(new Vector3(n.x, PLATE_H + 2.2, n.z));
+      pts.push(new Vector3(n.plate.x - n.plate.w / 2 - 0.6, 0, n.z - 1.2), new Vector3(n.plate.x + n.plate.w / 2 + 0.6, 0, n.z + 1.2));
     }
-    const f = fitView(this.world.camera, pts, { free: 1 - drawerShare(), margin: 0.8 });
+    const f = fitView(this.world.camera, pts, { right: drawerWidth(), margin: 0.9 });
+    this.world.flyTo(f.target, f.position, 0.9);
+  }
+
+  flyToPlate(p) {
+    const pts = [new Vector3(p.x - p.w / 2 - 1.5, 0, p.z - p.d / 2 - 1), new Vector3(p.x + p.w / 2 + 1.5, 0, p.z + p.d / 2 + 1)];
+    const f = fitView(this.world.camera, pts, { margin: 0.85 });
     this.world.flyTo(f.target, f.position, 0.9);
   }
 
   pick(raycaster) {
-    const hit = raycaster.intersectObjects(this.stoneMeshes, false)[0];
-    return hit ? this.L.stones.get(hit.object.userData.id) : null;
+    const hit = raycaster.intersectObjects(this.hitMeshes, false)[0];
+    return hit ? this.L.rows.get(hit.object.userData.id) : null;
   }
 
   pickPlate(raycaster) {
@@ -784,9 +909,8 @@ class MapView {
     this.world.scene.remove(this.group);
     const shared = new Set(pebbles.values());
     this.group.traverse((o) => {
-      if (o.isCSS2DObject) o.element.remove();
       if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose();
-      if (o.material) o.material.dispose();
+      if (o.material) { o.material.map?.dispose(); o.material.dispose(); }
     });
   }
 }
@@ -839,11 +963,11 @@ function openDrawer(view, s, onPick) {
     body.push(el("h3", null, "Callers", el("b", { text: String(box.caller_total || 0) })));
     if (callers.length) {
       body.push(el("ul", { class: "list" }, callers.map((c) => {
-        const stone = c.id ? view.L.stones.get(c.id) : null;
+        const row = c.id ? view.L.rows.get(c.id) : null;
         return el("li", {
-          class: (c.fit === "breaks" ? "breaks " : "") + (stone ? "go" : ""),
-          onclick: stone ? () => onPick(stone) : null,
-          onmouseenter: stone ? () => view.hover(stone) : null,
+          class: (c.fit === "breaks" ? "breaks " : "") + (row ? "go" : ""),
+          onclick: row ? () => onPick(row) : null,
+          onmouseenter: row ? () => view.hover(row) : null,
         }, el("span", { class: "n", text: c.name }), el("span", { class: "p", text: `${c.path}:${c.line}` }),
            el("code", { text: c.code || "" }),
            c.fit === "breaks" ? el("span", { class: "why", text: c.fit_reason || "no longer fits" }) : null);
@@ -853,8 +977,8 @@ function openDrawer(view, s, onPick) {
     const calls = (box.callees || []).filter((c) => c.touched || c.id);
     body.push(el("h3", null, "Calls", el("b", { text: String(calls.length) })));
     body.push(el("ul", { class: "list" }, calls.map((c) => {
-      const stone = c.id ? view.L.stones.get(c.id) : null;
-      return el("li", { class: stone ? "go" : "", onclick: stone ? () => onPick(stone) : null },
+      const row = c.id ? view.L.rows.get(c.id) : null;
+      return el("li", { class: row ? "go" : "", onclick: row ? () => onPick(row) : null },
         el("span", { class: "n", text: c.name }), el("span", { class: "p", text: `line ${c.call_line}` }),
         el("code", { text: c.code || "" }));
     })));
@@ -912,7 +1036,6 @@ const app = {
     for (const m of state.maps.slice(0, 8)) pills.push(this.pill("made", shortRef(m.slug, m.number), m.title, () => this.open(m.name)));
     if (!state.maps.length && state.example) pills.push(this.pill("made", "example", "a small shop app", () => this.open("example")));
     $("shelf").replaceChildren(...pills);
-    this.logText = state.log;
   },
 
   pill(kind, ref, title, go) {
@@ -925,13 +1048,13 @@ const app = {
     const drop = () => {
       if (document.body.dataset.state !== "map" && !still.matches && !document.hidden) {
         const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 12;
-        this.world.ripple(Math.cos(a) * r, Math.sin(a) * r - 2, { reach: 9, speed: 2.4, strength: 0.28 });
+        this.world.ripple(Math.cos(a) * r, Math.sin(a) * r, { reach: 9, speed: 2.4, strength: 0.28 });
       }
       setTimeout(drop, 1400 + Math.random() * 1800);
     };
     drop();
-    this.world.controls.target.set(0, 0, -2);
-    this.world.camera.position.set(0, 30, 18);
+    this.world.controls.target.set(0, 0, 0);
+    this.world.camera.position.set(0, 34, TOP);
   },
 
   bindInput() {
@@ -969,17 +1092,17 @@ const app = {
     const canvas = this.world.renderer.domElement;
     const ray = new Raycaster(), pointer = new Vector2();
     let down = null, pending = null;
-    const at = (ev) => {
+    const aim = (ev) => {
       pointer.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
       ray.setFromCamera(pointer, this.world.camera);
-      return this.view ? this.view.pick(ray) : null;
     };
     canvas.addEventListener("pointermove", (ev) => {
       if (pending) return;
       pending = requestAnimationFrame(() => {
         pending = null;
         if (!this.view || down) return;
-        const s = at(ev);
+        aim(ev);
+        const s = this.view.pick(ray);
         this.view.hover(s);
         $("stage").classList.toggle("hover", Boolean(s));
       });
@@ -990,8 +1113,9 @@ const app = {
       const moved = down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5;
       down = null;
       if (moved || !this.view) return;
-      const s = at(ev);
-      if (s) { this.focusStone(s); return; }
+      aim(ev);
+      const s = this.view.pick(ray);
+      if (s) { this.focusRow(s); return; }
       const plate = this.view.pickPlate(ray);
       this.unfocus();
       if (plate) this.view.flyToPlate(plate);
@@ -999,14 +1123,14 @@ const app = {
     canvas.addEventListener("dblclick", () => { this.unfocus(); this.view?.fit(0.9); });
   },
 
-  focusStone(s) {
+  focusRow(s) {
     this.view.focus(s);
-    openDrawer(this.view, s, (next) => this.focusStone(next));
+    openDrawer(this.view, s, (next) => this.focusRow(next));
   },
 
   unfocus() {
     closeDrawer();
-    if (this.view?.focused) { this.view.focus(null); }
+    if (this.view?.focused) this.view.focus(null);
   },
 
   // -- making a map
@@ -1068,23 +1192,24 @@ const app = {
     const mat = new MeshStandardMaterial({ color: this.world.c.mod, roughness: 0.35, emissive: this.world.c.mod, emissiveIntensity: 0.12 });
     const stone = new Mesh(pebble(0.7, 0.42), mat);
     stone.castShadow = true;
-    stone.position.set(0, 9, -2);
+    stone.position.set(0, 12, 0);
     this.world.scene.add(stone);
     this.waitingStone = stone;
+    this.world.placeSun(0, 0, 12);
     const born = this.world.now / 1000;
-    this.world.tween({ dur: 0.9, ease: ease.out, step: (k) => { stone.position.y = 9 - 6.4 * k; } });
+    this.world.tween({ dur: 0.9, ease: ease.out, step: (k) => { stone.position.y = 12 - 8.5 * k; } });
     this.stoneHook = (t) => {
       if (t - born < 0.9) return;
       stone.rotation.y += 0.01;
-      stone.position.y = 2.6 + Math.sin((t - born) * 1.6) * 0.18;
+      stone.position.y = 3.5 + Math.sin((t - born) * 1.6) * 0.3;
     };
     this.world.frameHooks.add(this.stoneHook);
-    this.world.flyTo(new Vector3(0, 0, -2), new Vector3(0, 16, 10), 1.2);
+    this.world.flyTo(new Vector3(0, 0, 0), new Vector3(0, 22, TOP), 1.2);
   },
 
   pulse() {
     if (!this.world || !this.waitingStone) return;
-    this.world.ripple(0, -2, { reach: 7, speed: 3.5, strength: 0.45 });
+    this.world.ripple(0, 0, { reach: 7, speed: 3.5, strength: 0.45 });
   },
 
   dropStone(splash) {
@@ -1098,7 +1223,7 @@ const app = {
         dur: splash ? 0.35 : 0.5, ease: ease.in,
         step: (k) => { stone.position.y = from - (from - (splash ? 0 : -1)) * k; stone.material.opacity = 1 - k; stone.material.transparent = !splash; },
         done: () => {
-          if (splash) this.world.ripple(0, -2, { reach: 30, speed: 12, strength: 0.7 });
+          if (splash) this.world.ripple(0, 0, { reach: 30, speed: 12, strength: 0.7 });
           this.world.scene.remove(stone);
           stone.material.dispose();
           resolve();
