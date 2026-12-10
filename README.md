@@ -30,12 +30,9 @@ cd prmap
 `start.sh` checks for git, Python 3.10 or newer and the [GitHub CLI](https://cli.github.com) (logged in
 with `gh auth login`), installs prmap into `.venv` the first time (about a minute), and opens a
 page in your browser. Paste a pull request link anywhere on it, or pick one of the PRs waiting for your
-review, and the map appears on the page: each folder a panel, each method a row, and a line from each
-caller's row into the method it calls, straight with rounded bends. A caller that no longer fits a
-changed signature, or still calls a removed method, is red, line and all. Drag to move, scroll to zoom.
-Hover a row to see only its callers and what it calls, with dots running along those lines; click it
-for its change and its callers with their calling lines. **File** opens the map file that
-`prmap <link>` writes, with search and lists.
+review, and the map appears on the page. It is the same map `prmap <link>` writes as a file (described
+under "On the page" below), so what you see is what you send: **Save** downloads it as one HTML file.
+Selecting a method sends dots along its lines, the way each call goes.
 
 The first map of a repository takes longest, while prmap copies its history (a minute and a half for a
 mid-sized Rust project); after that a map takes seconds.

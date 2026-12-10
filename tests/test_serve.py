@@ -129,8 +129,8 @@ def test_paste_wait_fetch_and_log(running):
     assert json.loads(body)["meta"]["title"] == "Fake & <script>"
 
     status, headers, body = ask(running, "GET", "/map/o_r_5")
-    assert status == 200 and "the map" in body
-    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+    assert status == 200
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'self'"
 
     home = json.loads(ask(running, "GET", "/api/state")[2])
     assert [m["name"] for m in home["maps"]] == ["o_r_5"]
@@ -166,6 +166,7 @@ def test_the_page_and_its_script_policy(running):
     assert "script-src 'self'" in policy and "unsafe" not in policy.replace("style-src 'self'", "")
     for name in ("app.js", "app.css"):
         assert ask(running, "GET", f"/static/{name}")[0] == 200
+    assert "frame-src 'self'" in policy and "frame-ancestors 'none'" in policy
     assert json.loads(ask(running, "GET", "/api/model/example")[2])["meta"]["repo_name"] == "demo-shop"
 
 

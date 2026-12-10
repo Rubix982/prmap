@@ -34,6 +34,7 @@ from typing import Callable
 
 from . import gitio, reviewlog
 from .cli import CACHE
+from .render import render
 
 MAPS = CACHE / "_maps"  # no GitHub login contains "_", so this folder never meets a clone
 STATIC = Path(__file__).resolve().parent / "static"
@@ -269,8 +270,8 @@ class App:
 
 # -- the server ------------------------------------------------------------------------------
 
-PAGE_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-               "img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+PAGE_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; "
+               "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -428,8 +429,16 @@ class Handler(BaseHTTPRequestHandler):
         path = self.app.file(name, ".html")
         if path is None:
             return self.send(404, "No map of that name here.")
-        # The 2D map keeps its own policy, in the page; this adds only that nothing may frame it.
-        return self.send(200, path.read_bytes(), kind=TYPES[".html"], policy="frame-ancestors 'none'")
+        # Drawn again from its analysis when there is one, so every map has the current look.
+        body = path.read_bytes()
+        analysis = self.app.file(name, ".json")
+        if analysis is not None:
+            try:
+                body = render(json.loads(analysis.read_text(encoding="utf-8"))).encode("utf-8")
+            except (OSError, ValueError, KeyError, TypeError):
+                pass  # the file as it was written
+        # The map keeps its own policy, in the page; this adds that only this server's page may frame it.
+        return self.send(200, body, kind=TYPES[".html"], policy="frame-ancestors 'self'")
 
     def add_to_log(self, body: dict) -> None:
         name = str(body.get("name", ""))

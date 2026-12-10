@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-khdUfPLVFKov4NnIwKHnxUpiwId/LG9DXtkk95NKhQo='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nZBhXeykIoDNtRUNOzsibcktGrRaawD0+Ly1XQGrICw='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Rate limit checkout and make order creation idempotent</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -43,6 +43,7 @@
   --diff-hunk: #EEF1F5;
   --hl-kw: #7B3AA0; --hl-st: #0B6873; --hl-cm: #5D6A7B; --hl-nu: #A1470A; --hl-fn: #2147B0; --hl-ty: #8A2F6A;
   --panel-w: 430px;
+  --grid-dot: rgba(22, 32, 44, 0.09);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -60,6 +61,7 @@
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
   --hair: #252D38;
+  --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
   --bar: #171C23;
   --box-line: #2E3846;
@@ -92,6 +94,7 @@
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
   --hair: #252D38;
+  --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
   --bar: #171C23;
   --box-line: #2E3846;
@@ -565,6 +568,79 @@ h1 {
   .wire.intro { stroke-dasharray: none; stroke-dashoffset: 0; }
   .wire.intro.likely { stroke-dasharray: 4 4; }
 }
+
+/* ---------- neater: the look prmap serve's page shares ---------- */
+.top { padding: 14px 24px 8px; align-items: center; }
+.repo { font-size: 12px; }
+h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; font-stretch: 100%; letter-spacing: -0.01em; }
+.refs { font-size: 12.5px; }
+.caption { display: none; }
+.act { height: 30px; padding: 0 12px; border-radius: 9px; font-size: 13px; }
+.bar { padding: 6px 24px 10px; gap: 8px; background: transparent; border-top: 0; }
+.chip { height: 28px; padding: 0 10px 0 5px; border-radius: 9px; font-size: 13px; gap: 7px; }
+.chip .sw { width: 18px; height: 18px; border-radius: 6px; font-size: 11.5px; }
+.linekey { font-size: 12px; gap: 12px; margin-left: 4px; }
+.viewtoggle { height: 28px; border-radius: 9px; }
+.viewtoggle button { font-size: 13px; padding: 0 11px; }
+.find { height: 28px; border-radius: 9px; font-size: 13px; }
+.map {
+  background-image: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 1.4px);
+  background-size: 24px 24px;
+  background-attachment: local;
+}
+.comp {
+  background: var(--card);
+  border: 1px solid var(--box-line);
+  border-radius: 10px;
+  padding: 10px 8px;
+  box-shadow: 0 1px 1px rgba(20, 30, 45, 0.04), 0 6px 14px rgba(20, 30, 45, 0.05);
+}
+.comp.tests { background: var(--sheet-tests); }
+.comp-name { margin: 2px 6px 0; font: 600 12.5px/1.3 var(--sans); font-stretch: 100%; color: var(--ink2); }
+.comp-meta { display: none; }
+.file { margin-top: 8px; }
+.file-name { padding: 0 6px 2px; font-size: 11px; color: var(--ink3); }
+.boxes { gap: 1px; }
+.box {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  min-height: 36px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+.box:hover { border-color: transparent; background: color-mix(in srgb, var(--focus) 7%, transparent); }
+.box .g { width: 16px; height: 16px; margin: 9px 0 0 7px; border-radius: 5px; font-size: 11.5px; align-self: start; }
+.box .b { padding: 5px 8px; }
+.box .n { font-weight: 600; }
+.box .d { padding-top: 6px; }
+.box.context { min-height: 28px; background: transparent; border: 1px solid transparent; }
+.box.context .g { margin-top: 5px; }
+.box.context .n { font-weight: 400; }
+.box.context .s { display: none; }
+.box.sel { border-color: var(--focus); box-shadow: none; background: color-mix(in srgb, var(--focus) 13%, transparent); }
+.box.in { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 8%, transparent); }
+.box.in2 { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 4%, transparent); }
+.box.out { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.box.match { box-shadow: none; border-color: var(--focus); }
+.wire { stroke-width: 1.4; opacity: 0.6; stroke-linecap: round; }
+.wire.hot-in, .wire.hot-out { stroke-width: 2; }
+.bead { fill: var(--focus); }
+.bead.out { fill: var(--ink); }
+.bead.dead { fill: var(--del); }
+.panel { padding: 18px 22px 40px; }
+.panel h2 { font-size: 13px; margin-top: 22px; }
+.howto { font-size: 13.5px; }
+.hints button { font-size: 13.5px; padding: 6px; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 28px; font-size: 12px; color: var(--ink3); }
+.keys kbd { display: inline-block; min-width: 18px; padding: 1px 5px; margin-right: 4px; text-align: center;
+  font: 11px/1.5 var(--mono); color: var(--ink2); background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }
+/* Paths are trimmed from the left (direction: rtl); the marks keep "__init__.py" in its own order. */
+.file-name::before, .file-name::after { content: "\200E"; }
+/* Inside prmap serve's page, which shows the title itself and follows the system's theme. */
+.embedded .top { display: none; }
+.embedded .bar .actions .act[title^="Switch"] { display: none; }
+.embedded .bar { padding-top: 10px; }
+.embedded .bar .actions { display: inline-flex; gap: 8px; }
 </style>
 </head>
 <body>
@@ -591,6 +667,8 @@ h1 {
 const M = JSON.parse(document.getElementById("prmap-data").textContent);
 const SVGNS = "http://www.w3.org/2000/svg";
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// prmap serve's page shows this map inside itself, under its own title.
+if (location.hash === "#embed") document.documentElement.classList.add("embedded");
 
 const GLYPH = { added: "+", modified: "~", deleted: "−", context: "·" };
 const WORD = { added: "New", modified: "Changed", deleted: "Removed", context: "Outside this PR" };
@@ -807,10 +885,8 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
     return s;
   };
   bar.append(el("span", { class: "linekey" },
-    el("span", null, "Callers sit left of what they call:"),
     el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "probably calls"),
-    el("span", null, sample("hot-in"), "calls the selected method")));
+    el("span", null, sample("likely"), "probably calls")));
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
     el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
                    title: "Components and the calls between them (C)" }, "Components"),
@@ -825,6 +901,8 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
       }
     } });
   bar.append(find);
+  // Embedded, the header is hidden, so its buttons join the end of the bar.
+  if (document.documentElement.classList.contains("embedded")) bar.append(document.querySelector("#top .actions"));
 })();
 
 // ---------------------------------------------------------------- board
@@ -1124,6 +1202,25 @@ function wire(svg, e, cls, marker, intro) {
   p.setAttribute("marker-end", `url(#arrow-${dead ? "dead" : marker})`);
   if (intro) { p.setAttribute("pathLength", "1"); }
   svg.append(p);
+  // Dots run along the selected method's lines, the way each call goes.
+  const hot = cls === "hot-in" ? "in" : cls === "hot-out" ? "out" : null;
+  if (hot && !reduceMotion) {
+    const len = p.getTotalLength();
+    const n = Math.max(1, Math.min(4, Math.round(len / 260)));
+    const dur = Math.max(1.2, len / 110);
+    for (let k = 0; k < n; k++) {
+      const c = document.createElementNS(SVGNS, "circle");
+      c.setAttribute("r", "3");
+      c.setAttribute("class", `bead ${hot}${dead ? " dead" : ""}`);
+      const am = document.createElementNS(SVGNS, "animateMotion");
+      am.setAttribute("dur", `${dur.toFixed(2)}s`);
+      am.setAttribute("begin", `${(-(dur * k) / n).toFixed(2)}s`);
+      am.setAttribute("repeatCount", "indefinite");
+      am.setAttribute("path", paths.get(e));
+      c.append(am);
+      svg.append(c);
+    }
+  }
   return p;
 }
 
@@ -1479,8 +1576,7 @@ function diffBlock(rows) {
 }
 
 function renderOverview() {
-  const kids = [el("p", { class: "howto", text:
-    "Select a box to see who calls it, what it calls, and the change itself." })];
+  const kids = [el("p", { class: "howto", text: "Click a method to see its callers and its change." })];
   if (M.hints.length) {
     kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: M.hints.length })));
     kids.push(el("ul", { class: "hints" }, M.hints.map(h => el("li", { class: h.level },
@@ -1507,13 +1603,11 @@ function renderOverview() {
         (pr.total > pr.changed.length ? ` ${pr.total - pr.changed.length} more such files elsewhere in the repo may hide callers.` : "")
       : `None of them is changed by this PR, but calls made from them may be missing.` }));
   }
+  const key = (k, what) => el("span", null, el("kbd", { text: k }), what);
+  kids.push(el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
+    key("C", "components"), key("0", "fit"), key("Esc", "back")));
   kids.push(el("p", { class: "foot", text:
-    "Keys: / to find a method, F to show only the selected method's neighbours, L to switch between map and list, " +
-    "C for the components and the calls between them, " +
-    "− + 0 to zoom out, in and fit, Esc to go back. " +
-    "Ctrl or ⌘ with the scroll wheel, or a pinch, zooms where you point." }));
-  kids.push(el("p", { class: "foot", text:
-    `Calls are matched by imports, types and names; a "probably" call can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+    `Calls are matched by imports, types and names; dashed ones can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
   panel.replaceChildren(...kids);
 }
 
