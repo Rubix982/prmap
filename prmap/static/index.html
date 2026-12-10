@@ -8,7 +8,17 @@
 <script type="module" src="/static/app.js"></script>
 </head>
 <body data-state="idle">
-<div id="stage"></div>
+<svg id="board" aria-label="Map of the pull request">
+  <defs>
+    <marker id="arrow" class="arrow" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="8" markerHeight="8"
+            markerUnits="userSpaceOnUse" orient="auto"><path d="M0,1 L10,5 L0,9 Z"/></marker>
+    <marker id="arrow-hot" class="arrow hot" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="9" markerHeight="9"
+            markerUnits="userSpaceOnUse" orient="auto"><path d="M0,1 L10,5 L0,9 Z"/></marker>
+    <marker id="arrow-bad" class="arrow bad" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="9" markerHeight="9"
+            markerUnits="userSpaceOnUse" orient="auto"><path d="M0,1 L10,5 L0,9 Z"/></marker>
+  </defs>
+</svg>
+<div id="rings" aria-hidden="true"></div>
 
 <form id="ask" class="ask" autocomplete="off">
   <input id="pr" type="text" inputmode="url" spellcheck="false" placeholder="Paste a pull request"
@@ -22,7 +32,7 @@
   <button id="fit" class="tool" type="button" aria-label="Show the whole map" title="Whole map (0)">
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg>
   </button>
-  <a id="flat" class="tool" target="_blank" rel="noopener" aria-label="Open the 2D map" title="2D map">2D</a>
+  <a id="flat" class="tool" target="_blank" rel="noopener" title="The map file, with search and lists">File</a>
 </div>
 
 <p id="status" class="status" aria-live="polite"></p>

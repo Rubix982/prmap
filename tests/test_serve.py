@@ -154,7 +154,7 @@ def test_a_failed_run_says_why(running):
 
 @pytest.mark.parametrize("path", ["/map/index", "/map/..%2Findex.json", "/map/o_r_99", "/api/model/../index",
                                   "/api/model/.o_r_5.part", "/static/../serve.py", "/static/.hidden.js",
-                                  "/static/THREE-LICENSE", "/api/model/index"])
+                                  "/static/three.js", "/api/model/index"])
 def test_serves_only_what_it_should(running, path):
     assert ask(running, "GET", path)[0] == 404
 
@@ -164,7 +164,7 @@ def test_the_page_and_its_script_policy(running):
     assert status == 200 and '<script type="module" src="/static/app.js">' in body
     policy = headers["Content-Security-Policy"]
     assert "script-src 'self'" in policy and "unsafe" not in policy.replace("style-src 'self'", "")
-    for name in ("app.js", "app.css", "three.js", "THREE-LICENSE.txt"):
+    for name in ("app.js", "app.css"):
         assert ask(running, "GET", f"/static/{name}")[0] == 200
     assert json.loads(ask(running, "GET", "/api/model/example")[2])["meta"]["repo_name"] == "demo-shop"
 

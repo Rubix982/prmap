@@ -23,7 +23,7 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
   That request carries no code, but it does tell Google the page was opened, from which address. Offline,
   the page falls back to system fonts.
 - **The page `prmap serve` (or `start.sh`) opens** talks only to that server on 127.0.0.1, and loads
-  nothing else: its script, styles and three.js come from the server. The server listens on 127.0.0.1
+  nothing else: its script and styles come from the server. The server listens on 127.0.0.1
   only, answers only requests addressed to that name, lets in only the browser that opened the link it
   printed, and takes changes only as JSON from its own page. It runs prmap as above, and asks the GitHub
   CLI for the open PRs that request your review.
