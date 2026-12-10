@@ -3,11 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nZBhXeykIoDNtRUNOzsibcktGrRaawD0+Ly1XQGrICw='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1zcz4K1boyek2iPjOtQVl4qQQiJMrbM4MgnVagix7B4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Rate limit checkout and make order creation idempotent</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&family=Spline+Sans+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root {
   --paper: #E4E9EF;
@@ -22,8 +19,8 @@
   --chg: #8F5D00;   --chg-bg: #F8EBD2;
   --del: #B3342B;   --del-bg: #F9E2DF;
   --focus: #2350D6; --focus-bg: #E3EAFD;
-  --sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Spline Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --col: 288px;
   --gap: 104px;
   --hair: #E3E8EE;
@@ -634,6 +631,55 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .keys { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 28px; font-size: 12px; color: var(--ink3); }
 .keys kbd { display: inline-block; min-width: 18px; padding: 1px 5px; margin-right: 4px; text-align: center;
   font: 11px/1.5 var(--mono); color: var(--ink2); background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }
+.wire { stroke-width: 2; opacity: 0.78; }
+.wire.hot-in, .wire.hot-out { stroke-width: 2.8; }
+.wire.lit { stroke: var(--focus); stroke-width: 2.8; opacity: 1; }
+.wires .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: help; }
+.box .sg { display: block; font: 11px/1.45 var(--mono); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.box .sg .pa.add { color: var(--new); font-weight: 600; }
+.box .sg .pa.gone { color: var(--del); text-decoration: line-through; }
+.box .sg .rt { color: var(--ink); }
+.box .sg .rt.chg { color: var(--chg); font-weight: 600; }
+.tip { position: fixed; z-index: 50; max-width: min(440px, calc(100vw - 16px)); padding: 9px 11px; border-radius: 9px;
+  background: var(--card); border: 1px solid var(--rule); box-shadow: 0 8px 24px rgba(20, 30, 45, 0.16);
+  font-size: 12.5px; line-height: 1.45; pointer-events: none; }
+.tip[hidden] { display: none; }
+.tip .tt { font: 600 12.5px/1.4 var(--mono); overflow-wrap: anywhere; margin-bottom: 5px; }
+.tip .tt .verb { font: 400 12.5px var(--sans); color: var(--ink2); }
+.tip .kv { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; }
+.tip .k { color: var(--ink3); }
+.tip .v { font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+.tip .v.none { font: italic 12px var(--sans); color: var(--ink3); }
+.tip .was { margin-top: 3px; font: 11.5px var(--mono); color: var(--del); text-decoration: line-through; overflow-wrap: anywhere; }
+.tip .cd { display: block; margin: 2px 0; padding: 4px 7px; border-radius: 5px; background: var(--panel);
+  font: 11.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tip .meta { margin-top: 3px; color: var(--ink2); }
+.tip .where { margin-top: 2px; font: 11.5px var(--mono); color: var(--ink3); overflow-wrap: anywhere; }
+.tip .bad { margin-top: 3px; color: var(--del); font-weight: 600; }
+.tip .ok { margin-top: 3px; color: var(--new); font-weight: 600; }
+/* Narrow screens: the map gets the room. Filters scroll sideways in one row, the minimap and the
+   key step aside, and the side panel follows under the map. */
+@media (max-width: 1000px) {
+  .top { padding: 10px 14px 6px; gap: 8px; }
+  h1 { font-size: 16px; }
+  .refs { font-size: 12px; }
+  .act[title^="Switch"] { display: none; }
+  .bar { flex-wrap: nowrap; overflow-x: auto; padding: 4px 14px 8px; scrollbar-width: none; }
+  .bar::-webkit-scrollbar { display: none; }
+  .bar > * { flex: none; }
+  .linekey { display: none; }
+  .find { width: 160px; margin-left: 0; }
+  .minimap { display: none !important; }
+  .mapwrap { height: 68vh; }
+  .board { padding: 20px 20px 48px; }
+  .panel { padding: 16px 16px 40px; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 640px) {
+  .top .actions { display: none; }
+  .repo { display: none; }
+  h1 { font-size: 15px; margin: 0; }
+  .refs { display: none; }
+}
 /* Paths are trimmed from the left (direction: rtl); the marks keep "__init__.py" in its own order. */
 .file-name::before, .file-name::after { content: "\200E"; }
 /* Inside prmap serve's page, which shows the title itself and follows the system's theme. */
@@ -922,7 +968,7 @@ function paintMarkers() {
   const mk = (id, color) => {
     const m = document.createElementNS(SVGNS, "marker");
     for (const [k, v] of Object.entries({ id: "arrow-" + id, viewBox: "0 0 8 8", refX: "7.5", refY: "4",
-      markerWidth: "8", markerHeight: "8", markerUnits: "userSpaceOnUse", orient: "auto" })) m.setAttribute(k, v);
+      markerWidth: "11", markerHeight: "11", markerUnits: "userSpaceOnUse", orient: "auto" })) m.setAttribute(k, v);
     const p = document.createElementNS(SVGNS, "path");
     p.setAttribute("d", "M0,0.6 L8,4 L0,7.4 z"); p.setAttribute("fill", color);
     markerPaths[id] = p;
@@ -940,6 +986,107 @@ function paintMarkers() {
   holder.append(d);
   document.body.prepend(holder);
 })();
+
+// ---------------------------------------------------------------- what a method takes and returns
+// Signatures arrive as text in each language's own form: "name(params) -> T", "name(params): T",
+// "name(params) (T, error)". Split them into the parameters and the declared return type.
+function splitSig(sig, lang) {
+  const open = sig.indexOf("(");
+  if (open < 0) return null;
+  const params = [];
+  let depth = 0, close = -1, start = open + 1;
+  for (let i = open; i < sig.length; i++) {
+    const c = sig[i], prev = sig[i - 1];
+    if ("([{<".includes(c)) depth++;
+    else if (")]}".includes(c) || (c === ">" && prev !== "=" && prev !== "-")) {
+      depth--;
+      if (depth === 0 && c === ")") { close = i; break; }
+    } else if (c === "," && depth === 1) { params.push(sig.slice(start, i).trim()); start = i + 1; }
+  }
+  if (close < 0) return null;
+  const last = sig.slice(start, close).trim();
+  if (last) params.push(last);
+  // The receiver is not something a caller passes.
+  if ((lang === "python" && /^(self|cls)\b/.test(params[0] || "")) || (lang === "rust" && /^&?(mut\s+)?self\b/.test(params[0] || ""))) {
+    params.shift();
+  }
+  return { params, ret: sig.slice(close + 1).trim().replace(/^(->|:)\s*/, "").trim() };
+}
+
+// "(cart, coupon, idempotency_key=None) → Order", with a changed signature's new parameters marked,
+// its dropped ones struck through and a changed return type in amber.
+function sigLine(b) {
+  const now = splitSig(b.sig || "", b.lang);
+  if (!now) return null;
+  const was = b.sig_changed && b.old_sig ? splitSig(b.old_sig, b.lang) : null;
+  const parts = now.params.map(p => el("span", { class: was && !was.params.includes(p) ? "pa add" : "pa", text: p }));
+  if (was) for (const p of was.params) if (!now.params.includes(p)) parts.push(el("span", { class: "pa gone", text: p }));
+  const line = el("span", { class: "sg" }, "(");
+  parts.forEach((n, i) => { if (i) line.append(", "); line.append(n); });
+  line.append(")");
+  if (now.ret) line.append(" → ", el("span", { class: was && was.ret !== now.ret ? "rt chg" : "rt", text: now.ret }));
+  return line;
+}
+
+// ---------------------------------------------------------------- tooltips
+// A short note beside the pointer, for a method or a line, after a moment's hover.
+const tip = el("div", { class: "tip", role: "tooltip", hidden: true });
+document.body.append(tip);
+let tipTimer = null, tipAt = { x: 0, y: 0 };
+function placeTip() {
+  // Measure at full width first, so a note near the right edge is not squeezed into a column.
+  tip.style.left = "0px";
+  tip.style.top = "0px";
+  const r = tip.getBoundingClientRect();
+  let left = tipAt.x + 14, top = tipAt.y + 18;
+  if (left + r.width > innerWidth - 8) left = Math.max(8, tipAt.x - r.width - 14);
+  if (top + r.height > innerHeight - 8) top = Math.max(8, tipAt.y - r.height - 12);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+function trackTip(ev) { tipAt = { x: ev.clientX, y: ev.clientY }; if (!tip.hidden) placeTip(); }
+function showTip(ev, build) {
+  trackTip(ev);
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => { tip.replaceChildren(...build()); tip.hidden = false; placeTip(); }, tip.hidden ? 280 : 60);
+}
+function hideTip() { clearTimeout(tipTimer); tip.hidden = true; }
+addEventListener("resize", hideTip);
+document.addEventListener("scroll", hideTip, true);
+
+function boxTip(b) {
+  const now = splitSig(b.sig || "", b.lang);
+  const rows = [el("div", { class: "tt", text: b.qual })];
+  if (now) {
+    rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Takes" }),
+      el("span", { class: "v" + (now.params.length ? "" : " none"), text: now.params.length ? now.params.join(", ") : "nothing" })));
+    rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Returns" }),
+      el("span", { class: "v" + (now.ret ? "" : " none"), text: now.ret || "not declared" })));
+  }
+  if (b.sig_changed && b.old_sig) rows.push(el("div", { class: "was", text: b.old_sig }));
+  const what = b.status === "context"
+    ? `calls ${plural((outEdges.get(b.id) || []).length, "changed method")}`
+    : b.caller_total ? plural(b.caller_total, "caller") : "no callers";
+  rows.push(el("div", { class: "meta", text: `${WORD[b.status]}, ${what}` }));
+  rows.push(el("div", { class: "where", text: `${b.path}:${b.line}` }));
+  return rows;
+}
+
+function edgeTip(e) {
+  const from = boxes.get(e.from), to = boxes.get(e.to);
+  const c = (to.callers || []).find(x => x.id === e.from);
+  const rows = [el("div", { class: "tt" }, el("span", { text: from.qual }),
+    el("span", { class: "verb", text: e.ref ? " refers to " : " calls " }), el("span", { text: to.qual }))];
+  if (c && c.code) rows.push(el("code", { class: "cd", text: c.code }));
+  if (c) rows.push(el("div", { class: "where", text: `${c.path}:${c.line}` }));
+  if (c && c.fit === "breaks") rows.push(el("div", { class: "bad", text: `Breaks: ${c.fit_reason || "the call no longer fits"}` }));
+  else if (to.status === "deleted") rows.push(el("div", { class: "bad", text: "Calls a method this PR removes" }));
+  else if (c && c.fit === "ok" && to.sig_changed) rows.push(el("div", { class: "ok", text: "Still fits the new signature" }));
+  if (e.confidence === "likely") {
+    rows.push(el("div", { class: "meta", text: c && c.via ? `Probably, through ${c.via}` : "Probably: matched by name, so it can be wrong" }));
+  }
+  return rows;
+}
 
 function boxNode(b) {
   const sub = [];
@@ -960,16 +1107,17 @@ function boxNode(b) {
   if (b.plus) delta.append(el("span", { class: "p", text: "+" + b.plus }));
   if (b.minus) delta.append(el("span", { class: "m", text: "−" + b.minus }));
 
-  const label = `${WORD[b.status]}: ${b.qual}, ${b.path} line ${b.line}`;
+  const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}`;
   const node = el("button", { class: `box ${b.status}`, type: "button", "data-id": b.id, "aria-label": label,
-      title: `${b.qual}\n${b.path}:${b.line}`,
       onclick: () => select(state.sel === b.id ? null : b.id),
-      onmouseenter: () => { state.hover = b.id; drawFocus(); },
-      onmouseleave: () => { state.hover = null; drawFocus(); },
+      onmouseenter: (ev) => { state.hover = b.id; drawFocus(); showTip(ev, () => boxTip(b)); },
+      onmousemove: trackTip,
+      onmouseleave: () => { state.hover = null; drawFocus(); hideTip(); },
       onfocus: () => { state.hover = b.id; drawFocus(); },
       onblur: () => { state.hover = null; drawFocus(); } },
     el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
-    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? b.qual : b.name }), s),
+    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? b.qual : b.name }),
+      b.status === "context" ? null : sigLine(b), s),
     delta);
   boxEl.set(b.id, node);
   return node;
@@ -1243,6 +1391,14 @@ function route() {
   edges.forEach((e, i) => {
     const p = wire(base, e, "", "base", inIntro);
     if (inIntro) p.style.animationDelay = `${Math.min(i * 12, 500) - (now - introStart)}ms`;
+    // A wide invisible stroke on top of each line, so the line is easy to point at.
+    const hit = document.createElementNS(SVGNS, "path");
+    hit.setAttribute("d", paths.get(e));
+    hit.setAttribute("class", "hit");
+    hit.addEventListener("mouseenter", (ev) => { p.classList.add("lit"); showTip(ev, () => edgeTip(e)); });
+    hit.addEventListener("mousemove", trackTip);
+    hit.addEventListener("mouseleave", () => { p.classList.remove("lit"); hideTip(); });
+    base.append(hit);
   });
   if (inIntro) setTimeout(() => {
     base.querySelectorAll(".intro").forEach(p => { p.classList.remove("intro"); p.removeAttribute("pathLength"); });

@@ -9,6 +9,19 @@ from pathlib import Path
 
 TEMPLATE = Path(__file__).with_name("template.html")
 MAIN_SCRIPT = re.compile(r"<script>(.*?)</script>", re.S)  # the one script tag with no attributes
+DATA = re.compile(r'<script id="prmap-data" type="application/json">(.*?)</script>', re.S)
+
+
+def model_of(page: str) -> dict | None:
+    """The analysis a map file carries inside it, so the file can be drawn again with today's look."""
+    m = DATA.search(page)
+    if not m:
+        return None
+    try:
+        model = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return model if isinstance(model, dict) and isinstance(model.get("meta"), dict) else None
 
 
 def render(model: dict) -> str:

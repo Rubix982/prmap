@@ -74,11 +74,11 @@ setTimeout(() => {
   const qa = s => [...document.querySelectorAll(s)], out = {};
   try {
     out.boxes = qa(".box").length;
-    out.wires = qa(".wires.base path").length;
+    out.wires = qa(".wires.base path.wire").length;
     const shown = () => qa(".box").filter(b => b.offsetParent !== null).length;
     out.shownBefore = shown();
     qa(".chip")[0].click();
-    out.wiresAfterFilter = qa(".wires.base path").length;
+    out.wiresAfterFilter = qa(".wires.base path.wire").length;
     out.shownAfterFilter = shown();
     out.hiddenButShown = qa(".box").filter(b => b.hidden && b.offsetParent !== null).length;
     qa(".chip")[0].click();
@@ -133,14 +133,43 @@ setTimeout(() => {
 """
 
 
-def run_in_browser(page: str, tmp_path: Path) -> dict:
+TIPS = """
+setTimeout(() => {
+  const out = {}, tip = () => document.querySelector(".tip");
+  try {
+    const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
+    out.sigLine = box.querySelector(".sg").textContent;
+    out.added = [...box.querySelectorAll(".sg .pa.add")].map(n => n.textContent);
+    out.hits = document.querySelectorAll(".wires.base .hit").length;
+    out.webFonts = [...document.querySelectorAll("link")].map(l => l.href);
+    box.dispatchEvent(new MouseEvent("mouseenter", { clientX: 300, clientY: 300 }));
+  } catch (e) { out.error = String(e); }
+  setTimeout(() => {
+    out.boxTip = tip().hidden ? "" : tip().textContent;
+    const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
+    box.dispatchEvent(new MouseEvent("mouseleave"));
+    out.hiddenAfterLeave = tip().hidden;
+    const hit = document.querySelector(".wires.base .hit");
+    hit.dispatchEvent(new MouseEvent("mouseenter", { clientX: 300, clientY: 300 }));
+    out.lit = document.querySelectorAll(".wires.base .wire.lit").length;
+    setTimeout(() => {
+      out.edgeTip = tip().hidden ? "" : tip().textContent;
+      const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out);
+      document.body.append(pre);
+    }, 400);
+  }, 400);
+}, 1200);
+"""
+
+
+def run_in_browser(page: str, tmp_path: Path, script: str = SMOKE) -> dict:
     exe = chrome()
     if not exe:
         pytest.skip("no headless Chromium found (set PRMAP_CHROME)")
     # Allow the test's own script next to the page's, without loosening anything else.
-    digest = base64.b64encode(hashlib.sha256(SMOKE.encode()).digest()).decode()
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     page = page.replace("script-src '", f"script-src 'sha256-{digest}' '", 1)
-    page = page.replace("</body>", f"<script>{SMOKE}</script></body>")
+    page = page.replace("</body>", f"<script>{script}</script></body>")
     f = tmp_path / "page.html"
     f.write_text(page)
     dom = subprocess.run([exe, "--headless", "--disable-gpu", "--window-size=1600,1000",
@@ -189,3 +218,19 @@ def test_hostile_text_is_shown_not_run(demo_model, tmp_path):
     assert "error" not in out, out
     assert out["boxes"] == len(demo_model["boxes"])
     assert out["injectedNodes"] == 0
+
+
+def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model, tmp_path):
+    out = run_in_browser(render(demo_model), tmp_path, TIPS)
+    assert "error" not in out, out
+    # create_order gained idempotency_key: shown on its card, marked as new; self is not shown.
+    assert out["sigLine"] == "(cart, coupon, idempotency_key=None)"
+    assert out["added"] == ["idempotency_key=None"]
+    assert "Takes" in out["boxTip"] and "idempotency_key=None" in out["boxTip"]
+    assert "Returns" in out["boxTip"] and "create_order(self, cart, coupon)" in out["boxTip"]
+    assert out["hiddenAfterLeave"]
+    # Every line can be pointed at, and says who calls whom, from which line.
+    assert out["hits"] == len(demo_model["edges"])
+    assert out["lit"] == 1 and " calls " in out["edgeTip"]
+    # Nothing is fetched from the network.
+    assert out["webFonts"] == []

@@ -68,6 +68,23 @@ def test_the_command_writes_a_page(tmp_path):
     assert '"qual":"f"' in page and "Content-Security-Policy" in page
 
 
+def test_redraw_gives_an_old_map_file_the_current_look(tmp_path, demo_model):
+    from prmap.render import model_of, render
+    old = tmp_path / "old.html"
+    current = render(demo_model)
+    # An older file: different markup around the same data block.
+    data = current[current.index('<script id="prmap-data"'):]
+    data = data[:data.index("</script>") + len("</script>")]
+    old.write_text(f"<!DOCTYPE html><html><body><p>an older look</p>{data}</body></html>", encoding="utf-8")
+    assert model_of(old.read_text()) == demo_model
+    assert cli.main(["redraw", str(old)]) == 0
+    assert old.read_text() == current
+    stray = tmp_path / "notes.html"
+    stray.write_text("<p>not a map</p>")
+    assert cli.main(["redraw", str(stray)]) == 1
+    assert stray.read_text() == "<p>not a map</p>"
+
+
 def test_the_command_reports_a_bad_ref_instead_of_crashing(tmp_path, capsys):
     repo = make_repo(tmp_path / "r", {"a.py": "x = 1\n"}, {"a.py": "x = 2\n"})
     assert cli.main(["--repo", str(repo), "--base", "nope", "--no-open"]) == 1

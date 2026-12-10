@@ -138,7 +138,7 @@ public class OrderService {
     assert found["OrderService.OrderService"].kind == "constructor"
     assert {("Validate", "self", None), ("Order", "ctor", None), ("Save", "self", None),
             ("Helper", "other", "OrderService"), ("Process", "ref", None)} <= calls(found["OrderService.Create"])
-    assert found["OrderService.Create"].signature == "Create(Cart cart, string? coupon = null)"
+    assert found["OrderService.Create"].signature == "Create(Cart cart, string? coupon = null): Order"
 
 
 def test_java_enum_constants_and_anonymous_classes_name_their_methods():

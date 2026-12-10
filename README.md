@@ -67,7 +67,7 @@ alias prmap=/path/to/prmap/.venv/bin/prmap
 
 prmap runs on your machine. It asks GitHub about the pull request, reads the
 code from git without checking anything out, and writes one HTML file. The
-page it writes fetches nothing except its fonts.
+page it writes fetches nothing.
 
 ```mermaid
 ---
@@ -83,25 +83,23 @@ flowchart TB
   git["<b>Git repository</b><br/>[External system]<br/>Your clone, or prmap's cached clone"]:::external
   page["<b>Map page</b><br/>[File: one HTML page]<br/>The map, with the code of every changed method"]:::system
   reviewer(["<b>Reviewer</b><br/>[Person]<br/>Reads the map in a browser"]):::person
-  fonts["<b>Google Fonts</b><br/>[External system]<br/>Serves the page's two typefaces"]:::external
   dev -->|"runs it with a PR link, a PR number or two branches"| prmap
   prmap -->|"asks for the PR's title and branches, and fetches its commits"| gh
   prmap -->|"reads files at the two commits, without a checkout"| git
   prmap -->|"writes the map, with the diff of each changed method"| page
   reviewer -->|"opens it in a browser"| page
-  page -->|"loads fonts, and nothing else"| fonts
   subgraph key[Key]
     k1(["Person"]):::person
     k2["prmap and what it makes"]:::system
     k3["System outside prmap's control"]:::external
   end
-  fonts ~~~ key
+  page ~~~ key
   style key fill:#ffffff,stroke:#aaaaaa,stroke-dasharray:4 3
   classDef person fill:#08427b,color:#fff,stroke:#052e56
   classDef system fill:#1168bd,color:#fff,stroke:#0b4884
   classDef external fill:#8a8a8a,color:#fff,stroke:#5c5c5c
 ```
-*Figure 1. Only prmap talks to GitHub; the page it writes holds the PR's code and loads nothing but fonts.*
+*Figure 1. Only prmap talks to GitHub; the page it writes holds the PR's code and loads nothing.*
 
 Because the page contains the code of every changed method, share it only
 with people who may see the repository.
@@ -113,6 +111,7 @@ prmap https://github.com/owner/repo/pull/123   # any GitHub PR
 prmap 123                                      # PR #123 of the repo you're in
 prmap                                          # your current branch vs the default branch
 prmap --base main --head my-branch             # any two refs in a local repo
+prmap redraw prmap-*.html                      # give map files written earlier the current look
 ```
 
 It writes `prmap-….html` in the current folder and opens it in your browser.
@@ -146,6 +145,11 @@ a test (`tests/test_hostile_input.py`).
 
 ## On the page
 
+- **What each method takes and returns** is on its box: `(cart, coupon, idempotency_key=None) → Order`.
+  A changed signature shows its new parameters in green, dropped ones struck through, and a
+  changed return type in amber. "Returns" is only there when the code declares it.
+- **Hover a box or a line** for a short note: a method's parameters, return type, old signature and
+  callers; a line's caller, callee, the calling line itself and whether it still fits.
 - **Select a box** to see who calls it, with the calling line itself
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
@@ -363,7 +367,6 @@ a lead to check, not a fact.
   files are listed under "Changed files not on the map".
 - Moves and renames are found when the body is at least 80% the same.
 - Very large PRs (hundreds of methods) render, but the map gets long.
-- Fonts load from Google Fonts. Offline, it falls back to system fonts.
 - The page shows other people's code. Everything is inserted as text, and the
   page's security policy only lets its own script run, so a hostile PR cannot
   run code in your browser through it.
@@ -371,5 +374,5 @@ a lead to check, not a fact.
 ## Licence
 
 MIT; see `LICENSE`. prmap's runtime dependencies (tree-sitter and its seven
-grammars) are MIT as well. The map file loads its typefaces from Google Fonts,
-also when `prmap serve`'s page shows it; the page itself loads nothing else from the network.
+grammars) are MIT as well. Neither the map file nor the page `prmap serve`
+shows loads anything from the network; both use your system's fonts.

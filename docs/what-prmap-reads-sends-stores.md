@@ -19,12 +19,10 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
   your own `gh` and git credentials.
 - **Nothing else.** No telemetry, no analytics, no AI model, no prmap server. There is no network call
   in the analysis itself.
-- **When the flat map (the HTML file) is opened**, the browser fetches two typefaces from Google Fonts.
-  That request carries no code, but it does tell Google the page was opened, from which address. Offline,
-  the page falls back to system fonts.
+- **When the map file is opened**, nothing. It uses the system's fonts, and its policy lets it load
+  nothing from anywhere.
 - **The page `prmap serve` (or `start.sh`) opens** talks only to that server on 127.0.0.1: its script and
-  styles come from the server. The map it shows is the map file above, so opening one fetches the same
-  two typefaces from Google Fonts. The server listens on 127.0.0.1
+  styles come from the server, and the map it shows is the map file above. The server listens on 127.0.0.1
   only, answers only requests addressed to that name, lets in only the browser that opened the link it
   printed, and takes changes only as JSON from its own page. It runs prmap as above, and asks the GitHub
   CLI for the open PRs that request your review.

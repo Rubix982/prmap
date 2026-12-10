@@ -769,16 +769,16 @@ class JSExtractor(Extractor):
         if t in ("function_declaration", "generator_function_declaration"):
             name = _text(_field(node, "name"))
             return name, container, "method" if container else "function", self._span(node), \
-                name + _sig(_field(node, "parameters")), None
+                name + self._params(node), None
         if t == "method_definition":
             name = _text(_field(node, "name"))
             if node.parent is not None and node.parent.type == "object":
                 owner = _object_owner(node)
                 if owner is None:
                     return None
-                return name, owner, "method", node, name + _sig(_field(node, "parameters")), None
+                return name, owner, "method", node, name + self._params(node), None
             kind = "constructor" if name == "constructor" else ("method" if container else "function")
-            return name, container, kind, node, name + _sig(_field(node, "parameters")), None
+            return name, container, kind, node, name + self._params(node), None
         if t == "variable_declarator":
             value = _field(node, "value")
             n = _field(node, "name")
@@ -857,11 +857,14 @@ class JSExtractor(Extractor):
 
     @staticmethod
     def _params(fn: ts.Node) -> str:
+        """The parameters, and the declared return type when there is one: "(a: number): string"."""
+        ret = _field(fn, "return_type")
+        tail = _sig(ret) if ret is not None else ""
         p = _field(fn, "parameters")
         if p is None:
             p = _field(fn, "parameter")
-            return f"({_sig(p)})" if p is not None else "()"
-        return _sig(p)
+            return (f"({_sig(p)})" if p is not None else "()") + tail
+        return _sig(p) + tail
 
     @staticmethod
     def _span(node: ts.Node) -> ts.Node:
@@ -980,7 +983,9 @@ class JavaExtractor(Extractor):
     def def_info(self, node, container):
         if node.type == "method_declaration":
             name = _text(_field(node, "name"))
-            return name, container, "method", node, name + _sig(_field(node, "parameters")), None
+            ret = _field(node, "type")
+            sig = name + _sig(_field(node, "parameters")) + (f": {_sig(ret)}" if ret is not None else "")
+            return name, container, "method", node, sig, None
         if node.type == "constructor_declaration":
             name = _text(_field(node, "name"))
             return name, container, "constructor", node, name + _sig(_field(node, "parameters")), None
@@ -1088,7 +1093,9 @@ class CSharpExtractor(Extractor):
         t = node.type
         if t == "method_declaration":
             name = _text(_field(node, "name"))
-            return name, container, "method", node, name + _sig(_field(node, "parameters")), None
+            ret = _field(node, "returns") or _field(node, "type")
+            sig = name + _sig(_field(node, "parameters")) + (f": {_sig(ret)}" if ret is not None else "")
+            return name, container, "method", node, sig, None
         if t == "constructor_declaration":
             name = _text(_field(node, "name"))
             return name, container, "constructor", node, name + _sig(_field(node, "parameters")), None

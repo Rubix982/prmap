@@ -34,7 +34,7 @@ from typing import Callable
 
 from . import gitio, reviewlog
 from .cli import CACHE
-from .render import render
+from .render import model_of, render
 
 MAPS = CACHE / "_maps"  # no GitHub login contains "_", so this folder never meets a clone
 STATIC = Path(__file__).resolve().parent / "static"
@@ -429,14 +429,17 @@ class Handler(BaseHTTPRequestHandler):
         path = self.app.file(name, ".html")
         if path is None:
             return self.send(404, "No map of that name here.")
-        # Drawn again from its analysis when there is one, so every map has the current look.
+        # Drawn again from its analysis (the JSON beside it, or the copy inside the file itself), so
+        # every map has the current look.
         body = path.read_bytes()
-        analysis = self.app.file(name, ".json")
-        if analysis is not None:
-            try:
-                body = render(json.loads(analysis.read_text(encoding="utf-8"))).encode("utf-8")
-            except (OSError, ValueError, KeyError, TypeError):
-                pass  # the file as it was written
+        try:
+            analysis = self.app.file(name, ".json")
+            model = (json.loads(analysis.read_text(encoding="utf-8")) if analysis is not None
+                     else model_of(body.decode("utf-8", errors="replace")))
+            if model is not None:
+                body = render(model).encode("utf-8")
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # the file as it was written
         # The map keeps its own policy, in the page; this adds that only this server's page may frame it.
         return self.send(200, body, kind=TYPES[".html"], policy="frame-ancestors 'self'")
 
