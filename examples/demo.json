@@ -7,11 +7,11 @@
   "slug": null,
   "base_label": "main",
   "head_label": "rate-limit-checkout",
-  "repo_name": "demo-shop2",
-  "base_sha": "a89099335ea5d6f4dd2647557c6af08da609283c",
-  "head_sha": "d234ae1585532e4c9699a2e9d8d9fd42d16bf307",
+  "repo_name": "demo-shop",
+  "base_sha": "0defd91211678b89129467d27b7745466ea39bdd",
+  "head_sha": "6bc8faeae7efae9b89dce8e4606060c83799bcd0",
   "blob_base": null,
-  "generated": "2026-12-10 21:14"
+  "generated": "2026-12-10 21:15"
  },
  "summary": {
   "added": 6,
