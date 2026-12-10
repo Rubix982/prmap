@@ -27,6 +27,7 @@ SKIP_DIRS = {
 }
 MAX_FILE_BYTES = 400_000
 MAX_DIFF_ROWS = 400
+CONTEXT_LINES = 30  # lines of the file kept above and below each changed method, to read around it
 MAX_CONTEXT_BOXES = 300  # outside callers drawn in total; the rest are listed in the side panel
 
 
@@ -56,6 +57,48 @@ class Box:
 
 
 # ---------------------------------------------------------------- diffs
+
+
+def file_lines(src: bytes) -> list[str]:
+    lines = src.decode("utf-8", "replace").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def context_rows(d: Def, lines: list[str] | None, hl: dict | None, other: Def | None,
+                 other_lines: list[str] | None, new_side: bool) -> tuple[list, list]:
+    """Up to CONTEXT_LINES lines of the file above and below a method, as rows like the diff's.
+
+    They are numbered on the method's side. The other side's number is given while the two versions
+    still match line for line, counting out from the method's own first and last lines; past the first
+    difference it is left out rather than guessed."""
+    if not lines:
+        return [], []
+    spans = hl or {}
+
+    def walk(start: int, other_start: int | None, step: int) -> list:
+        rows, matching = [], other_start is not None and bool(other_lines)
+        for k in range(1, CONTEXT_LINES + 1):
+            n = start + step * k
+            if n < 1 or n > len(lines):
+                break
+            text = lines[n - 1]
+            o = None
+            if matching:
+                on = other_start + step * k
+                if 1 <= on <= len(other_lines) and other_lines[on - 1] == text:
+                    o = on
+                else:
+                    matching = False
+            here, there = (n, o) if new_side else (o, n)
+            rows.append(["x", there, here, text, spans.get(n) or []])
+        return rows
+
+    before = walk(d.start, other.start if other else None, -1)
+    before.reverse()
+    after = walk(d.end, other.end if other else None, 1)
+    return before, after
 
 
 def diff_rows(old: Def | None, new: Def | None, hl_old: dict | None = None,
@@ -276,6 +319,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     unread: dict[str, str] = {}  # files not read at all, and why
     hl_head: dict[str, dict] = {}
     hl_base: dict[str, dict] = {}
+    lines_head: dict[str, list[str]] = {}  # changed files, so the code around a change can be shown
+    lines_base: dict[str, list[str]] = {}
     changed_new = {c.new_path for c in changes if c.new_path}
     with gitio.BlobReader(repo) as blobs:
         gomod = blobs.read(head_sha, "go.mod") if "go.mod" in layout.paths else None
@@ -308,6 +353,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 unread[p] = f"too large to read (over {MAX_FILE_BYTES // 1000} KB), so its methods are not on the map"
                 continue
             if p in changed_new:
+                lines_head[p] = file_lines(src)
                 try:
                     hl_head[p] = highlight(p, src)
                 except Exception as e:  # colouring is a nicety; the map does without it
@@ -331,6 +377,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 elif src is not None:
                     try:
                         old_defs[c.old_path] = extract(c.old_path, src)
+                        lines_base[c.old_path] = file_lines(src)
                         hl_base[c.old_path] = highlight(c.old_path, src)
                     except Exception as e:
                         log(f"skipped the old {c.old_path}: {e}")
@@ -587,6 +634,14 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             rows, plus, minus = diff_rows(old_d, new_d,
                                           hl_base.get(old_d.path) if old_d else None,
                                           hl_head.get(new_d.path) if new_d else None)
+            if new_d is not None:
+                around = context_rows(new_d, lines_head.get(new_d.path), hl_head.get(new_d.path),
+                                      old_d, lines_base.get(old_d.path) if old_d else None, new_side=True)
+            else:
+                around = context_rows(old_d, lines_base.get(old_d.path), hl_base.get(old_d.path),
+                                      None, None, new_side=False)
+        else:
+            around = ([], [])
         sig_changed = bool(b.status == "modified" and b.old is not None and
                            re.sub(r"\s+", "", _params(b.old)) != re.sub(r"\s+", "", _params(d)))
         callers = []
@@ -622,6 +677,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "sig": d.signature, "old_sig": b.old.signature if sig_changed and b.old else None,
             "sig_changed": sig_changed, "note": b.note, "plus": plus, "minus": minus,
             "test": is_test_path(d.path), "component": b.component, "diff": rows,
+            "before": around[0], "after": around[1],
             "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
             "lost_calls": b.lost,
             "base_side": b.status == "deleted",

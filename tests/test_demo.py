@@ -84,3 +84,16 @@ def test_a_caller_left_behind_by_a_new_required_parameter(demo_model):
     assert (c["name"], c["touched"], c["fit"], c["fit_reason"]) == ("add_item", False, "breaks", "leaves out price")
     assert c["confidence"] == "sure"  # cart = Cart.load(...), and load is a classmethod returning cls()
     assert any(h["box"] == b["id"] and h["level"] == "danger" for h in demo_model["hints"])
+
+
+def test_the_code_around_a_change_is_kept_and_numbered(demo_model):
+    b = box(demo_model, "OrderService.create_order")
+    # Above: the class line, numbered in both versions while they still match.
+    assert b["before"][-1][:4] == ["x", 7, 6, "class OrderService:"]
+    assert all(r[0] == "x" and r[2] is not None for r in b["before"] + b["after"])
+    assert 0 < len(b["before"]) <= 30 and 0 < len(b["after"]) <= 30
+    # Below: the next method follows, numbered in both versions.
+    assert any(r[3].strip().startswith("def cancel_order") and r[1] and r[2] for r in b["after"])
+    # A removed method shows the old file around it, numbered on the old side only.
+    gone = box(demo_model, "legacy_lookup", "deleted")
+    assert all(r[1] is not None and r[2] is None for r in gone["before"] + gone["after"])

@@ -680,6 +680,17 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
   h1 { font-size: 15px; margin: 0; }
   .refs { display: none; }
 }
+/* The code around a change: bars that show more of the file above and below. */
+.diff .more { position: sticky; left: 0; display: flex; align-items: center; gap: 9px; width: 100%; min-width: 100%;
+  padding: 4px 10px 4px 2.4em; border: 0; background: var(--diff-hunk); color: var(--focus);
+  font: 12px/1.4 var(--sans); text-align: left; cursor: pointer; }
+.diff .more[hidden] { display: none; }
+.diff .more:hover { background: var(--focus-bg); }
+.diff .more:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.diff .more::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1.6px 1.6px 0 0;
+  transform: translateY(2px) rotate(-45deg); }
+.diff .more.down::before { transform: translateY(-2px) rotate(135deg); }
+.diff .row.x { color: var(--ink2); }
 /* Paths are trimmed from the left (direction: rtl); the marks keep "__init__.py" in its own order. */
 .file-name::before, .file-name::after { content: "\200E"; }
 /* Inside prmap serve's page, which shows the title itself and follows the system's theme. */
@@ -1731,6 +1742,43 @@ function diffBlock(rows) {
   return wrap;
 }
 
+// The code around a change, as on GitHub: a bar above and below shows ten more lines of the file
+// each time, up to the thirty prmap keeps on each side.
+const MORE = 10;
+function withContext(block, b) {
+  const before = b.before || [], after = b.after || [];
+  if (!before.length && !after.length) return block;
+  let up = before.length, down = 0;  // shown so far: before[up…] and after[…down]
+  const line = ([t, o, n, text, spans]) => el("div", { class: "row x" },
+    el("span", { class: "ln", text: o ?? "" }), el("span", { class: "ln", text: n ?? "" }),
+    el("span", { class: "t" }, coloured(text, spans)));
+  const upBar = el("button", { class: "more up", type: "button" });
+  const downBar = el("button", { class: "more down", type: "button" });
+  const label = () => {
+    const nu = Math.min(MORE, up), nd = Math.min(MORE, after.length - down);
+    upBar.hidden = nu === 0;
+    downBar.hidden = nd === 0;
+    upBar.textContent = `${plural(nu, "line")} above`;
+    downBar.textContent = `${plural(nd, "line")} below`;
+  };
+  upBar.addEventListener("click", () => {
+    const from = Math.max(0, up - MORE);
+    upBar.after(...before.slice(from, up).map(line));
+    up = from;
+    label();
+  });
+  downBar.addEventListener("click", () => {
+    const to = Math.min(after.length, down + MORE);
+    downBar.before(...after.slice(down, to).map(line));
+    down = to;
+    label();
+  });
+  block.prepend(upBar);
+  block.append(downBar);
+  label();
+  return block;
+}
+
 function renderOverview() {
   const kids = [el("p", { class: "howto", text: "Click a method to see its callers and its change." })];
   if (M.hints.length) {
@@ -1853,7 +1901,7 @@ function renderDetail(b) {
       b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
   }
   if (b.diff && b.diff.length) {
-    const block = diffBlock(b.diff);
+    const block = withContext(diffBlock(b.diff), b);
     const wrapBtn = el("button", { class: "toggle", type: "button", "aria-pressed": String(block.classList.contains("wrap")),
       onclick: () => {
         const on = block.classList.toggle("wrap");

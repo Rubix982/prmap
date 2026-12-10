@@ -143,6 +143,16 @@ setTimeout(() => {
     out.hits = document.querySelectorAll(".wires.base .hit").length;
     out.webFonts = [...document.querySelectorAll("link")].map(l => l.href);
     box.dispatchEvent(new MouseEvent("mouseenter", { clientX: 300, clientY: 300 }));
+    box.click();
+    const rows = () => document.querySelectorAll(".panel .diff .row").length;
+    out.rowsBefore = rows();
+    out.upLabel = document.querySelector(".panel .diff .more.up").textContent;
+    document.querySelector(".panel .diff .more.up").click();
+    out.rowsAfterUp = rows();
+    out.firstLine = document.querySelector(".panel .diff .row .t").textContent;
+    document.querySelector(".panel .diff .more.down").click();
+    out.rowsAfterDown = rows();
+    box.click();
   } catch (e) { out.error = String(e); }
   setTimeout(() => {
     out.boxTip = tip().hidden ? "" : tip().textContent;
@@ -234,3 +244,10 @@ def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model,
     assert out["lit"] == 1 and " calls " in out["edgeTip"]
     # Nothing is fetched from the network.
     assert out["webFonts"] == []
+    # The code around the change: ten lines more each way, the file's own lines in order.
+    cb = next(b for b in demo_model["boxes"] if b["qual"] == "OrderService.create_order")
+    up, down = min(10, len(cb["before"])), min(10, len(cb["after"]))
+    assert out["upLabel"] == f"{up} line{'s' if up != 1 else ''} above"
+    assert out["rowsAfterUp"] == out["rowsBefore"] + up
+    assert out["firstLine"].strip() == cb["before"][-up][3].strip()
+    assert out["rowsAfterDown"] == out["rowsAfterUp"] + down
