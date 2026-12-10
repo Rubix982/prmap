@@ -6,8 +6,8 @@ what they do with it. Nothing has been sent yet; whom to send to, and whether to
 ## Decide before sending
 
 - **Who:** 5 to 10 people, each the author or a reviewer of one open PR in a project you know.
-- **The number that means stop:** for example, "fewer than 3 of 10 open the page, or nobody uses it on a
-  second PR without being asked". Write your own here before the first message: ____________________
+- **The numbers, set on 2026-12-10 before any message** (step 2 in `docs/who-is-it-for.md`): go if at
+  least 3 say it showed them something, or 2 ask for it on another PR. Stop if one or fewer reply or use it.
 - **What counts as use:** they open it, comment on something it showed, or ask for it on another PR.
 
 ## Maps made on 2026-12-09

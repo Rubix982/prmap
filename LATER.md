@@ -1,8 +1,8 @@
 # Later
 
-Parked on 2026-12-09 and worked through the same evening. Thirteen of the seventeen items are done; the
-four left need a person (13, 15) or a decision only you can make (14, 16), and everything they need is
-prepared in `docs/`.
+Parked on 2026-12-09 and worked through the same evening. Thirteen of the seventeen items are done. On
+2026-12-10 two more were decided (14, 16) in `docs/who-is-it-for.md`, which also sets a two-week test, to
+2026-12-24, with stop numbers fixed in advance. The last two (13, 15) are steps of that test and need people.
 
 ## Done
 
@@ -33,13 +33,24 @@ prepared in `docs/`.
     someone cloning it, new commits as your GitHub noreply address (older ones keep the gmail address, as
     you chose). The repo stays private until you decide otherwise.
 
-## Needs you
+## Decided on 2026-12-10
 
-13. **Watch one reviewer use it.** Script and note sheet: `docs/reviewer-session.md`.
-14. **Who it is for, and where they meet it.** Options with the cheapest test of each: `docs/who-is-it-for.md`.
-15. **Test demand by hand.** Plan, a message to adapt, and maps of five open PRs (in `demand/`, not in git):
-    `docs/demand-test.md`. Nothing has been sent.
-16. **Why it would exist next to GitHub.** Candidates to test: `docs/who-is-it-for.md`.
+14. **Who it is for, and where they meet it.** A free tool run where the code is, used first by me, then by
+    maintainers who review PRs from strangers, then my team or lab. No hosting until someone pays; the repo
+    stays private and a public post waits until step 2 of the test clears. `docs/who-is-it-for.md`, with
+    what prmap reads, sends and stores in `docs/what-prmap-reads-sends-stores.md`.
+16. **Why it would exist next to GitHub.** It runs where the code is and sends nothing, checks whether
+    untouched callers still fit, and covers six languages in one picture. Whether that is enough is what
+    the test measures; risk 3 in `docs/who-is-it-for.md` says what to watch.
+
+## The two-week test, under way
+
+- **Step 1, me on about 20 PRs:** `python scripts/review_log.py`, logged in `docs/review-log.md`. Stop or
+  rethink if it helps on fewer than 4 of 20.
+- **Step 2 (item 15), 5–10 maintainers:** `docs/demand-test.md`. Go if 3 say it showed them something or 2
+  ask again; stop if one or fewer engage. Nothing has been sent.
+- **Step 3 (item 13), five team or lab sessions:** `docs/reviewer-session.md`. A signal is 2 or 3 of 5
+  reacting the same strong way.
 
 ## Found along the way, not started
 
