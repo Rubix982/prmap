@@ -1,7 +1,8 @@
 # What prmap reads, sends and stores
 
 For anyone deciding whether prmap may run on their code. Written 2026-12-10 for version 0.1.0; checked
-against the code in `prmap/gitio.py`, `prmap/cli.py` and `prmap/template.html`.
+against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/template.html` and
+`prmap/static/`.
 
 ## Reads
 
@@ -18,15 +19,23 @@ against the code in `prmap/gitio.py`, `prmap/cli.py` and `prmap/template.html`.
   your own `gh` and git credentials.
 - **Nothing else.** No telemetry, no analytics, no AI model, no prmap server. There is no network call
   in the analysis itself.
-- **When the page is opened**, the browser fetches two typefaces from Google Fonts. That request carries
-  no code, but it does tell Google the page was opened, from which address. Offline, the page falls back
-  to system fonts.
+- **When the flat map (the HTML file) is opened**, the browser fetches two typefaces from Google Fonts.
+  That request carries no code, but it does tell Google the page was opened, from which address. Offline,
+  the page falls back to system fonts.
+- **The page `prmap serve` (or `start.sh`) opens** talks only to that server on 127.0.0.1, and loads
+  nothing else: its script, styles and three.js come from the server. The server listens on 127.0.0.1
+  only, answers only requests addressed to that name, lets in only the browser that opened the link it
+  printed, and takes changes only as JSON from its own page. It runs prmap as above, and asks the GitHub
+  CLI for the open PRs that request your review.
 
 ## Stores
 
 - **One HTML file** (`prmap-….html`, or the `-o` path), containing the code of every changed method and
   of the lines that call them. Share it only with people who may see the repository.
 - **With `--json`,** the same analysis as a JSON file next to it.
+- **From the page:** each map and its JSON in `~/.cache/prmap/_maps` (or `--out-dir`), with an index of
+  their titles. `prmap --clear-cache` deletes them too. With `--log`, one line per PR in the review log
+  you named.
 - **For a PR from a repo you have not cloned:** a blobless clone in `~/.cache/prmap/<owner>/<repo>`, kept
   so the next run is quick. `prmap --clear-cache` deletes it.
 - **In a repo you have cloned:** the PR's refs under `refs/prmap/…` for the duration of the run, removed

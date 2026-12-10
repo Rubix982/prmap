@@ -1,0 +1,3245 @@
+{
+ "meta": {
+  "title": "Rate limit checkout and make order creation idempotent",
+  "pr": null,
+  "url": null,
+  "author": null,
+  "slug": null,
+  "base_label": "main",
+  "head_label": "rate-limit-checkout",
+  "repo_name": "demo-shop",
+  "base_sha": "652262e6e6704cf6f822e295d95c331bfddba84f",
+  "head_sha": "2789e8e0f643a71905083aad05bba87fe26ff7c0",
+  "blob_base": null,
+  "generated": "2026-12-10 19:41"
+ },
+ "summary": {
+  "added": 6,
+  "modified": 9,
+  "deleted": 1,
+  "outside_callers": 6,
+  "tests": {
+   "added": 2,
+   "modified": 0,
+   "deleted": 0
+  },
+  "components": 5,
+  "files": 13,
+  "off_map": 2
+ },
+ "components": [
+  {
+   "id": "shop/api",
+   "name": "shop/api",
+   "rank": 0,
+   "order": 0,
+   "test": false,
+   "files": [
+    {
+     "path": "shop/api/admin.py",
+     "short": "admin.py",
+     "boxes": [
+      "b18"
+     ]
+    },
+    {
+     "path": "shop/api/routes.py",
+     "short": "routes.py",
+     "boxes": [
+      "b21",
+      "b20",
+      "b9",
+      "b0"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 1,
+    "modified": 1,
+    "deleted": 0,
+    "context": 3
+   }
+  },
+  {
+   "id": "shop/cli",
+   "name": "shop/cli",
+   "rank": 0,
+   "order": 1,
+   "test": false,
+   "files": [
+    {
+     "path": "shop/cli/report.py",
+     "short": "report.py",
+     "boxes": [
+      "b22"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 0,
+    "modified": 0,
+    "deleted": 0,
+    "context": 1
+   }
+  },
+  {
+   "id": "shop/db",
+   "name": "shop/db",
+   "rank": 2,
+   "order": 0,
+   "test": false,
+   "files": [
+    {
+     "path": "shop/db/models.py",
+     "short": "models.py",
+     "boxes": [
+      "b1"
+     ]
+    },
+    {
+     "path": "shop/db/queries.py",
+     "short": "queries.py",
+     "boxes": [
+      "b10",
+      "b17"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 1,
+    "modified": 1,
+    "deleted": 1,
+    "context": 0
+   }
+  },
+  {
+   "id": "shop/services",
+   "name": "shop/services",
+   "rank": 1,
+   "order": 0,
+   "test": false,
+   "files": [
+    {
+     "path": "shop/services/limits.py",
+     "short": "limits.py",
+     "boxes": [
+      "b11",
+      "b12",
+      "b13"
+     ]
+    },
+    {
+     "path": "shop/services/orders.py",
+     "short": "orders.py",
+     "boxes": [
+      "b2",
+      "b3"
+     ]
+    },
+    {
+     "path": "shop/services/pricing.py",
+     "short": "pricing.py",
+     "boxes": [
+      "b7",
+      "b4",
+      "b8"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 3,
+    "modified": 5,
+    "deleted": 0,
+    "context": 0
+   }
+  },
+  {
+   "id": "shop/utils",
+   "name": "shop/utils",
+   "rank": 0,
+   "order": 2,
+   "test": false,
+   "files": [
+    {
+     "path": "shop/utils/money.py",
+     "short": "money.py",
+     "boxes": [
+      "b23"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 0,
+    "modified": 0,
+    "deleted": 0,
+    "context": 1
+   }
+  },
+  {
+   "id": "tests",
+   "name": "tests",
+   "rank": 0,
+   "order": 3,
+   "test": true,
+   "files": [
+    {
+     "path": "tests/test_limits.py",
+     "short": "test_limits.py",
+     "boxes": [
+      "b14"
+     ]
+    },
+    {
+     "path": "tests/test_orders.py",
+     "short": "test_orders.py",
+     "boxes": [
+      "b19",
+      "b15"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 2,
+    "modified": 0,
+    "deleted": 0,
+    "context": 1
+   }
+  },
+  {
+   "id": "web",
+   "name": "web",
+   "rank": 1,
+   "order": 1,
+   "test": false,
+   "files": [
+    {
+     "path": "web/CartView.tsx",
+     "short": "CartView.tsx",
+     "boxes": [
+      "b16",
+      "b5"
+     ]
+    },
+    {
+     "path": "web/format.ts",
+     "short": "format.ts",
+     "boxes": [
+      "b6"
+     ]
+    }
+   ],
+   "counts": {
+    "added": 1,
+    "modified": 2,
+    "deleted": 0,
+    "context": 0
+   }
+  }
+ ],
+ "boxes": [
+  {
+   "id": "b0",
+   "name": "checkout",
+   "qual": "checkout",
+   "container": null,
+   "kind": "function",
+   "status": "modified",
+   "path": "shop/api/routes.py",
+   "line": 24,
+   "end": 30,
+   "lang": "python",
+   "sig": "checkout(request)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 3,
+   "minus": 1,
+   "test": false,
+   "component": "shop/api",
+   "diff": [
+    [
+     "c",
+     17,
+     24,
+     "def checkout(request):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       12,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     25,
+     "    if not LIMITER.allow(_client_key(request)):",
+     [
+      [
+       4,
+       6,
+       "kw"
+      ],
+      [
+       7,
+       10,
+       "kw"
+      ],
+      [
+       19,
+       24,
+       "fn"
+      ],
+      [
+       25,
+       36,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     26,
+     "        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ],
+      [
+       16,
+       23,
+       "st"
+      ],
+      [
+       25,
+       68,
+       "st"
+      ],
+      [
+       71,
+       74,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "c",
+     18,
+     27,
+     "    cart = Cart.load(request.user_id)",
+     [
+      [
+       16,
+       20,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "c",
+     19,
+     28,
+     "    service = OrderService()",
+     [
+      [
+       14,
+       26,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "d",
+     20,
+     null,
+     "    order = service.create_order(cart, request.coupon)",
+     [
+      [
+       20,
+       32,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     29,
+     "    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
+     [
+      [
+       20,
+       32,
+       "fn"
+      ],
+      [
+       87,
+       90,
+       "fn"
+      ],
+      [
+       91,
+       108,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "c",
+     21,
+     30,
+     "    return {\"order\": order.to_dict()}",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       12,
+       19,
+       "st"
+      ],
+      [
+       27,
+       34,
+       "fn"
+      ]
+     ]
+    ]
+   ],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [
+    {
+     "id": "b12",
+     "name": "RateLimiter.allow",
+     "path": "shop/services/limits.py",
+     "line": 12,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": true,
+     "removed_target": false,
+     "call_line": 25,
+     "code": "if not LIMITER.allow(_client_key(request)):"
+    },
+    {
+     "id": "b9",
+     "name": "_client_key",
+     "path": "shop/api/routes.py",
+     "line": 20,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": true,
+     "removed_target": false,
+     "call_line": 25,
+     "code": "if not LIMITER.allow(_client_key(request)):"
+    },
+    {
+     "id": null,
+     "name": "Cart.load",
+     "path": "shop/db/models.py",
+     "line": 15,
+     "confidence": "sure",
+     "ref": false,
+     "touched": false,
+     "new": false,
+     "removed_target": false,
+     "call_line": 27,
+     "code": "cart = Cart.load(request.user_id)"
+    },
+    {
+     "id": "b2",
+     "name": "OrderService.create_order",
+     "path": "shop/services/orders.py",
+     "line": 7,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 29,
+     "code": "order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"
+    },
+    {
+     "id": null,
+     "name": "Order.to_dict",
+     "path": "shop/db/models.py",
+     "line": 10,
+     "confidence": "likely",
+     "ref": false,
+     "touched": false,
+     "new": false,
+     "removed_target": false,
+     "call_line": 30,
+     "code": "return {\"order\": order.to_dict()}"
+    }
+   ],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b1",
+   "name": "add_line",
+   "qual": "Cart.add_line",
+   "container": "Cart",
+   "kind": "method",
+   "status": "modified",
+   "path": "shop/db/models.py",
+   "line": 19,
+   "end": 20,
+   "lang": "python",
+   "sig": "add_line(self, sku, qty, price)",
+   "old_sig": "add_line(self, sku, qty)",
+   "sig_changed": true,
+   "note": "",
+   "plus": 2,
+   "minus": 2,
+   "test": false,
+   "component": "shop/db",
+   "diff": [
+    [
+     "d",
+     19,
+     null,
+     "    def add_line(self, sku, qty):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       16,
+       "fn"
+      ],
+      [
+       17,
+       21,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "d",
+     20,
+     null,
+     "        pass",
+     [
+      [
+       8,
+       12,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     19,
+     "    def add_line(self, sku, qty, price):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       16,
+       "fn"
+      ],
+      [
+       17,
+       21,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     20,
+     "        self.lines.append((sku, qty, price))",
+     [
+      [
+       8,
+       12,
+       "kw"
+      ],
+      [
+       19,
+       25,
+       "fn"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b20",
+     "name": "add_item",
+     "path": "shop/api/routes.py",
+     "line": 15,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": false,
+     "test": false,
+     "code": "cart.add_line(sku, qty)",
+     "fit": "breaks",
+     "fit_reason": "leaves out price"
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b2",
+   "name": "create_order",
+   "qual": "OrderService.create_order",
+   "container": "OrderService",
+   "kind": "method",
+   "status": "modified",
+   "path": "shop/services/orders.py",
+   "line": 7,
+   "end": 17,
+   "lang": "python",
+   "sig": "create_order(self, cart, coupon, idempotency_key=None)",
+   "old_sig": "create_order(self, cart, coupon)",
+   "sig_changed": true,
+   "note": "",
+   "plus": 7,
+   "minus": 2,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "d",
+     8,
+     null,
+     "    def create_order(self, cart, coupon):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       20,
+       "fn"
+      ],
+      [
+       21,
+       25,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     7,
+     "    def create_order(self, cart, coupon, idempotency_key=None):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       20,
+       "fn"
+      ],
+      [
+       21,
+       25,
+       "kw"
+      ],
+      [
+       57,
+       61,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     8,
+     "        if idempotency_key:",
+     [
+      [
+       8,
+       10,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     9,
+     "            existing = find_by_idempotency_key(idempotency_key)",
+     [
+      [
+       23,
+       46,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     10,
+     "            if existing:",
+     [
+      [
+       12,
+       14,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     11,
+     "                return existing",
+     [
+      [
+       16,
+       22,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "c",
+     9,
+     12,
+     "        subtotal = self._total(cart)",
+     [
+      [
+       19,
+       23,
+       "kw"
+      ],
+      [
+       24,
+       30,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "c",
+     10,
+     13,
+     "        subtotal = apply_discount(subtotal, coupon)",
+     [
+      [
+       19,
+       33,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "d",
+     11,
+     null,
+     "        order = Order(cart.user_id, subtotal + compute_tax(subtotal, cart.region))",
+     [
+      [
+       16,
+       21,
+       "fn"
+      ],
+      [
+       47,
+       58,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     14,
+     "        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
+     [
+      [
+       16,
+       21,
+       "fn"
+      ],
+      [
+       47,
+       54,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     15,
+     "        order.idempotency_key = idempotency_key",
+     []
+    ],
+    [
+     "c",
+     12,
+     16,
+     "        order.save()",
+     [
+      [
+       14,
+       18,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "c",
+     13,
+     17,
+     "        return order",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b18",
+     "name": "bulk_import",
+     "path": "shop/api/admin.py",
+     "line": 11,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": false,
+     "test": false,
+     "code": "return [service.create_order(c, None) for c in carts]",
+     "fit": "ok",
+     "fit_reason": ""
+    },
+    {
+     "id": "b0",
+     "name": "checkout",
+     "path": "shop/api/routes.py",
+     "line": 29,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
+     "fit": "ok",
+     "fit_reason": ""
+    },
+    {
+     "id": "b19",
+     "name": "test_create_order",
+     "path": "tests/test_orders.py",
+     "line": 5,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": false,
+     "test": true,
+     "code": "order = OrderService().create_order(cart, None)",
+     "fit": "ok",
+     "fit_reason": ""
+    },
+    {
+     "id": "b15",
+     "name": "test_create_order_is_idempotent",
+     "path": "tests/test_orders.py",
+     "line": 10,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": true,
+     "code": "first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
+     "fit": "ok",
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 4,
+   "callees": [
+    {
+     "id": "b10",
+     "name": "find_by_idempotency_key",
+     "path": "shop/db/queries.py",
+     "line": 8,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": true,
+     "removed_target": false,
+     "call_line": 9,
+     "code": "existing = find_by_idempotency_key(idempotency_key)"
+    },
+    {
+     "id": "b3",
+     "name": "OrderService._total",
+     "path": "shop/services/orders.py",
+     "line": 25,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 12,
+     "code": "subtotal = self._total(cart)"
+    },
+    {
+     "id": "b4",
+     "name": "apply_discount",
+     "path": "shop/services/pricing.py",
+     "line": 8,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 13,
+     "code": "subtotal = apply_discount(subtotal, coupon)"
+    },
+    {
+     "id": null,
+     "name": "Order.__init__",
+     "path": "shop/db/models.py",
+     "line": 2,
+     "confidence": "sure",
+     "ref": false,
+     "touched": false,
+     "new": false,
+     "removed_target": false,
+     "call_line": 14,
+     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"
+    },
+    {
+     "id": "b8",
+     "name": "tax_for",
+     "path": "shop/services/pricing.py",
+     "line": 14,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": true,
+     "removed_target": false,
+     "call_line": 14,
+     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"
+    },
+    {
+     "id": null,
+     "name": "Order.save",
+     "path": "shop/db/models.py",
+     "line": 7,
+     "confidence": "sure",
+     "ref": false,
+     "touched": false,
+     "new": false,
+     "removed_target": false,
+     "call_line": 16,
+     "code": "order.save()"
+    }
+   ],
+   "lost_calls": [
+    "compute_tax"
+   ],
+   "base_side": false
+  },
+  {
+   "id": "b3",
+   "name": "_total",
+   "qual": "OrderService._total",
+   "container": "OrderService",
+   "kind": "method",
+   "status": "modified",
+   "path": "shop/services/orders.py",
+   "line": 25,
+   "end": 27,
+   "lang": "python",
+   "sig": "_total(self, cart)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 2,
+   "minus": 1,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "c",
+     21,
+     25,
+     "    def _total(self, cart):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       14,
+       "fn"
+      ],
+      [
+       15,
+       19,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "d",
+     22,
+     null,
+     "        return round_cents(sum(line.price * line.qty for line in cart.lines))",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ],
+      [
+       15,
+       26,
+       "fn"
+      ],
+      [
+       27,
+       30,
+       "fn"
+      ],
+      [
+       53,
+       56,
+       "kw"
+      ],
+      [
+       62,
+       64,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     26,
+     "        lines = [line for line in cart.lines if line.qty > 0]",
+     [
+      [
+       22,
+       25,
+       "kw"
+      ],
+      [
+       31,
+       33,
+       "kw"
+      ],
+      [
+       45,
+       47,
+       "kw"
+      ],
+      [
+       59,
+       60,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     27,
+     "        return round_cents(sum(line.price * line.qty for line in lines))",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ],
+      [
+       15,
+       26,
+       "fn"
+      ],
+      [
+       27,
+       30,
+       "fn"
+      ],
+      [
+       53,
+       56,
+       "kw"
+      ],
+      [
+       62,
+       64,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b2",
+     "name": "OrderService.create_order",
+     "path": "shop/services/orders.py",
+     "line": 12,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "subtotal = self._total(cart)",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [
+    {
+     "id": "b7",
+     "name": "round_cents",
+     "path": "shop/services/pricing.py",
+     "line": 4,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 27,
+     "code": "return round_cents(sum(line.price * line.qty for line in lines))"
+    }
+   ],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b4",
+   "name": "apply_discount",
+   "qual": "apply_discount",
+   "container": null,
+   "kind": "function",
+   "status": "modified",
+   "path": "shop/services/pricing.py",
+   "line": 8,
+   "end": 11,
+   "lang": "python",
+   "sig": "apply_discount(amount, coupon)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 2,
+   "minus": 2,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "c",
+     4,
+     8,
+     "def apply_discount(amount, coupon):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       18,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "d",
+     5,
+     null,
+     "    if coupon is None:",
+     [
+      [
+       4,
+       6,
+       "kw"
+      ],
+      [
+       14,
+       16,
+       "kw"
+      ],
+      [
+       17,
+       21,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     9,
+     "    if coupon is None or coupon.expired:",
+     [
+      [
+       4,
+       6,
+       "kw"
+      ],
+      [
+       14,
+       16,
+       "kw"
+      ],
+      [
+       17,
+       21,
+       "nu"
+      ],
+      [
+       22,
+       24,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "c",
+     6,
+     10,
+     "        return amount",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "d",
+     7,
+     null,
+     "    return amount * (1 - coupon.percent / 100)",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       21,
+       22,
+       "nu"
+      ],
+      [
+       42,
+       45,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     11,
+     "    return max(0, amount * (1 - coupon.percent / 100))",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       11,
+       14,
+       "fn"
+      ],
+      [
+       15,
+       16,
+       "nu"
+      ],
+      [
+       28,
+       29,
+       "nu"
+      ],
+      [
+       49,
+       52,
+       "nu"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b2",
+     "name": "OrderService.create_order",
+     "path": "shop/services/orders.py",
+     "line": 13,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "subtotal = apply_discount(subtotal, coupon)",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b5",
+   "name": "CartView",
+   "qual": "CartView",
+   "container": null,
+   "kind": "function",
+   "status": "modified",
+   "path": "web/CartView.tsx",
+   "line": 7,
+   "end": 15,
+   "lang": "tsx",
+   "sig": "CartView({ cart }: { cart: Cart })",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 1,
+   "minus": 1,
+   "test": false,
+   "component": "web",
+   "diff": [
+    [
+     "c",
+     4,
+     8,
+     "  return (",
+     [
+      [
+       2,
+       8,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "c",
+     5,
+     9,
+     "    <ul>",
+     []
+    ],
+    [
+     "c",
+     6,
+     10,
+     "      {cart.lines.map((l) => (",
+     [
+      [
+       18,
+       21,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "d",
+     7,
+     null,
+     "        <li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}</li>",
+     [
+      [
+       34,
+       45,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     11,
+     "        <LineItem key={l.sku} line={l} />",
+     []
+    ],
+    [
+     "c",
+     8,
+     12,
+     "      ))}",
+     []
+    ],
+    [
+     "c",
+     9,
+     13,
+     "    </ul>",
+     []
+    ],
+    [
+     "c",
+     10,
+     14,
+     "  );",
+     []
+    ]
+   ],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [
+    {
+     "id": "b16",
+     "name": "LineItem",
+     "path": "web/CartView.tsx",
+     "line": 3,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": true,
+     "removed_target": false,
+     "call_line": 11,
+     "code": "<LineItem key={l.sku} line={l} />"
+    }
+   ],
+   "lost_calls": [
+    "formatPrice"
+   ],
+   "base_side": false
+  },
+  {
+   "id": "b6",
+   "name": "formatPrice",
+   "qual": "formatPrice",
+   "container": null,
+   "kind": "function",
+   "status": "modified",
+   "path": "web/format.ts",
+   "line": 1,
+   "end": 4,
+   "lang": "typescript",
+   "sig": "formatPrice(amount: number, currency = \"USD\")",
+   "old_sig": "formatPrice(amount: number)",
+   "sig_changed": true,
+   "note": "",
+   "plus": 3,
+   "minus": 2,
+   "test": false,
+   "component": "web",
+   "diff": [
+    [
+     "d",
+     1,
+     null,
+     "export function formatPrice(amount: number): string {",
+     [
+      [
+       0,
+       6,
+       "kw"
+      ],
+      [
+       7,
+       15,
+       "kw"
+      ],
+      [
+       16,
+       27,
+       "fn"
+      ],
+      [
+       36,
+       42,
+       "nu"
+      ],
+      [
+       45,
+       51,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "d",
+     2,
+     null,
+     "  return \"$\" + amount.toFixed(2);",
+     [
+      [
+       2,
+       8,
+       "kw"
+      ],
+      [
+       9,
+       12,
+       "st"
+      ],
+      [
+       22,
+       29,
+       "fn"
+      ],
+      [
+       30,
+       31,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     1,
+     "export function formatPrice(amount: number, currency = \"USD\"): string {",
+     [
+      [
+       0,
+       6,
+       "kw"
+      ],
+      [
+       7,
+       15,
+       "kw"
+      ],
+      [
+       16,
+       27,
+       "fn"
+      ],
+      [
+       36,
+       42,
+       "nu"
+      ],
+      [
+       55,
+       60,
+       "st"
+      ],
+      [
+       63,
+       69,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     2,
+     "  const symbol = currency === \"EUR\" ? \"\u20ac\" : \"$\";",
+     [
+      [
+       2,
+       7,
+       "kw"
+      ],
+      [
+       30,
+       35,
+       "st"
+      ],
+      [
+       38,
+       41,
+       "st"
+      ],
+      [
+       44,
+       47,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     3,
+     "  return symbol + amount.toFixed(2);",
+     [
+      [
+       2,
+       8,
+       "kw"
+      ],
+      [
+       25,
+       32,
+       "fn"
+      ],
+      [
+       33,
+       34,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "c",
+     3,
+     4,
+     "}",
+     []
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b16",
+     "name": "LineItem",
+     "path": "web/CartView.tsx",
+     "line": 4,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;",
+     "fit": "ok",
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b7",
+   "name": "round_cents",
+   "qual": "round_cents",
+   "container": null,
+   "kind": "function",
+   "status": "modified",
+   "path": "shop/services/pricing.py",
+   "line": 4,
+   "end": 5,
+   "lang": "python",
+   "sig": "round_cents(amount)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "Moved from shop/utils/money.py",
+   "plus": 0,
+   "minus": 0,
+   "test": false,
+   "component": "shop/services",
+   "diff": [],
+   "callers": [
+    {
+     "id": "b3",
+     "name": "OrderService._total",
+     "path": "shop/services/orders.py",
+     "line": 27,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "return round_cents(sum(line.price * line.qty for line in lines))",
+     "fit": null,
+     "fit_reason": ""
+    },
+    {
+     "id": "b23",
+     "name": "format_price",
+     "path": "shop/utils/money.py",
+     "line": 5,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": false,
+     "test": false,
+     "code": "return f\"{currency} {round_cents(amount):.2f}\"",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 2,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b8",
+   "name": "tax_for",
+   "qual": "tax_for",
+   "container": null,
+   "kind": "function",
+   "status": "modified",
+   "path": "shop/services/pricing.py",
+   "line": 14,
+   "end": 16,
+   "lang": "python",
+   "sig": "tax_for(amount, region)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "Renamed from compute_tax",
+   "plus": 1,
+   "minus": 1,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "d",
+     10,
+     null,
+     "def compute_tax(amount, region):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       15,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     14,
+     "def tax_for(amount, region):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       11,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "c",
+     11,
+     15,
+     "    rate = RATES.get(region, 0.0)",
+     [
+      [
+       17,
+       20,
+       "fn"
+      ],
+      [
+       29,
+       32,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "c",
+     12,
+     16,
+     "    return amount * rate",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b2",
+     "name": "OrderService.create_order",
+     "path": "shop/services/orders.py",
+     "line": 14,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b9",
+   "name": "_client_key",
+   "qual": "_client_key",
+   "container": null,
+   "kind": "function",
+   "status": "added",
+   "path": "shop/api/routes.py",
+   "line": 20,
+   "end": 21,
+   "lang": "python",
+   "sig": "_client_key(request)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 2,
+   "minus": 0,
+   "test": false,
+   "component": "shop/api",
+   "diff": [
+    [
+     "a",
+     null,
+     20,
+     "def _client_key(request):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       15,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     21,
+     "    return request.headers.get(\"X-Client-Id\") or request.remote_addr",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       27,
+       30,
+       "fn"
+      ],
+      [
+       31,
+       44,
+       "st"
+      ],
+      [
+       46,
+       48,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b0",
+     "name": "checkout",
+     "path": "shop/api/routes.py",
+     "line": 25,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "if not LIMITER.allow(_client_key(request)):",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b10",
+   "name": "find_by_idempotency_key",
+   "qual": "find_by_idempotency_key",
+   "container": null,
+   "kind": "function",
+   "status": "added",
+   "path": "shop/db/queries.py",
+   "line": 8,
+   "end": 9,
+   "lang": "python",
+   "sig": "find_by_idempotency_key(key)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 2,
+   "minus": 0,
+   "test": false,
+   "component": "shop/db",
+   "diff": [
+    [
+     "a",
+     null,
+     8,
+     "def find_by_idempotency_key(key):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       27,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     9,
+     "    return None",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       11,
+       15,
+       "nu"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b2",
+     "name": "OrderService.create_order",
+     "path": "shop/services/orders.py",
+     "line": 9,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "existing = find_by_idempotency_key(idempotency_key)",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b11",
+   "name": "__init__",
+   "qual": "RateLimiter.__init__",
+   "container": "RateLimiter",
+   "kind": "constructor",
+   "status": "added",
+   "path": "shop/services/limits.py",
+   "line": 7,
+   "end": 10,
+   "lang": "python",
+   "sig": "__init__(self, per_minute, burst)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 4,
+   "minus": 0,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "a",
+     null,
+     7,
+     "    def __init__(self, per_minute, burst):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       16,
+       "fn"
+      ],
+      [
+       17,
+       21,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     8,
+     "        self.rate = per_minute / 60.0",
+     [
+      [
+       8,
+       12,
+       "kw"
+      ],
+      [
+       33,
+       37,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     9,
+     "        self.burst = burst",
+     [
+      [
+       8,
+       12,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     10,
+     "        self.buckets = {}",
+     [
+      [
+       8,
+       12,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b21",
+     "name": "(top level)",
+     "path": "shop/api/routes.py",
+     "line": 5,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": false,
+     "test": false,
+     "code": "LIMITER = RateLimiter(per_minute=10, burst=3)",
+     "fit": null,
+     "fit_reason": ""
+    },
+    {
+     "id": "b14",
+     "name": "test_burst_then_block",
+     "path": "tests/test_limits.py",
+     "line": 5,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": true,
+     "code": "limiter = RateLimiter(per_minute=1, burst=2)",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 2,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b12",
+   "name": "allow",
+   "qual": "RateLimiter.allow",
+   "container": "RateLimiter",
+   "kind": "method",
+   "status": "added",
+   "path": "shop/services/limits.py",
+   "line": 12,
+   "end": 17,
+   "lang": "python",
+   "sig": "allow(self, key)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 6,
+   "minus": 0,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "a",
+     null,
+     12,
+     "    def allow(self, key):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       13,
+       "fn"
+      ],
+      [
+       14,
+       18,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     13,
+     "        tokens, last = self._refill(key)",
+     [
+      [
+       23,
+       27,
+       "kw"
+      ],
+      [
+       28,
+       35,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     14,
+     "        if tokens < 1:",
+     [
+      [
+       8,
+       10,
+       "kw"
+      ],
+      [
+       20,
+       21,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     15,
+     "            return False",
+     [
+      [
+       12,
+       18,
+       "kw"
+      ],
+      [
+       19,
+       24,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     16,
+     "        self.buckets[key] = (tokens - 1, last)",
+     [
+      [
+       8,
+       12,
+       "kw"
+      ],
+      [
+       38,
+       39,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     17,
+     "        return True",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ],
+      [
+       15,
+       19,
+       "nu"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b0",
+     "name": "checkout",
+     "path": "shop/api/routes.py",
+     "line": 25,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "if not LIMITER.allow(_client_key(request)):",
+     "fit": null,
+     "fit_reason": ""
+    },
+    {
+     "id": "b14",
+     "name": "test_burst_then_block",
+     "path": "tests/test_limits.py",
+     "line": 6,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": true,
+     "code": "assert limiter.allow(\"a\") and limiter.allow(\"a\")",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 2,
+   "callees": [
+    {
+     "id": "b13",
+     "name": "RateLimiter._refill",
+     "path": "shop/services/limits.py",
+     "line": 19,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 13,
+     "code": "tokens, last = self._refill(key)"
+    }
+   ],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b13",
+   "name": "_refill",
+   "qual": "RateLimiter._refill",
+   "container": "RateLimiter",
+   "kind": "method",
+   "status": "added",
+   "path": "shop/services/limits.py",
+   "line": 19,
+   "end": 23,
+   "lang": "python",
+   "sig": "_refill(self, key)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 5,
+   "minus": 0,
+   "test": false,
+   "component": "shop/services",
+   "diff": [
+    [
+     "a",
+     null,
+     19,
+     "    def _refill(self, key):",
+     [
+      [
+       4,
+       7,
+       "kw"
+      ],
+      [
+       8,
+       15,
+       "fn"
+      ],
+      [
+       16,
+       20,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     20,
+     "        now = time.monotonic()",
+     [
+      [
+       19,
+       28,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     21,
+     "        tokens, last = self.buckets.get(key, (self.burst, now))",
+     [
+      [
+       23,
+       27,
+       "kw"
+      ],
+      [
+       36,
+       39,
+       "fn"
+      ],
+      [
+       46,
+       50,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     22,
+     "        tokens = min(self.burst, tokens + (now - last) * self.rate)",
+     [
+      [
+       17,
+       20,
+       "fn"
+      ],
+      [
+       21,
+       25,
+       "kw"
+      ],
+      [
+       57,
+       61,
+       "kw"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     23,
+     "        return tokens, now",
+     [
+      [
+       8,
+       14,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b12",
+     "name": "RateLimiter.allow",
+     "path": "shop/services/limits.py",
+     "line": 13,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "tokens, last = self._refill(key)",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b14",
+   "name": "test_burst_then_block",
+   "qual": "test_burst_then_block",
+   "container": null,
+   "kind": "function",
+   "status": "added",
+   "path": "tests/test_limits.py",
+   "line": 4,
+   "end": 7,
+   "lang": "python",
+   "sig": "test_burst_then_block()",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 4,
+   "minus": 0,
+   "test": true,
+   "component": "tests",
+   "diff": [
+    [
+     "a",
+     null,
+     4,
+     "def test_burst_then_block():",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       25,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     5,
+     "    limiter = RateLimiter(per_minute=1, burst=2)",
+     [
+      [
+       14,
+       25,
+       "fn"
+      ],
+      [
+       37,
+       38,
+       "nu"
+      ],
+      [
+       46,
+       47,
+       "nu"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     6,
+     "    assert limiter.allow(\"a\") and limiter.allow(\"a\")",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       19,
+       24,
+       "fn"
+      ],
+      [
+       25,
+       28,
+       "st"
+      ],
+      [
+       30,
+       33,
+       "kw"
+      ],
+      [
+       42,
+       47,
+       "fn"
+      ],
+      [
+       48,
+       51,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     7,
+     "    assert not limiter.allow(\"a\")",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       11,
+       14,
+       "kw"
+      ],
+      [
+       23,
+       28,
+       "fn"
+      ],
+      [
+       29,
+       32,
+       "st"
+      ]
+     ]
+    ]
+   ],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [
+    {
+     "id": "b11",
+     "name": "RateLimiter.__init__",
+     "path": "shop/services/limits.py",
+     "line": 7,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 5,
+     "code": "limiter = RateLimiter(per_minute=1, burst=2)"
+    },
+    {
+     "id": "b12",
+     "name": "RateLimiter.allow",
+     "path": "shop/services/limits.py",
+     "line": 12,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 6,
+     "code": "assert limiter.allow(\"a\") and limiter.allow(\"a\")"
+    }
+   ],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b15",
+   "name": "test_create_order_is_idempotent",
+   "qual": "test_create_order_is_idempotent",
+   "container": null,
+   "kind": "function",
+   "status": "added",
+   "path": "tests/test_orders.py",
+   "line": 9,
+   "end": 12,
+   "lang": "python",
+   "sig": "test_create_order_is_idempotent(cart)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 4,
+   "minus": 0,
+   "test": true,
+   "component": "tests",
+   "diff": [
+    [
+     "a",
+     null,
+     9,
+     "def test_create_order_is_idempotent(cart):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       35,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     10,
+     "    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
+     [
+      [
+       12,
+       24,
+       "fn"
+      ],
+      [
+       27,
+       39,
+       "fn"
+      ],
+      [
+       46,
+       50,
+       "nu"
+      ],
+      [
+       68,
+       72,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     11,
+     "    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
+     [
+      [
+       13,
+       25,
+       "fn"
+      ],
+      [
+       28,
+       40,
+       "fn"
+      ],
+      [
+       47,
+       51,
+       "nu"
+      ],
+      [
+       69,
+       73,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     12,
+     "    assert first is second",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       17,
+       19,
+       "kw"
+      ]
+     ]
+    ]
+   ],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [
+    {
+     "id": "b2",
+     "name": "OrderService.create_order",
+     "path": "shop/services/orders.py",
+     "line": 7,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 10,
+     "code": "first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"
+    }
+   ],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b16",
+   "name": "LineItem",
+   "qual": "LineItem",
+   "container": null,
+   "kind": "function",
+   "status": "added",
+   "path": "web/CartView.tsx",
+   "line": 3,
+   "end": 5,
+   "lang": "tsx",
+   "sig": "LineItem({ line }: { line: Line })",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 3,
+   "minus": 0,
+   "test": false,
+   "component": "web",
+   "diff": [
+    [
+     "a",
+     null,
+     3,
+     "function LineItem({ line }: { line: Line }) {",
+     [
+      [
+       0,
+       8,
+       "kw"
+      ],
+      [
+       9,
+       17,
+       "fn"
+      ],
+      [
+       36,
+       40,
+       "ty"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     4,
+     "  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;",
+     [
+      [
+       2,
+       8,
+       "kw"
+      ],
+      [
+       26,
+       37,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "a",
+     null,
+     5,
+     "}",
+     []
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b5",
+     "name": "CartView",
+     "path": "web/CartView.tsx",
+     "line": 11,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": true,
+     "test": false,
+     "code": "<LineItem key={l.sku} line={l} />",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [
+    {
+     "id": "b6",
+     "name": "formatPrice",
+     "path": "web/format.ts",
+     "line": 1,
+     "confidence": "sure",
+     "ref": false,
+     "touched": true,
+     "new": false,
+     "removed_target": false,
+     "call_line": 4,
+     "code": "return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;"
+    }
+   ],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b17",
+   "name": "legacy_lookup",
+   "qual": "legacy_lookup",
+   "container": null,
+   "kind": "function",
+   "status": "deleted",
+   "path": "shop/db/queries.py",
+   "line": 8,
+   "end": 10,
+   "lang": "python",
+   "sig": "legacy_lookup(user_id)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 3,
+   "test": false,
+   "component": "shop/db",
+   "diff": [
+    [
+     "d",
+     8,
+     null,
+     "def legacy_lookup(user_id):",
+     [
+      [
+       0,
+       3,
+       "kw"
+      ],
+      [
+       4,
+       17,
+       "fn"
+      ]
+     ]
+    ],
+    [
+     "d",
+     9,
+     null,
+     "    \"\"\"Old reporting path.\"\"\"",
+     [
+      [
+       4,
+       29,
+       "st"
+      ]
+     ]
+    ],
+    [
+     "d",
+     10,
+     null,
+     "    return [find_order(i) for i in range(3)]",
+     [
+      [
+       4,
+       10,
+       "kw"
+      ],
+      [
+       12,
+       22,
+       "fn"
+      ],
+      [
+       26,
+       29,
+       "kw"
+      ],
+      [
+       32,
+       34,
+       "kw"
+      ],
+      [
+       35,
+       40,
+       "fn"
+      ],
+      [
+       41,
+       42,
+       "nu"
+      ]
+     ]
+    ]
+   ],
+   "callers": [
+    {
+     "id": "b22",
+     "name": "daily_report",
+     "path": "shop/cli/report.py",
+     "line": 6,
+     "confidence": "sure",
+     "ref": false,
+     "via": null,
+     "touched": false,
+     "test": false,
+     "code": "orders = legacy_lookup(user_id)",
+     "fit": null,
+     "fit_reason": ""
+    }
+   ],
+   "caller_total": 1,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": true
+  },
+  {
+   "id": "b18",
+   "name": "bulk_import",
+   "qual": "bulk_import",
+   "container": null,
+   "kind": "function",
+   "status": "context",
+   "path": "shop/api/admin.py",
+   "line": 9,
+   "end": 11,
+   "lang": "python",
+   "sig": "bulk_import(request, carts)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 0,
+   "test": false,
+   "component": "shop/api",
+   "diff": [],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b19",
+   "name": "test_create_order",
+   "qual": "test_create_order",
+   "container": null,
+   "kind": "function",
+   "status": "context",
+   "path": "tests/test_orders.py",
+   "line": 4,
+   "end": 6,
+   "lang": "python",
+   "sig": "test_create_order(cart)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 0,
+   "test": true,
+   "component": "tests",
+   "diff": [],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b20",
+   "name": "add_item",
+   "qual": "add_item",
+   "container": null,
+   "kind": "function",
+   "status": "context",
+   "path": "shop/api/routes.py",
+   "line": 13,
+   "end": 17,
+   "lang": "python",
+   "sig": "add_item(request, sku, qty=1)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 0,
+   "test": false,
+   "component": "shop/api",
+   "diff": [],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b21",
+   "name": "(top level)",
+   "qual": "(top level)",
+   "container": null,
+   "kind": "module",
+   "status": "context",
+   "path": "shop/api/routes.py",
+   "line": 1,
+   "end": 31,
+   "lang": "python",
+   "sig": "",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 0,
+   "test": false,
+   "component": "shop/api",
+   "diff": [],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b22",
+   "name": "daily_report",
+   "qual": "daily_report",
+   "container": null,
+   "kind": "function",
+   "status": "context",
+   "path": "shop/cli/report.py",
+   "line": 5,
+   "end": 7,
+   "lang": "python",
+   "sig": "daily_report(user_id)",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 0,
+   "test": false,
+   "component": "shop/cli",
+   "diff": [],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  },
+  {
+   "id": "b23",
+   "name": "format_price",
+   "qual": "format_price",
+   "container": null,
+   "kind": "function",
+   "status": "context",
+   "path": "shop/utils/money.py",
+   "line": 4,
+   "end": 5,
+   "lang": "python",
+   "sig": "format_price(amount, currency=\"USD\")",
+   "old_sig": null,
+   "sig_changed": false,
+   "note": "",
+   "plus": 0,
+   "minus": 0,
+   "test": false,
+   "component": "shop/utils",
+   "diff": [],
+   "callers": [],
+   "caller_total": 0,
+   "callees": [],
+   "lost_calls": [],
+   "base_side": false
+  }
+ ],
+ "edges": [
+  {
+   "from": "b18",
+   "to": "b2",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b0",
+   "to": "b2",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b19",
+   "to": "b2",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b15",
+   "to": "b2",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b20",
+   "to": "b1",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b0",
+   "to": "b12",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b14",
+   "to": "b12",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b0",
+   "to": "b9",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b21",
+   "to": "b11",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b14",
+   "to": "b11",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b22",
+   "to": "b17",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b12",
+   "to": "b13",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b2",
+   "to": "b10",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b2",
+   "to": "b3",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b2",
+   "to": "b4",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b2",
+   "to": "b8",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b3",
+   "to": "b7",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b23",
+   "to": "b7",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b16",
+   "to": "b6",
+   "confidence": "sure",
+   "ref": false
+  },
+  {
+   "from": "b5",
+   "to": "b16",
+   "confidence": "sure",
+   "ref": false
+  }
+ ],
+ "hints": [
+  {
+   "level": "danger",
+   "box": "b17",
+   "text": "legacy_lookup is removed, but 1 place still calls it"
+  },
+  {
+   "level": "danger",
+   "box": "b1",
+   "text": "Cart.add_line changed its signature, and 1 call no longer fits it (1 outside this PR)"
+  },
+  {
+   "level": "info",
+   "box": "b2",
+   "text": "OrderService.create_order changed its signature; its 2 callers outside this PR still fit it"
+  }
+ ],
+ "off_map": [
+  {
+   "path": "README.md",
+   "added": 2,
+   "deleted": 0,
+   "reason": "not a supported source file"
+  },
+  {
+   "path": "config/limits.yaml",
+   "added": 3,
+   "deleted": 0,
+   "reason": "not a supported source file"
+  }
+ ],
+ "partly_read": {
+  "changed": [],
+  "total": 0
+ },
+ "stopped_early": 0
+}

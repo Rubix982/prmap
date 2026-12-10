@@ -1,9 +1,14 @@
-"""`prmap serve`: a page on this computer where you paste a pull request link and get its map.
+"""`prmap serve`: one page on this computer where you paste a pull request link and its map builds.
+
+The page is static (prmap/static/) and talks to this server in small JSON requests: start a map,
+ask how it is going, fetch the finished analysis. The 2D map prmap has always written is kept too,
+at /map/<name>.
 
 The server runs prmap with your own git and GitHub login, so anyone who could reach it could read
 every repository you can. So it listens on 127.0.0.1 only, answers only requests addressed to that
 name (a web page cannot reach it by pointing a domain of its own at 127.0.0.1), and only a browser
-that opened the link with the random key printed at start.
+that opened the link with the random key printed at start. Requests that change anything must be
+JSON from the page's own origin, which a form on another site cannot send.
 """
 
 from __future__ import annotations
@@ -31,17 +36,18 @@ from . import gitio, reviewlog
 from .cli import CACHE
 
 MAPS = CACHE / "_maps"  # no GitHub login contains "_", so this folder never meets a clone
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "demo.html"
-NAME = re.compile(r"[A-Za-z0-9-]+_[A-Za-z0-9._-]+_[0-9]+\.html")
+STATIC = Path(__file__).resolve().parent / "static"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+NAME = re.compile(r"[A-Za-z0-9-]+_[A-Za-z0-9._-]+_[0-9]+")
 PR_TEXT = re.compile(
     r"(?:https?://)?(?:www\.)?github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)(?:[/?#]\S*)?"
     r"|([^/\s#]+)/([^/\s#]+)#(\d+)"
 )
 HARD_LIMIT = 1200  # seconds before a run is stopped, whatever it is doing
 LIST_TTL = 120  # seconds before the list of PRs waiting for review is asked for again
-MAX_FORM = 8192
-
-e = html.escape
+MAX_BODY = 8192
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".json": "application/json", ".txt": "text/plain; charset=utf-8"}
 
 
 def parse_pr(text: str) -> tuple[str, int] | None:
@@ -57,11 +63,11 @@ def parse_pr(text: str) -> tuple[str, int] | None:
 
 
 def map_name(slug: str, number: int) -> str:
-    return f"{slug.replace('/', '_')}_{number}.html"
+    return f"{slug.replace('/', '_')}_{number}"
 
 
 def title_of(path: Path) -> str:
-    """The PR title from a map's <title>, without the leading #N."""
+    """The PR title from a 2D map's <title>, without the leading #N."""
     with path.open(encoding="utf-8", errors="replace") as f:
         head = f.read(8192)
     m = re.search(r"<title>(.*?)</title>", head, re.S)
@@ -69,7 +75,7 @@ def title_of(path: Path) -> str:
 
 
 def prmap_command(url: str, out: Path) -> list[str]:
-    return [sys.executable, "-m", "prmap", url, "-o", str(out), "--no-open"]
+    return [sys.executable, "-m", "prmap", url, "-o", str(out), "--json", "--no-open"]
 
 
 def review_requests() -> list[dict]:
@@ -104,6 +110,10 @@ class Job:
     def url(self) -> str:
         return f"https://github.com/{self.slug}/pull/{self.number}"
 
+    def state(self) -> dict:
+        return {"name": self.name, "slug": self.slug, "number": self.number, "lines": self.lines[-12:],
+                "done": self.done, "error": self.error, "elapsed": round(time.time() - self.started, 1)}
+
 
 class App:
     def __init__(self, out_dir: Path, log: Path | None = None,
@@ -137,14 +147,26 @@ class App:
             return {}
 
     def entry(self, name: str) -> dict | None:
-        if not NAME.fullmatch(name) or not (self.out_dir / name).is_file():
+        if not NAME.fullmatch(name) or not (self.out_dir / f"{name}.html").is_file():
             return None
         return self.read_index().get(name)
 
+    def file(self, name: str, suffix: str) -> Path | None:
+        """The map's file with this suffix (.html or .json), if this server made it."""
+        if name == "example":
+            path = EXAMPLES / f"demo{suffix}"
+            return path if path.is_file() else None
+        if self.entry(name) is None:
+            return None
+        path = self.out_dir / f"{name}{suffix}"
+        return path if path.is_file() else None
+
     def maps(self) -> list[dict]:
-        found = [{"name": n, **v} for n, v in self.read_index().items()
-                 if isinstance(v, dict) and NAME.fullmatch(n) and (self.out_dir / n).is_file()]
-        return sorted(found, key=lambda m: m.get("made", 0), reverse=True)
+        found = [{"name": n, "slug": v.get("slug", ""), "number": v.get("number", 0), "title": v.get("title", ""),
+                  "made": v.get("made", 0)}
+                 for n, v in self.read_index().items()
+                 if isinstance(v, dict) and NAME.fullmatch(n) and (self.out_dir / f"{n}.html").is_file()]
+        return sorted(found, key=lambda m: m["made"], reverse=True)
 
     def remember(self, job: Job, title: str) -> None:
         with self.lock:
@@ -165,7 +187,8 @@ class App:
         return job
 
     def run(self, job: Job) -> None:
-        part = self.out_dir / f".{job.name}.part"
+        part = self.out_dir / f".{job.name}.part.html"
+        part_json = part.with_suffix(".json")
         try:
             proc = job.proc = subprocess.Popen(
                 self.command(job.url, part), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -183,8 +206,10 @@ class App:
             finally:
                 timer.cancel()
             if code == 0 and part.is_file():
-                os.replace(part, self.out_dir / job.name)
-                self.remember(job, title_of(self.out_dir / job.name))
+                if part_json.is_file():
+                    os.replace(part_json, self.out_dir / f"{job.name}.json")
+                os.replace(part, self.out_dir / f"{job.name}.html")
+                self.remember(job, title_of(self.out_dir / f"{job.name}.html"))
             elif code < 0:
                 job.error = f"Stopped after {HARD_LIMIT // 60} minutes."
             else:
@@ -193,6 +218,7 @@ class App:
             job.error = str(err)
         finally:
             part.unlink(missing_ok=True)
+            part_json.unlink(missing_ok=True)
             job.done = True
 
     def running(self) -> list[Job]:
@@ -221,202 +247,30 @@ class App:
             self.prs, self.prs_at, self.prs_loading = prs, time.time(), False
         self.prs_ready.set()
 
+    # -- what the page shows at the start --------------------------------------------------
 
-# -- pages -----------------------------------------------------------------------------------
+    def state(self) -> dict:
+        made = self.maps()
+        names = {m["name"] for m in made}
+        waiting = [{**pr, "name": map_name(pr["slug"], pr["number"]),
+                    "made": map_name(pr["slug"], pr["number"]) in names} for pr in (self.waiting() or [])]
+        log = None
+        if self.log:
+            log = " ".join(reviewlog.tally(self.log).splitlines()[:2])
+        return {"maps": made, "running": [j.state() for j in self.running()], "waiting": waiting,
+                "example": (EXAMPLES / "demo.json").is_file(), "log": log}
 
-CSS = """
-:root {
-  --paper: #E4E9EF; --card: #FFFFFF; --ink: #16202C; --ink2: #4A5666; --rule: #C7D0DB;
-  --focus: #2350D6; --focus-bg: #E3EAFD; --bad: #B3342B; --bad-bg: #F9E2DF; --good: #127A53;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --paper: #12161C; --card: #1B222C; --ink: #E6EBF1; --ink2: #A3AFBF; --rule: #2F3A48;
-          --focus: #8FA8FF; --focus-bg: #1F2A48; --bad: #F2948A; --bad-bg: #3A1F1D; --good: #6FD3A4; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink);
-       font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 46rem; margin: 0 auto; padding: 4rem 1.5rem 3rem; }
-h1 { font-size: 1.75rem; line-height: 1.2; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
-h2 { font-size: 1rem; font-weight: 650; margin: 2.6rem 0 0.5rem; }
-p { margin: 0.4rem 0; }
-a { color: var(--focus); }
-.lede { color: var(--ink2); margin: 0.4rem 0 2.2rem; max-width: 36rem; }
-label.big { display: block; font-weight: 650; margin-bottom: 0.45rem; }
-.row { display: flex; gap: 0.5rem; }
-input.link { flex: 1; min-width: 0; font: 14.5px/1.2 var(--mono); padding: 0.75rem 0.85rem;
-             border: 1px solid var(--rule); border-radius: 6px; background: var(--card); color: var(--ink); }
-input.note { font: inherit; font-size: 0.9rem; padding: 0.3rem 0.55rem; width: 17rem; max-width: 40vw;
-             border: 1px solid var(--rule); border-radius: 5px; background: var(--paper); color: var(--ink); }
-input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-button { font: inherit; font-weight: 600; padding: 0.7rem 1.05rem; border-radius: 6px; cursor: pointer;
-         border: 1px solid var(--focus); background: var(--focus); color: var(--card); white-space: nowrap; }
-button.quiet { background: transparent; color: var(--focus); border-color: var(--rule);
-               font-weight: 500; font-size: 0.9rem; padding: 0.3rem 0.7rem; }
-.hint { color: var(--ink2); font-size: 0.9rem; }
-.error { background: var(--bad-bg); color: var(--bad); padding: 0.65rem 0.85rem; border-radius: 6px; margin-top: 0.9rem; }
-ul.prs { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-ul.prs li { display: flex; align-items: baseline; gap: 0.8rem; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
-ul.prs form { margin: 0; }
-.ref { font: 0.85rem/1.4 var(--mono); color: var(--ink2); white-space: nowrap; }
-.t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.when { color: var(--ink2); font-size: 0.85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-ol.steps { margin: 1.5rem 0; padding-left: 1.3rem; color: var(--ink2); font: 0.85rem/1.7 var(--mono); }
-ol.steps li:last-child { color: var(--ink); }
-pre.out { font: 0.8rem/1.5 var(--mono); color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
-footer { margin-top: 3.5rem; color: var(--ink2); font-size: 0.85rem; }
-footer code { font-family: var(--mono); font-size: 0.8rem; }
-body.wide { height: 100vh; display: flex; flex-direction: column; }
-.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 1.1rem; padding: 0.5rem 1rem;
-       background: var(--card); border-bottom: 1px solid var(--rule); font-size: 0.9rem; }
-.bar .home { font-weight: 650; }
-.bar .end { margin-left: auto; }
-.bar form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0; }
-.bar label { white-space: nowrap; }
-.logged { color: var(--good); }
-iframe { flex: 1; width: 100%; border: 0; display: block; background: var(--paper); }
-@media (max-width: 560px) {
-  ul.prs li { flex-wrap: wrap; gap: 0.15rem 0.8rem; }
-  ul.prs .t { flex-basis: 100%; order: 3; }
-  .row { flex-direction: column; }
-}
-"""
-
-
-def page(title: str, body: str, *, refresh: int | None = None, wide: bool = False) -> str:
-    meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
-    return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width, initial-scale=1">{meta}'
-            f"<title>{e(title)}</title><style>{CSS}</style></head>"
-            f'<body class="{"wide" if wide else ""}">{body}</body></html>')
-
-
-def ref(slug: str, number: int) -> str:
-    return f'<span class="ref">{e(slug)}#{number}</span>'
-
-
-def when(ts: float) -> str:
-    t = time.localtime(ts)
-    return f"{t.tm_mday} {time.strftime('%b, %H:%M', t)}"
-
-
-def make_button(url: str, label: str, quiet: bool = True) -> str:
-    return (f'<form method="post" action="/make"><input type="hidden" name="pr" value="{e(url)}">'
-            f'<button{" class=quiet" if quiet else ""}>{e(label)}</button></form>')
-
-
-def home_page(app: App, error: str = "", typed: str = "") -> str:
-    made = app.maps()
-    made_names = {m["name"] for m in made}
-    parts = [
-        "<main><h1>prmap</h1>",
-        '<p class="lede">A map of the methods a pull request adds, changes or removes, grouped by part of the '
-        "code, with who calls them and which callers a changed signature breaks.</p>",
-        '<form method="post" action="/make"><label class="big" for="pr">Pull request</label>'
-        f'<div class="row"><input class="link" id="pr" name="pr" value="{e(typed)}" '
-        'placeholder="https://github.com/owner/repo/pull/123" autocomplete="off" autofocus required>'
-        "<button>Make the map</button></div>"
-        '<p class="hint">A link, or owner/repo#123. The first map of a repository takes longest, while prmap '
-        "copies the repository's history.</p>",
-    ]
-    if error:
-        parts.append(f'<p class="error" role="alert">{e(error)}</p>')
-    parts.append("</form>")
-
-    running = app.running()
-    if running:
-        parts.append("<h2>Being made</h2><ul class=prs>")
-        for job in running:
-            step = job.lines[-1] if job.lines else "starting"
-            parts.append(f'<li>{ref(job.slug, job.number)}<a class="t" href="/job/{e(job.name)}">{e(step)}</a>'
-                         f'<span class="when">{int(time.time() - job.started)} s</span></li>')
-        parts.append("</ul>")
-
-    waiting = app.waiting()
-    if waiting:
-        parts.append("<h2>Waiting for your review</h2><ul class=prs>")
-        for pr in waiting:
-            name = map_name(pr["slug"], pr["number"])
-            url = f"https://github.com/{pr['slug']}/pull/{pr['number']}"
-            have = f'<a href="/view/{e(name)}">Open the map</a>' if name in made_names else ""
-            label = "Make it again" if have else "Make the map"
-            parts.append(f'<li>{ref(pr["slug"], pr["number"])}<span class="t">{e(pr["title"])}</span>'
-                         f"{have}{make_button(url, label)}</li>")
-        parts.append("</ul>")
-
-    if made:
-        parts.append("<h2>Maps made here</h2><ul class=prs>")
-        for m in made:
-            parts.append(f'<li>{ref(m.get("slug", ""), m.get("number", 0))}'
-                         f'<a class="t" href="/view/{e(m["name"])}">{e(m.get("title") or m["name"])}</a>'
-                         f'<span class="when">{when(m.get("made", 0))}</span></li>')
-        parts.append("</ul>")
-    elif EXAMPLE.is_file():
-        parts.append('<p class="hint" style="margin-top:2.6rem">To see a map before making one, '
-                     '<a href="/view/example">open the example</a>, made from a small shop app.</p>')
-
-    if app.log:
-        tally = reviewlog.tally(app.log).splitlines()
-        parts.append(f"<h2>Review log</h2><p>{e(' '.join(tally[:2]))}</p>")
-
-    parts.append(f"<footer><p>Maps are saved in <code>{e(str(app.out_dir))}</code>. Only this computer can open "
-                 "this page. Stop it with Ctrl-C in the terminal it was started from.</p></footer></main>")
-    return page("prmap", "".join(parts))
-
-
-def job_page(job: Job) -> str:
-    steps = "".join(f"<li>{e(line)}</li>" for line in job.lines[-12:]) or "<li>starting</li>"
-    if job.error:
-        body = (f"<main><h1>Could not map {e(job.slug)}#{job.number}</h1>"
-                f'<p class="error" role="alert">{e(job.error)}</p>'
-                f'<pre class="out">{e(chr(10).join(job.lines))}</pre>'
-                f'<div class="row" style="margin-top:1.5rem">{make_button(job.url, "Try again", quiet=False)}'
-                '<a href="/" style="align-self:center">Back to the start</a></div></main>')
-        return page(f"Could not map #{job.number}", body)
-    body = (f"<main><h1>Mapping {e(job.slug)}#{job.number}</h1><ol class=steps>{steps}</ol>"
-            f'<p class="hint">{int(time.time() - job.started)} seconds so far. '
-            '<a href="/">Back to the start</a>; the map keeps being made.</p></main>')
-    return page(f"Mapping #{job.number}", body, refresh=1)
-
-
-def view_page(app: App, name: str, entry: dict) -> str:
-    slug, number = entry.get("slug", ""), entry.get("number", 0)
-    url = f"https://github.com/{slug}/pull/{number}"
-    bar = ['<header class="bar"><a class="home" href="/">All maps</a>']
-    if name == "example":
-        bar.append('<span class="hint">The example, from a small shop app. Make your own from the start page.</span>')
-    else:
-        if app.log:
-            row = reviewlog.find(app.log, url)
-            if row:
-                verdict = ("helped" if row[2] == "yes" else "did not help") + (
-                    ", got something wrong" if row[3] == "yes" else "")
-                bar.append(f'<span class="logged">In the review log: {e(verdict)}.</span>')
-            else:
-                bar.append('<form method="post" action="/log" class="log">'
-                           f'<input type="hidden" name="name" value="{e(name)}">'
-                           '<label><input type="checkbox" name="helped"> Showed me something the diff didn\'t</label>'
-                           '<label><input type="checkbox" name="wrong"> Got something wrong</label>'
-                           '<input class="note" name="note" placeholder="What it showed, or got wrong" '
-                           'aria-label="Note">'
-                           '<button class="quiet">Add to the review log</button></form>')
-        bar.append(f'<span class="end">{make_button(url, "Make it again")}</span>')
-    bar.append("</header>")
-    label = f"Map of {slug}#{number}" if number else "Example map"
-    frame = f'<iframe src="/map/{e(name)}" title="{e(label)}"></iframe>'
-    return page(f"#{number} {entry.get('title', '')}" if number else "prmap example", "".join(bar) + frame, wide=True)
-
-
-def message_page(title: str, text: str) -> str:
-    return page(title, f'<main><h1>{e(title)}</h1><p>{e(text)}</p><p><a href="/">Back to the start</a></p></main>')
+    def log_row(self, name: str) -> list[str] | None:
+        entry = self.entry(name)
+        if self.log is None or entry is None:
+            return None
+        return reviewlog.find(self.log, f"https://github.com/{entry['slug']}/pull/{entry['number']}")
 
 
 # -- the server ------------------------------------------------------------------------------
 
-PAGE_POLICY = ("default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; form-action 'self'; "
-               "base-uri 'none'; frame-ancestors 'none'")
+PAGE_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+               "img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -439,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- answers
 
-    def send(self, status: int, body: str | bytes, *, kind: str = "text/html; charset=utf-8",
+    def send(self, status: int, body: str | bytes, *, kind: str = "text/plain; charset=utf-8",
              policy: str = PAGE_POLICY, headers: dict | None = None) -> None:
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(status)
@@ -452,16 +306,22 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
+        self.wfile.write(data)
+
+    def send_json(self, status: int, value) -> None:
+        self.send(status, json.dumps(value), kind="application/json")
 
     def redirect(self, to: str, headers: dict | None = None) -> None:
         self.send(303, "", headers={"Location": to, **(headers or {})})
 
     def refuse(self, text: str) -> None:
-        self.send(403, text, kind="text/plain; charset=utf-8")
+        self.send(403, text)
 
     # -- checks
+
+    @property
+    def cookie_name(self) -> str:
+        return f"prmap{self.app.port}"
 
     def authorised(self) -> bool:
         jar = cookies.SimpleCookie()
@@ -469,22 +329,24 @@ class Handler(BaseHTTPRequestHandler):
             jar.load(self.headers.get("Cookie", ""))
         except cookies.CookieError:
             return False
-        morsel = jar.get(self.app_cookie)
+        morsel = jar.get(self.cookie_name)
         return morsel is not None and hmac.compare_digest(morsel.value, self.app.token)
 
-    @property
-    def app_cookie(self) -> str:
-        return f"prmap{self.app.port}"
-
-    def form(self) -> dict[str, str] | None:
+    def body(self) -> dict | None:
+        """The request's JSON object, or None if it is not one, or too long."""
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            return None
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return None
-        if length < 0 or length > MAX_FORM:
+        if length < 0 or length > MAX_BODY:
             return None
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
-        return {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
+        try:
+            value = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
 
     # -- routes
 
@@ -498,80 +360,89 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and key:
             if not hmac.compare_digest(key[0], self.app.token):
                 return self.refuse("That key is not this server's. Use the link prmap printed when it started.")
-            cookie = f"{self.app_cookie}={self.app.token}; Path=/; HttpOnly; SameSite=Strict"
+            cookie = f"{self.cookie_name}={self.app.token}; Path=/; HttpOnly; SameSite=Strict"
             return self.redirect(path or "/", {"Set-Cookie": cookie})
         if not self.authorised():
             return self.refuse("Open this page from the link prmap printed when it started "
                                "(run ./start.sh or prmap serve again if that terminal is closed).")
+
         if method == "POST":
             origin = self.headers.get("Origin")
-            if origin is not None and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
-                return self.refuse("prmap takes forms only from its own pages.")
-            form = self.form()
-            if form is None:
-                return self.send(413, message_page("Too long", "That form was too long to read."))
-            if path == "/make":
-                return self.make(form)
-            if path == "/log":
-                return self.add_to_log(form)
-            return self.send(404, message_page("Not found", "There is nothing to send there."))
+            if origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                return self.refuse("prmap takes requests only from its own page.")
+            body = self.body()
+            if body is None:
+                return self.send_json(400, {"error": "Send a JSON object."})
+            if path == "/api/make":
+                return self.make(body)
+            if path == "/api/log":
+                return self.add_to_log(body)
+            return self.send_json(404, {"error": "Nothing to send there."})
 
         if path == "/":
-            return self.send(200, home_page(self.app))
-        if path.startswith("/job/"):
-            return self.job(path.removeprefix("/job/"))
-        if path.startswith("/view/"):
-            return self.view(path.removeprefix("/view/"))
+            return self.static("index.html")
+        if path.startswith("/static/"):
+            return self.static(path.removeprefix("/static/"))
+        if path == "/api/state":
+            return self.send_json(200, self.app.state())
+        if path.startswith("/api/job/"):
+            return self.job(path.removeprefix("/api/job/"))
+        if path.startswith("/api/model/"):
+            return self.model(path.removeprefix("/api/model/"))
+        if path.startswith("/api/log/"):
+            return self.send_json(200, {"row": self.app.log_row(path.removeprefix("/api/log/")),
+                                        "enabled": self.app.log is not None})
         if path.startswith("/map/"):
-            return self.map_file(path.removeprefix("/map/"))
-        return self.send(404, message_page("Not found", "There is no page here."))
+            return self.flat_map(path.removeprefix("/map/"))
+        return self.send(404, "Not found.")
 
-    def make(self, form: dict[str, str]) -> None:
-        typed = form.get("pr", "")
-        parsed = parse_pr(typed)
+    def static(self, name: str) -> None:
+        path = STATIC / name
+        if "/" in name or name.startswith(".") or path.suffix not in TYPES or not path.is_file():
+            return self.send(404, "Not found.")
+        return self.send(200, path.read_bytes(), kind=TYPES[path.suffix])
+
+    def make(self, body: dict) -> None:
+        parsed = parse_pr(str(body.get("pr", "")))
         if not parsed:
-            error = ("That is not a pull request link. Paste one like https://github.com/owner/repo/pull/123, "
-                     "or write owner/repo#123.")
-            return self.send(400, home_page(self.app, error=error, typed=typed[:300]))
-        job = self.app.start(*parsed)
-        return self.redirect(f"/job/{job.name}")
+            return self.send_json(400, {"error": "That is not a pull request link."})
+        return self.send_json(200, self.app.start(*parsed).state())
 
     def job(self, name: str) -> None:
         job = self.app.jobs.get(name)
-        if job is None:
-            if self.app.entry(name):
-                return self.redirect(f"/view/{name}")
-            return self.send(404, message_page("Not found", "No map of that name is being made."))
-        if job.done and not job.error:
-            return self.redirect(f"/view/{name}")
-        return self.send(200, job_page(job))
-
-    def view(self, name: str) -> None:
-        if name == "example" and EXAMPLE.is_file():
-            return self.send(200, view_page(self.app, name, {}))
+        if job is not None:
+            return self.send_json(200, job.state())
         entry = self.app.entry(name)
-        if entry is None:
-            return self.send(404, message_page("Not found", "There is no map of that name here."))
-        return self.send(200, view_page(self.app, name, entry))
+        if entry is not None:
+            return self.send_json(200, {"name": name, "slug": entry.get("slug"), "number": entry.get("number"),
+                                        "lines": [], "done": True, "error": "", "elapsed": 0})
+        return self.send_json(404, {"error": "No map of that name is being made."})
 
-    def map_file(self, name: str) -> None:
-        path = EXAMPLE if name == "example" else (self.app.out_dir / name if self.app.entry(name) else None)
-        if path is None or not path.is_file():
-            return self.send(404, message_page("Not found", "There is no map of that name here."))
-        # The map keeps its own policy, in the page; this adds only who may frame it.
-        return self.send(200, path.read_bytes(), policy="frame-ancestors 'self'")
+    def model(self, name: str) -> None:
+        path = self.app.file(name, ".json")
+        if path is None:
+            return self.send_json(404, {"error": "No analysis of that name here."})
+        return self.send(200, path.read_bytes(), kind="application/json")
 
-    def add_to_log(self, form: dict[str, str]) -> None:
-        name = form.get("name", "")
+    def flat_map(self, name: str) -> None:
+        path = self.app.file(name, ".html")
+        if path is None:
+            return self.send(404, "No map of that name here.")
+        # The 2D map keeps its own policy, in the page; this adds only that nothing may frame it.
+        return self.send(200, path.read_bytes(), kind=TYPES[".html"], policy="frame-ancestors 'none'")
+
+    def add_to_log(self, body: dict) -> None:
+        name = str(body.get("name", ""))
         entry = self.app.entry(name)
         if self.app.log is None or entry is None:
-            return self.send(404, message_page("Not found", "There is no review log or map of that name."))
+            return self.send_json(404, {"error": "There is no review log, or no map of that name."})
         url = f"https://github.com/{entry['slug']}/pull/{entry['number']}"
         try:
-            reviewlog.add(self.app.log, url, "helped" in form, "wrong" in form, form.get("note", "")[:1000])
+            reviewlog.add(self.app.log, url, bool(body.get("helped")), bool(body.get("wrong")),
+                          str(body.get("note", ""))[:1000])
         except reviewlog.AlreadyLogged:
-            pass  # the page shows the line already there
-        return self.redirect(f"/view/{name}")
+            pass  # the answer carries the line already there
+        return self.send_json(200, {"row": self.app.log_row(name), "enabled": True})
 
 
 class Server(ThreadingHTTPServer):
@@ -592,10 +463,10 @@ def make_server(app: App, port: int) -> Server:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="prmap serve",
                                  description="Start a page on this computer where you paste a pull request "
-                                             "link and get its map.")
+                                             "link and its map builds.")
     ap.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765, or a free one if taken)")
     ap.add_argument("--out-dir", type=Path, default=MAPS, help=f"where maps are saved (default {MAPS})")
-    ap.add_argument("--log", type=Path, help="a review log to add a line to from each map's page "
+    ap.add_argument("--log", type=Path, help="a review log to add a line to from each map "
                                              "(a Markdown table, like docs/review-log.md)")
     ap.add_argument("--no-open", action="store_true", help="don't open the page in a browser")
     args = ap.parse_args(argv)

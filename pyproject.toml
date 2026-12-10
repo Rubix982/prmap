@@ -27,4 +27,4 @@ prmap = "prmap.cli:main"
 packages = ["prmap"]
 
 [tool.setuptools.package-data]
-prmap = ["template.html"]
+prmap = ["template.html", "static/*"]

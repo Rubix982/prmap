@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prmap</title>
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body data-state="idle">
+<div id="stage"></div>
+
+<form id="ask" class="ask" autocomplete="off">
+  <input id="pr" type="text" inputmode="url" spellcheck="false" placeholder="Paste a pull request"
+         aria-label="Pull request link">
+  <p id="title" class="title"></p>
+</form>
+
+<nav id="shelf" class="shelf" aria-label="Maps"></nav>
+
+<div id="tools" class="tools">
+  <button id="fit" class="tool" type="button" aria-label="Show the whole map" title="Whole map (0)">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg>
+  </button>
+  <a id="flat" class="tool" target="_blank" rel="noopener" aria-label="Open the 2D map" title="2D map">2D</a>
+</div>
+
+<p id="status" class="status" aria-live="polite"></p>
+<div id="legend" class="legend"></div>
+
+<form id="logbar" class="logbar" hidden>
+  <label><input type="checkbox" name="helped"><span>Helped</span></label>
+  <label><input type="checkbox" name="wrong"><span>Wrong</span></label>
+  <input name="note" type="text" placeholder="Note" aria-label="Note for the review log">
+  <button type="submit">Log</button>
+</form>
+
+<aside id="drawer" class="drawer" aria-label="Method"></aside>
+</body>
+</html>
