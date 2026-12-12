@@ -1,0 +1,295 @@
+PR apache/dolphinscheduler#18597: [Fix-18596][API] Enforce permission checks for sub-workflow references
+base 0ba3a5ffce, head 5aa84392ff
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,140 files at the head commit (2,549 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+
+NEW TaskSubWorkflowPermissionChecker.TaskSubWorkflowPermissionChecker  TaskSubWorkflowPermissionChecker(WorkflowDefinitionDao workflowDefinitionDao, ProjectService projectService)  TaskSubWorkflowPermissionChecker.java:48-52  (+5 -0)
+  tests calling it: 1, in TaskSubWorkflowPermissionCheckerTest.java
+    @@ 48
+    + public TaskSubWorkflowPermissionChecker(WorkflowDefinitionDao workflowDefinitionDao,
+    +                                         ProjectService projectService) {
+    +     this.workflowDefinitionDao = workflowDefinitionDao;
+    +     this.projectService = projectService;
+    + }
+
+NEW TaskSubWorkflowPermissionChecker.checkPermission  checkPermission(User loginUser, Collection<? extends TaskDefinition> taskDefinitions): void  TaskSubWorkflowPermissionChecker.java:54-99  (+46 -0)
+  <- TaskDefinitionServiceImpl.switchVersion TaskDefinitionServiceImpl.java:214  [in this PR]
+  <- TaskDefinitionServiceImpl.releaseTaskDefinition TaskDefinitionServiceImpl.java:363  [in this PR]
+  <- WorkflowDefinitionServiceImpl.createDagDefine WorkflowDefinitionServiceImpl.java:280  [in this PR]
+  <- WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:705  [in this PR]
+  <- WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion WorkflowDefinitionServiceImpl.java:1619  [in this PR]
+  <- WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated WorkflowDefinitionServiceImpl.java:1880  [in this PR]
+  <- WorkflowInstanceServiceImpl.updateWorkflowInstance WorkflowInstanceServiceImpl.java:427  [in this PR]
+  tests calling it: 5, in TaskSubWorkflowPermissionCheckerTest.java (5)
+  reached from E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E12 (26 methods on the way, 36 tests not followed)
+    @@ 54
+    + public void checkPermission(User loginUser, Collection<? extends TaskDefinition> taskDefinitions) {
+    +     if (taskDefinitions == null || taskDefinitions.isEmpty()) {
+    +         return;
+    +     }
+    +
+    +     Set<Long> subWorkflowDefinitionCodes = new HashSet<>();
+    +     for (TaskDefinition taskDefinition : taskDefinitions) {
+    +         if (!TaskTypeUtils.isSubWorkflowTask(taskDefinition.getTaskType())) {
+    +             continue;
+    +         }
+    +         SubWorkflowParameters subWorkflowParameters =
+    +                 JSONUtils.parseObject(taskDefinition.getTaskParams(), SubWorkflowParameters.class);
+    +         if (subWorkflowParameters.getWorkflowDefinitionCode() > 0) {
+    +             subWorkflowDefinitionCodes.add(subWorkflowParameters.getWorkflowDefinitionCode());
+    +         }
+    +     }
+    +
+    +     if (subWorkflowDefinitionCodes.isEmpty()) {
+    +         return;
+    +     }
+    +
+    +     List<WorkflowDefinition> subWorkflowDefinitions =
+    +             workflowDefinitionDao.queryByCodes(subWorkflowDefinitionCodes);
+    +     if (subWorkflowDefinitions == null) {
+    +         log.warn("Referenced sub workflow is unavailable, userId:{}.", loginUser.getId());
+    +         throw new ServiceException(Status.RESOURCE_NOT_EXIST_OR_NO_PERMISSION);
+    +     }
+    +     Set<Long> existingSubWorkflowDefinitionCodes =
+    +             subWorkflowDefinitions.stream().map(WorkflowDefinition::getCode).collect(Collectors.toSet());
+    +     if (!existingSubWorkflowDefinitionCodes.containsAll(subWorkflowDefinitionCodes)) {
+    +         log.warn("Referenced sub workflow is unavailable, userId:{}.", loginUser.getId());
+    +         throw new ServiceException(Status.RESOURCE_NOT_EXIST_OR_NO_PERMISSION);
+    +     }
+    +
+    +     Set<Long> subWorkflowProjectCodes = subWorkflowDefinitions.stream()
+    +             .map(WorkflowDefinition::getProjectCode)
+    +             .collect(Collectors.toSet());
+    +     try {
+    +         for (Long projectCode : subWorkflowProjectCodes) {
+    +             projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+    … 6 more changed lines
+
+CHANGED TaskDefinitionServiceImpl.switchVersion  switchVersion(User loginUser, long projectCode, long taskCode, int version): void  TaskDefinitionServiceImpl.java:194-239  (+1 -0)
+  <- TaskDefinitionController.switchTaskDefinitionVersion TaskDefinitionController.java:116
+  tests calling it: 4, in TaskDefinitionServiceImplTest.java (4)
+  reached from E1 (1 method on the way, 4 tests not followed)
+    @@ 213
+      taskDatasourcePermissionChecker.checkPermission(loginUser, Collections.singletonList(taskDefinitionUpdate));
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser, Collections.singletonList(taskDefinitionUpdate));
+      taskDefinitionUpdate.setUserId(loginUser.getId());
+
+CHANGED TaskDefinitionServiceImpl.releaseTaskDefinition  releaseTaskDefinition(User loginUser, long projectCode, long code, ReleaseState releaseState): void  TaskDefinitionServiceImpl.java:336-393  (+2 -0)
+  <- TaskDefinitionController.releaseTaskDefinition TaskDefinitionController.java:212
+  tests calling it: 3, in TaskDefinitionServiceImplTest.java (3)
+  reached from E3 (1 method on the way, 3 tests not followed)
+    @@ 361
+      taskDatasourcePermissionChecker.checkPermission(loginUser,
+    +         Collections.singletonList(taskDefinitionLog));
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser,
+              Collections.singletonList(taskDefinitionLog));
+
+CHANGED WorkflowDefinitionServiceImpl.createDagDefine  createDagDefine(User loginUser, List<WorkflowTaskRelationLog> taskRelationList, WorkflowDefinition workflowDefinition, List<TaskDefinitionLog> taskDefinitionLogs): WorkflowDefinition  WorkflowDefinitionServiceImpl.java:275-315  (+1 -0)
+  <- WorkflowDefinitionServiceImpl.createWorkflowDefinition WorkflowDefinitionServiceImpl.java:272
+  <- WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1425
+  reached from E4, E5, E6, E10 (8 methods on the way, 11 tests not followed)
+    @@ 279
+      taskDatasourcePermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+      int saveTaskResult = processService.saveTaskDefine(loginUser, workflowDefinition.getProjectCode(),
+
+CHANGED WorkflowDefinitionServiceImpl.updateDagDefine  updateDagDefine(User loginUser, List<WorkflowTaskRelationLog> taskRelationList, WorkflowDefinition workflowDefinition, WorkflowDefinition workflowDefinitionDeepCopy, List<TaskDefinitionLog> taskDefinitionLogs): WorkflowDefinition  WorkflowDefinitionServiceImpl.java:699-774  (+1 -0)
+  <- WorkflowDefinitionServiceImpl.updateWorkflowDefinition WorkflowDefinitionServiceImpl.java:663
+  <- WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1434
+  reached from E5, E6, E8, E10 (8 methods on the way, 11 tests not followed)
+    @@ 704
+      taskDatasourcePermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+      int saveTaskResult = processService.saveTaskDefine(loginUser, workflowDefinition.getProjectCode(),
+
+CHANGED WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion  switchWorkflowDefinitionVersion(User loginUser, long projectCode, long code, int version): void  WorkflowDefinitionServiceImpl.java:1580-1634  (+1 -0)
+  <- WorkflowDefinitionController.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:312
+  tests calling it: 3, in WorkflowDefinitionServiceTest.java (3)
+  reached from E2 (1 method on the way, 3 tests not followed)
+    @@ 1618
+      taskDatasourcePermissionChecker.checkPermission(loginUser, taskDefinitionLogList);
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser, taskDefinitionLogList);
+
+
+CHANGED WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated  checkWorkflowDefinitionIsValidated(User loginUser, Long workflowDefinitionCode): void  WorkflowDefinitionServiceImpl.java:1870-1882  (+1 -0)
+  <- WorkflowDefinitionServiceImpl.onlineWorkflowDefinition WorkflowDefinitionServiceImpl.java:1774
+  reached from E7, E8, E10, E11, E12 (7 methods on the way, 4 tests not followed)
+    @@ 1879
+      taskDatasourcePermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+      // todo : check Workflow is validate
+
+CHANGED WorkflowInstanceServiceImpl.updateWorkflowInstance  updateWorkflowInstance(User loginUser, long projectCode, Integer workflowInstanceId, String taskRelationJson, String taskDefinitionJson, String scheduleTime, Boolean syncDefine, String globalParams, String locations, int timeout): WorkflowDefinition  WorkflowInstanceServiceImpl.java:380-482  (+1 -0)
+  <- WorkflowInstanceController.updateWorkflowInstance WorkflowInstanceController.java:190
+  tests calling it: 4, in WorkflowInstanceServiceTest.java (3), WorkflowInstanceControllerTest.java
+  reached from E9 (1 method on the way, 4 tests not followed)
+    @@ 426
+      taskDatasourcePermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+    + taskSubWorkflowPermissionChecker.checkPermission(loginUser, taskDefinitionLogs);
+      int saveTaskResult = processService.saveTaskDefine(loginUser, projectCode, taskDefinitionLogs, syncDefine);
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /projects/{projectCode}/task-definition/{code}/versions/{version}: TaskDefinitionController.switchTaskDefinitionVersion TaskDefinitionController.java:103
+  (@RequestMapping("projects/{projectCode}/task-definition") @GetMapping(value = "/{code}/versions/{version}"))
+  -> TaskDefinitionServiceImpl.switchVersion TaskDefinitionController.java:116  [CHANGED]
+    -> TaskSubWorkflowPermissionChecker.checkPermission TaskDefinitionServiceImpl.java:214  [NEW]
+
+E2 GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}: WorkflowDefinitionController.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:299
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @GetMapping(value = "/{code}/versions/{version}"))
+  -> WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:312  [CHANGED]
+    -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:1619  [NEW]
+
+E3 POST /projects/{projectCode}/task-definition/{code}/release: TaskDefinitionController.releaseTaskDefinition TaskDefinitionController.java:198
+  (@RequestMapping("projects/{projectCode}/task-definition") @PostMapping(value = "/{code}/release"))
+  -> TaskDefinitionServiceImpl.releaseTaskDefinition TaskDefinitionController.java:212  [CHANGED]
+    -> TaskSubWorkflowPermissionChecker.checkPermission TaskDefinitionServiceImpl.java:363  [NEW]
+
+E4 POST /projects/{projectCode}/workflow-definition: WorkflowDefinitionController.createWorkflowDefinition WorkflowDefinitionController.java:106
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping())
+  -> WorkflowDefinitionServiceImpl.createWorkflowDefinition WorkflowDefinitionController.java:128
+    -> WorkflowDefinitionServiceImpl.createDagDefine WorkflowDefinitionServiceImpl.java:272  [CHANGED]
+      -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:280  [NEW]
+
+E5 POST /projects/{projectCode}/workflow-definition/batch-copy: WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:143
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-copy"))
+  -> WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionController.java:156
+    -> WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1278
+      -> WorkflowDefinitionServiceImpl.createDagDefine WorkflowDefinitionServiceImpl.java:1425  [CHANGED]
+        -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:280  [NEW]
+      -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:1434  [CHANGED]
+
+E6 POST /projects/{projectCode}/workflow-definition/batch-move: WorkflowDefinitionController.moveWorkflowDefinition WorkflowDefinitionController.java:169
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-move"))
+  -> WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionController.java:181
+    -> WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1304
+      -> WorkflowDefinitionServiceImpl.createDagDefine WorkflowDefinitionServiceImpl.java:1425  [CHANGED]
+        -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:280  [NEW]
+      -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:1434  [CHANGED]
+
+E7 POST /projects/{projectCode}/workflow-definition/{code}/release: WorkflowDefinitionController.releaseWorkflowDefinition WorkflowDefinitionController.java:342
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/{code}/release"))
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition WorkflowDefinitionController.java:358
+    -> WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated WorkflowDefinitionServiceImpl.java:1774  [CHANGED]
+      -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:1880  [NEW]
+
+E8 PUT /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.updateWorkflowDefinition WorkflowDefinitionController.java:224
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PutMapping(value = "/{code}"))
+  -> WorkflowDefinitionServiceImpl.updateWorkflowDefinition WorkflowDefinitionController.java:249
+    -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:663  [CHANGED]
+      -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:705  [NEW]
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition WorkflowDefinitionController.java:255
+    -> WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated WorkflowDefinitionServiceImpl.java:1774  [CHANGED]
+
+E9 PUT /projects/{projectCode}/workflow-instances/{id}: WorkflowInstanceController.updateWorkflowInstance WorkflowInstanceController.java:165
+  (@RequestMapping("/projects/{projectCode}/workflow-instances") @PutMapping(value = "/{id}"))
+  -> WorkflowInstanceServiceImpl.updateWorkflowInstance WorkflowInstanceController.java:190  [CHANGED]
+    -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowInstanceServiceImpl.java:427  [NEW]
+
+E10 nothing in the repo calls: PythonGateway.createOrUpdateWorkflow PythonGateway.java:229
+  -> WorkflowDefinitionServiceImpl.updateWorkflowDefinition PythonGateway.java:261
+    -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:663  [CHANGED]
+  -> WorkflowDefinitionServiceImpl.createWorkflowDefinition PythonGateway.java:266
+    -> WorkflowDefinitionServiceImpl.createDagDefine WorkflowDefinitionServiceImpl.java:272  [CHANGED]
+      -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:280  [NEW]
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition PythonGateway.java:280
+    -> WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated WorkflowDefinitionServiceImpl.java:1774  [CHANGED]
+
+E11 nothing in the repo calls: PythonGateway.execWorkflowInstance PythonGateway.java:353
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition PythonGateway.java:365
+    -> WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated WorkflowDefinitionServiceImpl.java:1774  [CHANGED]
+      -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:1880  [NEW]
+
+E12 nothing in the repo calls: PythonGateway.getWorkflowInfo PythonGateway.java:520
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition PythonGateway.java:531
+    -> WorkflowDefinitionServiceImpl.checkWorkflowDefinitionIsValidated WorkflowDefinitionServiceImpl.java:1774  [CHANGED]
+      -> TaskSubWorkflowPermissionChecker.checkPermission WorkflowDefinitionServiceImpl.java:1880  [NEW]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/permission/TaskSubWorkflowPermissionChecker.java (new file)
+  @@ -1 +1
+  +/*
+  + * Licensed to the Apache Software Foundation (ASF) under one or more
+  + * contributor license agreements.  See the NOTICE file distributed with
+  + * this work for additional information regarding copyright ownership.
+  + * The ASF licenses this file to You under the Apache License, Version 2.0
+  + * (the "License"); you may not use this file except in compliance with
+  + * the License.  You may obtain a copy of the License at
+  + *
+  + *    http://www.apache.org/licenses/LICENSE-2.0
+  + *
+  + * Unless required by applicable law or agreed to in writing, software
+  + * distributed under the License is distributed on an "AS IS" BASIS,
+  + * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  + * See the License for the specific language governing permissions and
+  + * limitations under the License.
+  + */
+  +package org.apache.dolphinscheduler.api.permission;
+  +import org.apache.dolphinscheduler.api.enums.Status;
+  +import org.apache.dolphinscheduler.api.exceptions.ServiceException;
+  +import org.apache.dolphinscheduler.api.service.ProjectService;
+  +import org.apache.dolphinscheduler.common.utils.JSONUtils;
+  +import org.apache.dolphinscheduler.dao.entity.TaskDefinition;
+  +import org.apache.dolphinscheduler.dao.entity.User;
+  +import org.apache.dolphinscheduler.dao.entity.WorkflowDefinition;
+  +import org.apache.dolphinscheduler.dao.repository.WorkflowDefinitionDao;
+  +import org.apache.dolphinscheduler.plugin.task.api.parameters.SubWorkflowParameters;
+  +import org.apache.dolphinscheduler.plugin.task.api.utils.TaskTypeUtils;
+  +import java.util.Collection;
+  +import java.util.HashSet;
+  +import java.util.List;
+  +import java.util.Set;
+  +import java.util.stream.Collectors;
+  +import lombok.extern.slf4j.Slf4j;
+  +import org.springframework.stereotype.Component;
+  +@Slf4j
+  +@Component
+  +public class TaskSubWorkflowPermissionChecker {
+  +    private final WorkflowDefinitionDao workflowDefinitionDao;
+  +    private final ProjectService projectService;
+  +}
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java (changed)
+  @@ -27 +27
+  +import org.apache.dolphinscheduler.api.permission.TaskSubWorkflowPermissionChecker;
+  @@ -104 +105
+  +    @Autowired
+  +    private TaskSubWorkflowPermissionChecker taskSubWorkflowPermissionChecker;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java (changed)
+  @@ -41 +41
+  +import org.apache.dolphinscheduler.api.permission.TaskSubWorkflowPermissionChecker;
+  @@ -213 +214
+  +    @Autowired
+  +    private TaskSubWorkflowPermissionChecker taskSubWorkflowPermissionChecker;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java (changed)
+  @@ -36 +36
+  +import org.apache.dolphinscheduler.api.permission.TaskSubWorkflowPermissionChecker;
+  @@ -168 +169
+  +    @Autowired
+  +    private TaskSubWorkflowPermissionChecker taskSubWorkflowPermissionChecker;
+
+TESTS touched: 16
+  TaskSubWorkflowPermissionCheckerTest.java: new setUp, shouldRejectMissingSubWorkflow, shouldRejectWhenSubWorkflowQueryReturnsNull, shouldRejectUnavailableSubWorkflowProject, shouldAllowAvailableSubWorkflowsAndCheckEachProjectOnce, shouldSkipTaskWithoutSubWorkflow, getSubWorkflowTaskDefinition, getWorkflowDefinition
+  TaskDefinitionServiceImplTest.java: new switchVersionShouldRejectUnavailableSubWorkflow, releaseTaskDefinitionShouldRejectUnavailableSubWorkflow
+  WorkflowDefinitionServiceTest.java: new testCreateWorkflowDefinitionShouldRejectUnavailableSubWorkflow, testSwitchWorkflowDefinitionVersionShouldRejectUnavailableSubWorkflow, testOnlineWorkflowDefinitionShouldRejectUnavailableSubWorkflow, testUpdateWorkflowDefinitionShouldRejectUnavailableSubWorkflow
+  WorkflowInstanceServiceTest.java: changed testUpdateWorkflowInstance; new testUpdateWorkflowInstanceShouldRejectUnavailableSubWorkflow
+
+Files named above:
+  PythonGateway.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java
+  TaskDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java
+  TaskDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java
+  TaskDefinitionServiceImplTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/TaskDefinitionServiceImplTest.java
+  TaskSubWorkflowPermissionChecker.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/permission/TaskSubWorkflowPermissionChecker.java
+  TaskSubWorkflowPermissionCheckerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/permission/TaskSubWorkflowPermissionCheckerTest.java
+  WorkflowDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java
+  WorkflowDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java
+  WorkflowDefinitionServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java
+  WorkflowInstanceController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java
+  WorkflowInstanceControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceControllerTest.java
+  WorkflowInstanceServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java
+  WorkflowInstanceServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowInstanceServiceTest.java

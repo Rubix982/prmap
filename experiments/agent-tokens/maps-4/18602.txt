@@ -1,0 +1,135 @@
+PR apache/dolphinscheduler#18602: [Fix-18601][Alert] Align Alert Script test-send behavior
+base c74bab8caa, head c1b7569f3b
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,141 files at the head commit (2,550 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+
+CHANGED ScriptSender.executeShellScript  executeShellScript(String title, String content): AlertResult  ScriptSender.java:65-104  (+3 -20)
+  <- ScriptSender.sendScriptAlert ScriptSender.java:55
+  reached from E2, E3 (8 methods on the way, 10 tests not followed)
+  no longer calls: contains
+    @@ 76
+
+    - // validate script path in case of injections
+    + // validate script path
+      File shellScriptFile = new File(scriptPath);
+    @@ 91
+
+    - // avoid command injection (RCE vulnerability)
+    - if (userParams.contains("'")) {
+    -     log.error("shell script illegal user params : {}", userParams);
+    -     alertResult.setMessage("shell script illegal user params : " + userParams);
+    -     return alertResult;
+    - }
+    - if (title.contains("'")) {
+    -     log.error("shell script illegal title : {}", title);
+    -     alertResult.setMessage("shell script illegal title : " + title);
+    -     return alertResult;
+    - }
+    - if (content.contains("'")) {
+    -     log.error("shell script illegal content : {}", content);
+    -     alertResult.setMessage("shell script illegal content : " + content);
+    -     return alertResult;
+    - }
+    -
+    - String[] cmd = {"/bin/sh", "-c", scriptPath + ALERT_TITLE_OPTION + "'" + title + "'" + ALERT_CONTENT_OPTION
+    -         + "'" + content + "'" + ALERT_USER_PARAMS_OPTION + "'" + userParams + "'"};
+    + String[] cmd = {scriptPath, ALERT_TITLE_OPTION, title, ALERT_CONTENT_OPTION, content, ALERT_USER_PARAMS_OPTION,
+    +         userParams};
+      int exitCode = ProcessUtils.executeScript(cmd);
+
+CHANGED AlertPluginInstanceController.testSendAlertPluginInstance  testSendAlertPluginInstance(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam(value = "pluginDefineId") int pluginDefineId, @RequestParam(value = "pluginInstanceParams") String pluginInstanceParams): Result<Boolean>  AlertPluginInstanceController.java:101-114  (+3 -2)
+  was testSendAlertPluginInstance(@RequestParam(value = "pluginDefineId") int pluginDefineId, @RequestParam(value = "pluginInstanceParams") String pluginInstanceParams): Result<Boolean>
+  is itself an entry point: POST /alert-plugin-instances/test-send  (@RequestMapping("alert-plugin-instances") @PostMapping(value = "/test-send"))
+    @@ 108
+      @ApiException(SEND_TEST_ALERT_PLUGIN_INSTANCE_ERROR)
+    - public Result<Boolean> testSendAlertPluginInstance(@RequestParam(value = "pluginDefineId") int pluginDefineId,
+    + public Result<Boolean> testSendAlertPluginInstance(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    +                                                    @RequestParam(value = "pluginDefineId") int pluginDefineId,
+                                                         @RequestParam(value = "pluginInstanceParams") String pluginInstanceParams) {
+    -     alertPluginInstanceService.testSend(pluginDefineId, pluginInstanceParams);
+    +     alertPluginInstanceService.testSend(loginUser, pluginDefineId, pluginInstanceParams);
+          return Result.success(true);
+
+CHANGED AlertPluginInstanceService.testSend  testSend(User loginUser, int pluginDefineId, String pluginInstanceParams): void  AlertPluginInstanceService.java:98-98  (+1 -1)
+  was testSend(int pluginDefineId, String pluginInstanceParams): void
+  <- AlertPluginInstanceController.testSendAlertPluginInstance AlertPluginInstanceController.java:112  [in this PR]
+  tests calling it: 1, in AlertPluginInstanceControllerTest.java
+  reached from E1 (1 method on the way, 1 test not followed)
+    @@ 98
+    - void testSend(int pluginDefineId, String pluginInstanceParams);
+    + void testSend(User loginUser, int pluginDefineId, String pluginInstanceParams);
+
+CHANGED AlertPluginInstanceServiceImpl.testSend  testSend(User loginUser, int pluginDefineId, String pluginInstanceParams): void  AlertPluginInstanceServiceImpl.java:300-333  (+5 -1)
+  was testSend(int pluginDefineId, String pluginInstanceParams): void
+  <- AlertPluginInstanceController.testSendAlertPluginInstance AlertPluginInstanceController.java:112  [in this PR]
+  tests calling it: 2, in AlertPluginInstanceControllerTest.java, AlertPluginInstanceServiceTest.java
+  reached from E1 (1 method on the way, 2 tests not followed)
+  -> now calls BaseServiceImpl.canOperatorPermissions BaseServiceImpl.java:105
+    @@ 300
+      @Override
+    - public void testSend(int pluginDefineId, String pluginInstanceParams) {
+    + public void testSend(User loginUser, int pluginDefineId, String pluginInstanceParams) {
+    +     if (!canOperatorPermissions(loginUser, null, AuthorizationType.ALERT_PLUGIN_INSTANCE, ALERT_INSTANCE_CREATE)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+    +
+          Optional<Host> alertServerAddressOptional = getAlertServerAddress();
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 POST /alert-plugin-instances/test-send: AlertPluginInstanceController.testSendAlertPluginInstance AlertPluginInstanceController.java:101  [CHANGED]
+  (@RequestMapping("alert-plugin-instances") @PostMapping(value = "/test-send"))
+  -> AlertPluginInstanceService.testSend AlertPluginInstanceController.java:112  [CHANGED]
+  -> AlertPluginInstanceServiceImpl.testSend AlertPluginInstanceController.java:112  [CHANGED]
+
+E2 nothing in the repo calls: AlertOperatorImpl.sendAlert AlertOperatorImpl.java:38
+  -> AlertSender.syncHandler AlertOperatorImpl.java:41
+    -> AbstractEventSender.doSendEvent AlertSender.java:82
+      -> ScriptAlertChannel.process AbstractEventSender.java:130 (probably, through AlertChannel.process)
+        -> ScriptSender.sendScriptAlert ScriptAlertChannel.java:38
+          -> ScriptSender.executeShellScript ScriptSender.java:55  [CHANGED]
+
+E3 nothing in the repo calls: AbstractEventLoop.run AbstractEventLoop.java:62
+  -> AlertEventLoop.handleEvent AbstractEventLoop.java:73
+    -> AbstractEventSender.sendEvent AlertEventLoop.java:43
+      -> AbstractEventSender.doSendEvent AbstractEventSender.java:72
+        -> ScriptAlertChannel.process AbstractEventSender.java:130 (probably, through AlertChannel.process)
+          -> ScriptSender.sendScriptAlert ScriptAlertChannel.java:38
+            -> ScriptSender.executeShellScript ScriptSender.java:55  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-alert/dolphinscheduler-alert-plugins/dolphinscheduler-alert-script/src/main/java/org/apache/dolphinscheduler/plugin/alert/script/ScriptSender.java (changed)
+  @@ -33 +33
+  -    private static final String ALERT_TITLE_OPTION = " -t ";
+  -    private static final String ALERT_CONTENT_OPTION = " -c ";
+  -    private static final String ALERT_USER_PARAMS_OPTION = " -p ";
+  +    private static final String ALERT_TITLE_OPTION = "-t";
+  +    private static final String ALERT_CONTENT_OPTION = "-c";
+  +    private static final String ALERT_USER_PARAMS_OPTION = "-p";
+
+TESTS touched: 5
+  ScriptSenderTest.java: new testScriptArgumentsArePassedLiterally, testScriptPathWithSpecialCharacters; removed testScriptSenderInjectionTest
+  AlertPluginInstanceControllerTest.java: changed testSendAlertPluginInstance
+  AlertPluginInstanceServiceTest.java: changed testSendAlert
+
+Files named above:
+  AbstractEventLoop.java = dolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AbstractEventLoop.java
+  AbstractEventSender.java = dolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AbstractEventSender.java
+  AlertEventLoop.java = dolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AlertEventLoop.java
+  AlertOperatorImpl.java = dolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/rpc/AlertOperatorImpl.java
+  AlertPluginInstanceController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java
+  AlertPluginInstanceControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceControllerTest.java
+  AlertPluginInstanceService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/AlertPluginInstanceService.java
+  AlertPluginInstanceServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AlertPluginInstanceServiceImpl.java
+  AlertPluginInstanceServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AlertPluginInstanceServiceTest.java
+  AlertSender.java = dolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AlertSender.java
+  BaseServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/BaseServiceImpl.java
+  ScriptAlertChannel.java = dolphinscheduler-alert/dolphinscheduler-alert-plugins/dolphinscheduler-alert-script/src/main/java/org/apache/dolphinscheduler/plugin/alert/script/ScriptAlertChannel.java
+  ScriptSender.java = dolphinscheduler-alert/dolphinscheduler-alert-plugins/dolphinscheduler-alert-script/src/main/java/org/apache/dolphinscheduler/plugin/alert/script/ScriptSender.java
+  ScriptSenderTest.java = dolphinscheduler-alert/dolphinscheduler-alert-plugins/dolphinscheduler-alert-script/src/test/java/org/apache/dolphinscheduler/plugin/alert/script/ScriptSenderTest.java

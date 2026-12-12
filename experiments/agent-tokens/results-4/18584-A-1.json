@@ -1,0 +1,39 @@
+{
+ "pr": "18584",
+ "arm": "A",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.020519500000000003,
+ "wall_s": 16,
+ "input": 8,
+ "cache_write": 1833,
+ "cache_read": 18810,
+ "output": 1404,
+ "prompt_chars": 748,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22055,
+ "answer": "Nothing else in the repo calls the removed code, so the AT RISK list is empty.\n\n**1. Endpoints.** The PR removes `ClusterController.queryClusterByCode`, which was mapped to `GET /cluster/query-by-code`. That route no longer exists. A request to it should now get a 404, and the updated `ClusterControllerTest` asserts exactly that. The PR also removes `ClusterService.queryClusterByCode` and its implementation. The controller method was the only caller of both, so no other endpoint reaches them.\n\nThe other changes don't reach any endpoint:\n- **`Status` enum:** the PR removes `QUERY_CLUSTER_BY_CODE_ERROR`, code 1200028. Only the removed controller and service code used it.\n- **i18n files:** the PR removes the `QUERY_CLUSTER_BY_CODE_NOTES` key. Only the removed `@Operation` annotation used it.\n- **UI client:** the PR removes `queryClusterByCode` from `dolphinscheduler-ui/src/service/modules/cluster/index.ts`.\n- **Docs and tests:** the remaining changes are the incompatibility notes and the test edits.\n\nI grepped the repo for `queryClusterByCode`, `QUERY_CLUSTER_BY_CODE`, `query-by-code` and `1200028`. The only live hits were in the removed code and the updated test. The `/environment/query-by-code` hits are a different controller (`EnvironmentController`, `environment/index.ts`) and are unaffected.\n\n**2. Calls that might break.** `ClusterDao.queryByClusterCode` and `ClusterMapper.queryByClusterCode` are kept, and their other callers are unchanged:\n- `K8sManager.java:91` and `K8sManager.java:102`\n- `ClusterAuditOperatorImpl.java:40`\n- `ClusterServiceImpl.java:238`\n- `K8SNamespaceServiceImpl.java:130`\n\nThe one outside risk is an external client, such as a script or SDK, that still calls `GET /cluster/query-by-code`. It would now get a 404. The PR records this in `incompatible.md`.\n\nENDPOINTS\nGET /cluster/query-by-code (removed by this PR; it no longer exists)\n\nAT RISK",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff d4e1498c4126f77032a1e6c8c413bf715731c2ca HEAD"
+   },
+   "result_chars": 13878,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryClusterByCode|QUERY_CLUSTER_BY_CODE|query-by-code|1200028|queryByClusterCode\" --include=* . 2>/dev/null | grep -v \"/node_modules/\" | grep -v \"^./.git/\" | head -30"
+   },
+   "result_chars": 3085,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

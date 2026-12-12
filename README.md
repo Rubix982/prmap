@@ -235,15 +235,16 @@ SQL in XML or YAML settings), so an agent need not run `git diff`. A line says
 which files prmap read to find callers. An agent such as Claude Code can run
 it itself, or you can paste it into a prompt.
 
-In a test on five Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet
-5.5) answered "which endpoints reach this change, and what might break?" three
-times with and three times without the text. On five fresh PRs, with the
-current text, it found the same endpoints and used 33% fewer tokens, 20% less
-money and 24% fewer turns; on the five PRs that shaped the text, 49% fewer
-tokens. An earlier, longer text saved only 12%, and cost 13% more on the largest
-PR, because the text is re-read on every turn. That result is why each entry
-point is now written once. The
-setup, every answer and what the test does not show are in
+In tests on Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet 5.5)
+answered "which endpoints reach this change, and what might break?" three
+times with and three times without the text. On five PRs that played no part
+in shaping it, the current text saved 54% of the tokens, 53% of the money and
+54% of the turns, on every PR, and both ways found all 48 endpoints. The text
+got there in steps, each measured: a first version saved 12%; writing each
+entry point once took it to 33% on fresh PRs; adding the diff, interceptors,
+route annotations and a line on what prmap read, which the agents' logs showed
+they were still looking up, took it to 54%. The setup, every answer and what
+the tests do not show are in
 [experiments/agent-tokens](experiments/agent-tokens/README.md).
 
 ## Tests

@@ -1,0 +1,39 @@
+{
+ "pr": "18584",
+ "arm": "A",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.015469500000000002,
+ "wall_s": 14,
+ "input": 8,
+ "cache_write": 649,
+ "cache_read": 18810,
+ "output": 1195,
+ "prompt_chars": 748,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 20662,
+ "answer": "Only one endpoint is affected, and I found no in-repo caller that would break.\n\n**1. Endpoints**\n\nThe PR deletes `ClusterController.queryClusterByCode`, which was `GET /cluster/query-by-code`. It also deletes `ClusterService.queryClusterByCode` and its implementation. That was the only caller of the service method. The enum constant `QUERY_CLUSTER_BY_CODE_ERROR` (code 1200028) and the `QUERY_CLUSTER_BY_CODE_NOTES` i18n keys were used only by that endpoint. The other cluster endpoints (create, update, delete, list-paging, query-cluster-list, verify) do not call the removed code. So `GET /cluster/query-by-code` is the only endpoint that reached the changed code, and it no longer exists.\n\n**2. At risk**\n\nI grepped the whole repo, excluding `node_modules` and `target`, for `queryClusterByCode`, `QUERY_CLUSTER_BY_CODE`, `query-by-code` and `1200028`. Nothing outside the PR's changed code references the removed items:\n\n- The only remaining `/cluster/query-by-code` reference is the updated `ClusterControllerTest.java:114`. It is part of the PR and now expects a 404.\n- The other `query-by-code` hits are `EnvironmentController.java:136`, `EnvironmentControllerTest.java:118` and `dolphinscheduler-ui/src/service/modules/environment/index.ts:53`. They belong to the separate `/environment/query-by-code` endpoint, which this PR does not touch.\n- The UI wrapper `queryClusterByCode` in `dolphinscheduler-ui/src/service/modules/cluster/index.ts` was removed in this PR, and nothing else in the repo calls it.\n\nThe only exposure is external API clients that call `GET /cluster/query-by-code`. They will now get a 404. The PR documents this in `incompatible.md`. Error code 1200028 is also retired.\n\nENDPOINTS\nGET /cluster/query-by-code (removed by this PR)\n\nAT RISK\n(none found in the repo)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff d4e1498c4126f77032a1e6c8c413bf715731c2ca HEAD"
+   },
+   "result_chars": 13878,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryClusterByCode|QUERY_CLUSTER_BY_CODE|query-by-code|1200028\" --include=* . -I 2>/dev/null | grep -v \"/node_modules/\\|/target/\" | head -30"
+   },
+   "result_chars": 816,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

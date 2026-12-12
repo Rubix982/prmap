@@ -1,0 +1,31 @@
+{
+ "pr": "18584",
+ "arm": "B",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0100558,
+ "wall_s": 10,
+ "input": 6,
+ "cache_write": 698,
+ "cache_read": 8988,
+ "output": 740,
+ "prompt_chars": 7135,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 10432,
+ "answer": "No other code calls the removed pieces, so nothing outside the PR looks at risk. I found no other usages of `queryClusterByCode`, the `QUERY_CLUSTER_BY_CODE_ERROR` status or the `QUERY_CLUSTER_BY_CODE_NOTES` message key in the repo. The only remaining mentions of `/cluster/query-by-code` are in two places:\n- **Docs:** the two `incompatible.md` notes added by this PR.\n- **Test:** the new `ClusterControllerTest` case that checks the route is gone.\n\nThe `/environment/query-by-code` hits in `EnvironmentController`, its test and the UI service are a different, unaffected endpoint.\n\nThe only endpoint tied to the changed code is the removed route `GET /cluster/query-by-code`. `ClusterController` is mapped at `cluster`. After this PR the route no longer exists, so any client still calling it will get an error instead of a cluster. I did not check what error Spring returns.\n\nENDPOINTS\nGET /cluster/query-by-code\n\nAT RISK\n(none: no remaining callers in the repo. Only external clients of `GET /cluster/query-by-code` would break.)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryClusterByCode|query-by-code|QUERY_CLUSTER_BY_CODE\" --include=* . -I 2>/dev/null | grep -v \"/target/\\|node_modules\" | head -30; grep -n \"RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ClusterController.java"
+   },
+   "result_chars": 912,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

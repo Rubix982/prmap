@@ -1,0 +1,31 @@
+{
+ "pr": "18584",
+ "arm": "B",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.012233299999999999,
+ "wall_s": 11,
+ "input": 6,
+ "cache_write": 1029,
+ "cache_read": 8988,
+ "output": 875,
+ "prompt_chars": 7135,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 10898,
+ "answer": "The PR removes `GET /cluster/query-by-code`, and I found nothing else that breaks.\n\n1. **Endpoints:** `GET /cluster/query-by-code` is the only endpoint that reached the changed code, and the PR removes it. `ClusterController.queryClusterByCode` was its only handler, and it was the only caller of the removed service methods. `ClusterService.queryClusterByCode` and `ClusterServiceImpl.queryClusterByCode` were removed with it, and no other endpoint called either one. `GET /environment/query-by-code` is a different controller and was not touched.\n\n2. **At risk:**\n   - A grep of the whole repo found no remaining references to `queryClusterByCode`, `QUERY_CLUSTER_BY_CODE_ERROR` or `QUERY_CLUSTER_BY_CODE_NOTES`. The only `/cluster/query-by-code` hits are the two docs lines noting the removal and the PR's new test at `ClusterControllerTest.java:114`, which checks the endpoint is gone. That covers the UI function in `index.ts` and the i18n keys.\n   - External API clients that call `GET /cluster/query-by-code` will now fail. That is the intended breaking change, and the PR documents it in `incompatible.md`. No in-repo call site is affected.\n\nENDPOINTS\nGET /cluster/query-by-code (removed by this PR)\n\nAT RISK\n(none in the repository)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryClusterByCode|query-by-code|QUERY_CLUSTER_BY_CODE\" --include=* . -I 2>/dev/null | grep -v \"/node_modules/\" | head -30; git diff d4e1498c HEAD --stat | tail -15"
+   },
+   "result_chars": 1659,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

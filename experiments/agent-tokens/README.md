@@ -1,14 +1,13 @@
 # Does prmap's text save an AI agent tokens?
 
 Claude Code was given the same review question about a pull request, three times each with and without
-prmap's text in the prompt. In the first run, the text saved 12% of the tokens over 30 runs, and cost 13%
-more on the largest PR, whose 43 KB text Claude re-read on every turn. prmap's text was then shortened
-(each entry point written once) and calls through an interface with one implementation became sure links.
-On the same five PRs the text then saved 49% of the tokens. Those five PRs had shaped the change, so a third
-run used five fresh PRs picked by the same rule: there the text saved 33% of the tokens, 20% of the money and
-24% of the turns, and saved tokens on four PRs of five. In all three runs Claude found the same endpoints
-with and without the text. The third run also logged every tool call, which shows what the agents still
-had to look up.
+prmap's text in the prompt, in four rounds of 30 runs. In the first, the text saved 12% of the tokens and cost
+13% more on the largest PR, whose 43 KB text Claude re-read on every turn. After the text was shortened (each
+entry point written once), it saved 49% on the same five PRs and 33% on five fresh ones. The third round
+logged every tool call: with the text, agents still read the whole diff and searched for interceptors and
+route annotations. Once the text carried those too, a fourth round on five more fresh PRs saved 54% of the
+tokens, 53% of the money and 54% of the turns, on every PR. In all four rounds Claude found the same
+endpoints with and without the text.
 
 ## What was run
 
@@ -120,13 +119,54 @@ still looked up:
 - **Callers again.** Runs on #18676 searched the repo for calls to the changed methods that the text had
   listed. The text does not say which files prmap read, so an agent cannot tell whether its list is complete.
 
+## Fourth run: the text with what agents still looked up (2026-12-12)
+
+The third run's logs showed what the agents with the text still fetched, and the text was changed to carry it
+(commit 475d4b4): each changed method's changed lines; every other changed line outside the tests (imports,
+fields, SQL in XML, YAML settings); interceptors, filters and aspects as entry points, with where an
+interceptor is registered; the annotations each route was read from; and a line saying which files prmap
+read. The PRs are the next five the rule picks, none used before: #18602, #18597, #18584, #18590 and #18569.
+Two of them only remove code. Text in `maps-4/` (6 to 23 KB, larger than before because it now holds the
+diff), answers and tool calls in `results-4/`.
+
+| PR | Text | Tokens, A → B | Cost, A → B | Turns, A → B | Endpoints found, A / B | Wrong, A / B |
+|---|---|---|---|---|---|---|
+| #18569 | 22.9 KB | 66,115 → 25,370 (−62%) | $0.064 → $0.024 | 7.0 → 2.0 | 3/3, 3/3 | 0, 0 |
+| #18597 | 23.3 KB | 200,309 → 83,456 (−58%) | $0.145 → $0.064 | 14.0 → 5.0 | 27/27, 27/27 | 0, 0 |
+| #18602 | 10.4 KB | 61,590 → 31,842 (−48%) | $0.067 → $0.035 | 5.3 → 3.7 | 3/3, 3/3 | 0, 0 |
+| #18584 | 6.1 KB | 21,551 → 12,663 (−41%) | $0.024 → $0.015 | 3.0 → 2.3 | 3/3, 3/3 | 0, 0 |
+| #18590 | 12.5 KB | 40,709 → 27,163 (−33%) | $0.040 → $0.024 | 5.7 → 3.0 | 12/12, 12/12 | 0, 0 |
+| **All 30 runs** | | **1,170,821 → 541,482 (−54%)** | **$1.02 → $0.48** | **105 → 48** | **48/48, 48/48** | **0, 0** |
+
+Time went from 435 s to 249 s in all.
+
+The agents with the text stopped reading the diff: `git diff` was called once in their 15 runs and brought
+back 1,659 characters, against 19 calls and 192,165 characters in the third run. In all, they made 33 tool
+calls and got 71,269 characters back; without the text, 90 calls and 457,812 characters. Every PR saved
+tokens, including the two that only remove code, though prmap's text named neither of their removed routes.
+The agents read those from the diff in the text. The text now names them (commit 967a37c).
+
+What the agents with the text still looked up was mostly outside what prmap reads:
+
+- **References to a route from other code.** On the removal PRs they searched the whole repo, the frontend
+  included, for the removed route's path and its error-code constant. prmap does not link the TypeScript UI
+  to the Java routes it calls.
+- **Calls across services.** On #18602 they followed the alert test from the API to the alert server, an RPC
+  call prmap cannot see.
+- **Callers again.** On #18590 and #18597 they re-searched callers of changed methods that the text listed,
+  as in the third run, although the text now says which files prmap read.
+
+This run's PRs differ from the third run's, so the larger saving (54% against 33%) is not a measurement on
+the same PRs. The arm without the text did about as much work in both (1,140,931 and 1,170,821 tokens), and
+the drop in what the agents with the text fetched is direct: they stopped running `git diff`.
+
 ## What this does not show
 
 - **One question, the one prmap is built for.** Endpoints reached by a change is exactly what the text
   lists. A general review question would likely show a smaller difference.
 - **One repo, one language, one model, three runs each.** Single runs vary: in the second run #18734's runs
   with the text ranged from 22,000 to 63,000 tokens. The 30 runs give a direction and a rough size.
-- **The key can only be as complete as what was found.** An endpoint that neither prmap nor any of the 90
+- **The key can only be as complete as what was found.** An endpoint that neither prmap nor any of the 120
   answers named would be missing from it. On #18653 nearly every endpoint reaches the change through the
   login interceptor; the key holds the one such endpoint the answers named, POST /signOut.
 - **prmap missed one endpoint that every answer found.** #18845 changes SQL in a MyBatis mapper file
@@ -146,4 +186,5 @@ for n in 18845 18797 18824 18799 18734; do git -C $R worktree add --detach /some
 PRMAP_RUN=2 python experiments/agent-tokens/run.py /some/dir 18799:A:4 18799:B:4   # bills your ANTHROPIC_API_KEY
 python experiments/agent-tokens/grade.py results-2
 # third run: python make_maps.py DIR maps-3 18729 18676 18658 18664 18653, then PRMAP_RUN=3 run.py ..., tools.py
+# fourth run: python make_maps.py DIR maps-4 18602 18597 18584 18590 18569, then PRMAP_RUN=4 run.py ..., tools.py
 ```

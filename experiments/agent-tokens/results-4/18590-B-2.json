@@ -1,0 +1,39 @@
+{
+ "pr": "18590",
+ "arm": "B",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.017864400000000002,
+ "wall_s": 13,
+ "input": 8,
+ "cache_write": 1576,
+ "cache_read": 22584,
+ "output": 1165,
+ "prompt_chars": 13494,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 25333,
+ "answer": "Four existing cluster endpoints now reject non-admin users. In each one the service method throws `USER_NO_OPERATION_PERM` when `isNotAdmin(loginUser)` is true. I grepped the main sources for other callers of the four changed `ClusterService` methods. The only callers are the four `ClusterController` methods, which the PR updates. I did not search test code beyond the prmap note that `ClusterServiceTest` changed.\n\nThe at-risk items are all UI callers, which will now get a permission error when a non-admin user triggers them:\n\n- **Cluster list page:** `use-table.ts:208` calls `queryClusterListPaging`, which hits `/cluster/list-paging`.\n- **Cluster create/edit modal:** `use-modal.ts:78` calls `verifyCluster`, which hits `/cluster/verify-cluster`.\n- **K8s namespace modal:** `use-modal.ts:84` calls `queryAllClusterList`, which hits `/cluster/query-cluster-list`. This is the one most likely to surprise anyone, because non-admins who can reach the namespace page may lose the cluster dropdown.\n- **No UI caller:** `queryClusterByCode` is defined in the UI service module but nothing calls it.\n\n`K8SNamespaceServiceImpl.java:288` calls `clusterDao.queryAllClusterList()` directly, not the service, so it is unaffected. The UI paths are relative to `dolphinscheduler-ui/src/`.\n\nENDPOINTS\nGET /cluster/query-by-code\nGET /cluster/list-paging\nGET /cluster/query-cluster-list\nPOST /cluster/verify-cluster\n\nAT RISK\ndolphinscheduler-ui/src/views/security/cluster-manage/use-table.ts:208\ndolphinscheduler-ui/src/views/security/cluster-manage/components/use-modal.ts:78\ndolphinscheduler-ui/src/views/security/k8s-namespace-manage/components/use-modal.ts:84",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"(clusterService|ClusterService)\\b.*\\.(queryClusterByCode|queryClusterListPaging|queryAllClusterList|verifyCluster)|clusterDao\\.queryAllClusterList\" --include=*.java . | grep -v /test/; grep -rn \"cluster/\\(query-by-code\\|list-paging\\|query-cluster-list\\|verify-cluster\\)\" --include=*.ts --include=*.py --include=*.java . | grep -v \"/test/\" | head -20"
+   },
+   "result_chars": 1521,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; sed -n 40,80p service/modules/cluster/index.ts | grep -n \"export\"; grep -rnE \"queryClusterListPaging|queryClusterByCode|queryAllClusterList|verifyCluster\" . | grep -v \"service/modules/cluster/index.ts\""
+   },
+   "result_chars": 942,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

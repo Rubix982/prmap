@@ -1,0 +1,39 @@
+{
+ "pr": "18584",
+ "arm": "B",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.021885500000000002,
+ "wall_s": 12,
+ "input": 8,
+ "cache_write": 4475,
+ "cache_read": 11220,
+ "output": 956,
+ "prompt_chars": 7135,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 16659,
+ "answer": "The PR removes `GET /cluster/query-by-code`, so no live endpoint reaches the changed code any more. I found nothing outside the PR's own changes that is likely to break.\n\n**Endpoints**\n- The only endpoint tied to the changed code is `GET /cluster/query-by-code`, and the PR deletes it. After the PR it is no longer mapped, so clients get a 404.\n- Nothing else calls `ClusterService.queryClusterByCode`. A repo-wide grep finds no other reference to that method, to `QUERY_CLUSTER_BY_CODE_ERROR` or to its code 1200028, so no other controller or service reaches the changed code.\n- `GET /environment/query-by-code` in `EnvironmentController.java:136` is a different endpoint with the same suffix. It is unaffected.\n\n**At risk**\n- External clients, scripts or API consumers that call `GET /cluster/query-by-code` will now fail. This is a deliberate breaking change, and the PR documents it in `docs/docs/en/guide/upgrade/incompatible.md:52` and the `zh` copy.\n- The UI function `queryClusterByCode` is removed, and nothing else in the UI references it.\n- `ClusterCodeReq` is still used by `deleteClusterByCode` at `dolphinscheduler-ui/src/service/modules/cluster/index.ts:35`, so its import there is still needed.\n- I found nothing in the repo that depends on the removed Status entry or the removed i18n key.\n\nENDPOINTS\nGET /cluster/query-by-code (removed by this PR; no longer reachable)\n\nAT RISK\ndolphinscheduler-ui/src/service/modules/cluster/index.ts:35 (`ClusterCodeReq` is still used there, so it is not a break; I found no other at-risk in-repo caller)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff d4e1498c4126f77032a1e6c8c413bf715731c2ca HEAD --stat; grep -rn \"queryClusterByCode\\|query-by-code\\|QUERY_CLUSTER_BY_CODE\" --include=* . -I 2>/dev/null | grep -v \"^./.git/\" | grep -v node_modules | head -30"
+   },
+   "result_chars": 1659,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"ClusterCodeReq\" dolphinscheduler-ui/src | head; grep -rn \"1200028\" --include=*.java --include=*.ts . | head"
+   },
+   "result_chars": 367,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

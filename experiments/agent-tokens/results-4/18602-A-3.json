@@ -1,0 +1,47 @@
+{
+ "pr": "18602",
+ "arm": "A",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.0678374,
+ "wall_s": 23,
+ "input": 10,
+ "cache_write": 16735,
+ "cache_read": 25799,
+ "output": 2340,
+ "prompt_chars": 750,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 44884,
+ "answer": "The PR changes one HTTP endpoint directly. I found one other code location outside the diff whose behavior changes. I haven't run the code or the tests. This comes from reading the diff and grepping for callers.\n\n**What the PR changes**\n- `ScriptSender` no longer builds a `/bin/sh -c \"<script> -t 'title' -c 'content' -p 'params'\"` string. It now runs the script directly with an argument array, `[scriptPath, \"-t\", title, \"-c\", content, \"-p\", userParams]`.\n- It also drops the check that rejected `'` in the title, content and user params.\n- `AlertPluginInstanceController.testSendAlertPluginInstance` now takes the logged-in user. `AlertPluginInstanceService.testSend` now takes that user and throws `USER_NO_OPERATION_PERM` unless the user has the `ALERT_INSTANCE_CREATE` permission.\n\n**1. Endpoints**\n- The controller is mapped at `@RequestMapping(\"alert-plugin-instances\")` with `@PostMapping(\"/test-send\")`. That gives `POST /alert-plugin-instances/test-send`.\n- This is the only caller of `AlertPluginInstanceService.testSend` in main code. It is changed directly (the new signature and permission check).\n- The same request also reaches the changed script code. The API sends it to the alert server over RPC. The alert server calls `AbstractEventSender.java:166` (`alertChannel.process`), which reaches `ScriptAlertChannel.process` and then `ScriptSender.sendScriptAlert`. I did not open `AbstractEventSender.java` to confirm that line 166 is the test-send path.\n- No other controller endpoint reaches `ScriptSender`. Normal alert delivery is driven by the alert server, not by an HTTP endpoint.\n\n**2. At risk outside the changed code**\n- `ScriptAlertChannel.java:38` calls `new ScriptSender(paramsMap).sendScriptAlert(...)`. The signature is unchanged, but the behavior changes in four ways:\n  - A title, content or user params containing `'` used to be rejected. It is now passed to the script.\n  - The script path is no longer interpreted by a shell, so a path containing spaces or shell characters now works.\n  - The script must now be directly executable, because a `/bin/sh -c` wrapper no longer launches it. A script with no execute bit or no shebang fails to start. An existing `userParams` value that relied on shell parsing (for example quoting or expansion) now arrives as literal text.\n  - Because only the `'` check is removed, a script that used to receive sanitized input now receives raw input.\n- `AbstractEventSender.java:130` and `:132` are the regular alert-send path. They call `alertChannel.process(alertInfo)` and so reach the same changed script behavior for any Script alert instance.\n- `AbstractEventSender.java:166` is the test-send path. It has the same behavior change as the two lines above.\n- `AlertPluginInstanceControllerTest.java:105` and `:121` call `testSend`, whose signature changed. The PR already updates them.\n- `AlertPluginInstanceServiceTest.java:216`, `:224` and `:232` do the same, and the PR updates them too.\n- Any external API client or UI that calls test-send as a user without `ALERT_INSTANCE_CREATE` now gets a permission error. The request parameters are unchanged.\n- `ProcessUtils.executeScript` (`ProcessUtils.java:37`) is unchanged. Its only main caller is `ScriptSender.java:94`.\n\nENDPOINTS\nPOST /alert-plugin-instances/test-send\n\nAT RISK\ndolphinscheduler-alert/dolphinscheduler-alert-plugins/dolphinscheduler-alert-script/src/main/java/org/apache/dolphinscheduler/plugin/alert/script/ScriptAlertChannel.java:38\ndolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AbstractEventSender.java:130\ndolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AbstractEventSender.java:132\ndolphinscheduler-alert/dolphinscheduler-alert-server/src/main/java/org/apache/dolphinscheduler/alert/service/AbstractEventSender.java:166",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff c74bab8caaaec98519b22e0e5355e728a30741a3 HEAD"
+   },
+   "result_chars": 14716,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"ScriptSender\\b|\\.testSend\\(|executeScript\\(|AlertPluginInstanceService\\b.*testSend\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/test.*AlertPluginInstance\" | grep -v \"import \"; grep -n \"RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java; grep -rn \"test-send\\|testSend\" --include=*.ts --include=*.py --include=*.java . -l | head"
+   },
+   "result_chars": 15139,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-alert; grep -rn \"\\.process(\" --include=*.java . | grep -v /test/ | grep -iv \"plugins/dolphinscheduler-alert-[a-z]*/src/main.*Sender\"; sed -n 25,45p dolphinscheduler-alert-plugins/dolphinscheduler-alert-script/src/main/java/org/apache/dolphinscheduler/plugin/alert/script/ProcessUtils.java"
+   },
+   "result_chars": 1281,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

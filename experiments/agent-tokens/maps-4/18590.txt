@@ -1,0 +1,198 @@
+PR apache/dolphinscheduler#18590: [Improvement-18589][API] Align cluster query permissions
+base 45c274941d, head 75adb63bc3
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,138 files at the head commit (2,547 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+
+CHANGED ClusterController.queryClusterByCode  queryClusterByCode(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("clusterCode") Long clusterCode): Result<ClusterDto>  ClusterController.java:129-141  (+1 -1)
+  is itself an entry point: GET /cluster/query-by-code  (@RequestMapping("cluster") @GetMapping(value = "/query-by-code"))
+    @@ 138
+
+    - ClusterDto clusterDto = clusterService.queryClusterByCode(clusterCode);
+    + ClusterDto clusterDto = clusterService.queryClusterByCode(loginUser, clusterCode);
+      return Result.success(clusterDto);
+
+CHANGED ClusterController.queryClusterListPaging  queryClusterListPaging(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam(value = "searchVal", required = false) String searchVal, @RequestParam("pageSize") Integer pageSize, @RequestParam("pageNo") Integer pageNo): Result<PageInfo<ClusterDto>>  ClusterController.java:151-170  (+2 -1)
+  is itself an entry point: GET /cluster/list-paging  (@RequestMapping("cluster") @GetMapping(value = "/list-paging"))
+    @@ 166
+      searchVal = ParameterUtils.handleEscapes(searchVal);
+    - PageInfo<ClusterDto> clusterDtoPageInfo = clusterService.queryClusterListPaging(pageNo, pageSize, searchVal);
+    + PageInfo<ClusterDto> clusterDtoPageInfo = clusterService.queryClusterListPaging(loginUser, pageNo, pageSize,
+    +         searchVal);
+      return Result.success(clusterDtoPageInfo);
+
+CHANGED ClusterController.queryAllClusterList  queryAllClusterList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser): Result<List<ClusterDto>>  ClusterController.java:200-207  (+1 -1)
+  is itself an entry point: GET /cluster/query-cluster-list  (@RequestMapping("cluster") @GetMapping(value = "/query-cluster-list"))
+    @@ 204
+      public Result<List<ClusterDto>> queryAllClusterList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser) {
+    -     List<ClusterDto> clusterDtos = clusterService.queryAllClusterList();
+    +     List<ClusterDto> clusterDtos = clusterService.queryAllClusterList(loginUser);
+          return Result.success(clusterDtos);
+
+CHANGED ClusterController.verifyCluster  verifyCluster(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam(value = "clusterName") String clusterName): Result<Boolean>  ClusterController.java:216-227  (+1 -1)
+  is itself an entry point: POST /cluster/verify-cluster  (@RequestMapping("cluster") @PostMapping(value = "/verify-cluster"))
+    @@ 224
+                                       @RequestParam(value = "clusterName") String clusterName) {
+    - clusterService.verifyCluster(clusterName);
+    + clusterService.verifyCluster(loginUser, clusterName);
+      return Result.success(true);
+
+CHANGED ClusterService.queryClusterByCode  queryClusterByCode(User loginUser, Long code): ClusterDto  ClusterService.java:53-53  (+1 -1)
+  was queryClusterByCode(Long code): ClusterDto
+  <- ClusterController.queryClusterByCode ClusterController.java:139  [in this PR]
+  reached from E2 (1 method on the way)
+    @@ 52
+    - ClusterDto queryClusterByCode(Long code);
+    + ClusterDto queryClusterByCode(User loginUser, Long code);
+
+CHANGED ClusterService.queryClusterListPaging  queryClusterListPaging(User loginUser, Integer pageNo, Integer pageSize, String searchVal): PageInfo<ClusterDto>  ClusterService.java:83-83  (+1 -1)
+  was queryClusterListPaging(Integer pageNo, Integer pageSize, String searchVal): PageInfo<ClusterDto>
+  <- ClusterController.queryClusterListPaging ClusterController.java:167  [in this PR]
+  reached from E1 (1 method on the way)
+    @@ 81
+    - PageInfo<ClusterDto> queryClusterListPaging(Integer pageNo, Integer pageSize, String searchVal);
+    + PageInfo<ClusterDto> queryClusterListPaging(User loginUser, Integer pageNo, Integer pageSize, String searchVal);
+
+CHANGED ClusterService.queryAllClusterList  queryAllClusterList(User loginUser): List<ClusterDto>  ClusterService.java:91-91  (+1 -1)
+  was queryAllClusterList(): List<ClusterDto>
+  <- ClusterController.queryAllClusterList ClusterController.java:205  [in this PR]
+  reached from E3 (1 method on the way)
+    @@ 88
+    - List<ClusterDto> queryAllClusterList();
+    + List<ClusterDto> queryAllClusterList(User loginUser);
+
+CHANGED ClusterService.verifyCluster  verifyCluster(User loginUser, String clusterName): void  ClusterService.java:100-100  (+1 -1)
+  was verifyCluster(String clusterName): void
+  <- ClusterController.verifyCluster ClusterController.java:225  [in this PR]
+  reached from E4 (1 method on the way)
+    @@ 96
+    - void verifyCluster(String clusterName);
+    + void verifyCluster(User loginUser, String clusterName);
+
+CHANGED ClusterServiceImpl.queryClusterListPaging  queryClusterListPaging(User loginUser, Integer pageNo, Integer pageSize, String searchVal): PageInfo<ClusterDto>  ClusterServiceImpl.java:115-139  (+5 -1)
+  was queryClusterListPaging(Integer pageNo, Integer pageSize, String searchVal): PageInfo<ClusterDto>
+  <- ClusterController.queryClusterListPaging ClusterController.java:167  [in this PR]
+  tests calling it: 1, in ClusterServiceTest.java
+  reached from E1 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isNotAdmin BaseServiceImpl.java:64
+  -> now calls ServiceException.ServiceException #2 ServiceException.java:35
+  -> now calls ServiceException.ServiceException #3 ServiceException.java:39
+    @@ 115
+      @Override
+    - public PageInfo<ClusterDto> queryClusterListPaging(Integer pageNo, Integer pageSize, String searchVal) {
+    + public PageInfo<ClusterDto> queryClusterListPaging(User loginUser, Integer pageNo, Integer pageSize,
+    +                                                    String searchVal) {
+    +     if (isNotAdmin(loginUser)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+
+
+CHANGED ClusterServiceImpl.queryAllClusterList  queryAllClusterList(User loginUser): List<ClusterDto>  ClusterServiceImpl.java:147-165  (+5 -1)
+  was queryAllClusterList(): List<ClusterDto>
+  <- ClusterController.queryAllClusterList ClusterController.java:205  [in this PR]
+  tests calling it: 1, in ClusterServiceTest.java
+  reached from E3 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isNotAdmin BaseServiceImpl.java:64
+  -> now calls ServiceException.ServiceException #2 ServiceException.java:35
+  -> now calls ServiceException.ServiceException #3 ServiceException.java:39
+    @@ 147
+      @Override
+    - public List<ClusterDto> queryAllClusterList() {
+    + public List<ClusterDto> queryAllClusterList(User loginUser) {
+    +     if (isNotAdmin(loginUser)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+    +
+          List<Cluster> clusterList = clusterDao.queryAllClusterList();
+
+CHANGED ClusterServiceImpl.queryClusterByCode  queryClusterByCode(User loginUser, Long code): ClusterDto  ClusterServiceImpl.java:173-187  (+4 -1)
+  was queryClusterByCode(Long code): ClusterDto
+  <- ClusterController.queryClusterByCode ClusterController.java:139  [in this PR]
+  tests calling it: 1, in ClusterServiceTest.java
+  reached from E2 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isNotAdmin BaseServiceImpl.java:64
+    @@ 173
+      @Override
+    - public ClusterDto queryClusterByCode(Long code) {
+    + public ClusterDto queryClusterByCode(User loginUser, Long code) {
+    +     if (isNotAdmin(loginUser)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+
+
+CHANGED ClusterServiceImpl.verifyCluster  verifyCluster(User loginUser, String clusterName): void  ClusterServiceImpl.java:291-305  (+4 -1)
+  was verifyCluster(String clusterName): void
+  <- ClusterController.verifyCluster ClusterController.java:225  [in this PR]
+  tests calling it: 1, in ClusterServiceTest.java
+  reached from E4 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isNotAdmin BaseServiceImpl.java:64
+    @@ 291
+      @Override
+    - public void verifyCluster(String clusterName) {
+    + public void verifyCluster(User loginUser, String clusterName) {
+    +     if (isNotAdmin(loginUser)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /cluster/list-paging: ClusterController.queryClusterListPaging ClusterController.java:151  [CHANGED]
+  (@RequestMapping("cluster") @GetMapping(value = "/list-paging"))
+  -> ClusterService.queryClusterListPaging ClusterController.java:167  [CHANGED]
+  -> ClusterServiceImpl.queryClusterListPaging ClusterController.java:167  [CHANGED]
+
+E2 GET /cluster/query-by-code: ClusterController.queryClusterByCode ClusterController.java:129  [CHANGED]
+  (@RequestMapping("cluster") @GetMapping(value = "/query-by-code"))
+  -> ClusterService.queryClusterByCode ClusterController.java:139  [CHANGED]
+  -> ClusterServiceImpl.queryClusterByCode ClusterController.java:139  [CHANGED]
+
+E3 GET /cluster/query-cluster-list: ClusterController.queryAllClusterList ClusterController.java:200  [CHANGED]
+  (@RequestMapping("cluster") @GetMapping(value = "/query-cluster-list"))
+  -> ClusterService.queryAllClusterList ClusterController.java:205  [CHANGED]
+  -> ClusterServiceImpl.queryAllClusterList ClusterController.java:205  [CHANGED]
+
+E4 POST /cluster/verify-cluster: ClusterController.verifyCluster ClusterController.java:216  [CHANGED]
+  (@RequestMapping("cluster") @PostMapping(value = "/verify-cluster"))
+  -> ClusterService.verifyCluster ClusterController.java:225  [CHANGED]
+  -> ClusterServiceImpl.verifyCluster ClusterController.java:225  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ClusterService.java (changed)
+  @@ -50 +50
+  -     * @param code cluster code
+  +     * @param loginUser login user
+  +     * @param code      cluster code
+  @@ -76 +77
+  +     * @param loginUser login user
+  @@ -86 +88
+  +     * @param loginUser login user
+  @@ -93 +96
+  +     * @param loginUser   login user
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ClusterServiceImpl.java (changed)
+  @@ -109 +109
+  +     * @param loginUser login user
+  @@ -139 +144
+  +     * @param loginUser login user
+  @@ -160 +170
+  -     * @param code cluster code
+  +     * @param loginUser login user
+  +     * @param code      cluster code
+  @@ -273 +287
+  +     * @param loginUser   login user
+
+TESTS touched: 4
+  ClusterServiceTest.java: changed testQueryAllClusterList, testQueryClusterListPaging, testQueryClusterByCode, testVerifyCluster
+
+Files named above:
+  BaseServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/BaseServiceImpl.java
+  ClusterController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ClusterController.java
+  ClusterService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ClusterService.java
+  ClusterServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ClusterServiceImpl.java
+  ClusterServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/impl/ClusterServiceTest.java
+  ServiceException.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/exceptions/ServiceException.java

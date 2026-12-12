@@ -1,5 +1,5 @@
 {
- "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one.",
+ "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one. Fourth run: prmap's 14 endpoints, each checked against its annotation and every chain step against the code, plus the two routes the removal PRs take away (18584: GET /cluster/query-by-code; 18569: PUT .../task-definition/{code}/with-upstream), read from the controllers at the base commit. Every answer named exactly these.",
  "18845": [
   "DELETE /projects/{projectCode}/workflow-definition/{code}",
   "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
@@ -53,5 +53,31 @@
   "GET /redirect/login/oauth2",
   "POST /login",
   "POST /signOut"
+ ],
+ "18602": [
+  "POST /alert-plugin-instances/test-send"
+ ],
+ "18597": [
+  "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
+  "GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}",
+  "POST /projects/{projectCode}/task-definition/{code}/release",
+  "POST /projects/{projectCode}/workflow-definition",
+  "POST /projects/{projectCode}/workflow-definition/batch-copy",
+  "POST /projects/{projectCode}/workflow-definition/batch-move",
+  "POST /projects/{projectCode}/workflow-definition/{code}/release",
+  "PUT /projects/{projectCode}/workflow-definition/{code}",
+  "PUT /projects/{projectCode}/workflow-instances/{id}"
+ ],
+ "18584": [
+  "GET /cluster/query-by-code"
+ ],
+ "18590": [
+  "GET /cluster/list-paging",
+  "GET /cluster/query-by-code",
+  "GET /cluster/query-cluster-list",
+  "POST /cluster/verify-cluster"
+ ],
+ "18569": [
+  "PUT /projects/{projectCode}/task-definition/{code}/with-upstream"
  ]
 }

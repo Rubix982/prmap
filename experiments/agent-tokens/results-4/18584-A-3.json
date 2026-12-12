@@ -1,0 +1,39 @@
+{
+ "pr": "18584",
+ "arm": "A",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0372298,
+ "wall_s": 15,
+ "input": 8,
+ "cache_write": 9110,
+ "cache_read": 11488,
+ "output": 1329,
+ "prompt_chars": 748,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 21935,
+ "answer": "Only the removed endpoint, `GET /cluster/query-by-code`, was affected, and I found no calls inside the repo that this change breaks. I grepped the whole repo for `queryClusterByCode`, `QUERY_CLUSTER_BY_CODE`, `query-by-code`, `1200028` and `queryByClusterCode`.\n\n**1. Endpoints**\n- `GET /cluster/query-by-code` is the only endpoint the diff touches. Its controller method, `ClusterController.queryClusterByCode`, is deleted, so it now returns 404. The updated `ClusterControllerTest` asserts exactly that.\n- No other controller endpoint reaches the changed code. `ClusterService.queryClusterByCode` and its implementation had no other callers.\n- The other cluster endpoints are unaffected. The only edits to their files are an import removal and the removed enum constant `QUERY_CLUSTER_BY_CODE_ERROR`.\n- `GET /environment/query-by-code` (`EnvironmentController.java:136`) is a different endpoint and is not touched.\n\n**2. Calls that might break or change**\n- Nothing in the repo is at risk.\n  - Nothing else references the removed service method, the `QUERY_CLUSTER_BY_CODE_ERROR` constant (code 1200028), the `QUERY_CLUSTER_BY_CODE_NOTES` i18n key, or the UI function `queryClusterByCode`.\n  - `ClusterDao.queryByClusterCode` is kept. Its remaining callers are unaffected:\n    - `K8sManager.java:91`\n    - `K8sManager.java:102`\n    - `ClusterAuditOperatorImpl.java:40`\n    - `ClusterServiceImpl.java:238`\n    - `K8SNamespaceServiceImpl.java:130`\n- External API clients or scripts that call `GET /cluster/query-by-code` will get 404. They can't be seen from this repo, and the PR records the removal in `incompatible.md`.\n- Error code 1200028 is no longer defined. Nothing in the repo uses it.\n\nENDPOINTS\nGET /cluster/query-by-code (removed by this PR; now returns 404)\n\nAT RISK\n(none found within the repository)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff d4e1498c4126f77032a1e6c8c413bf715731c2ca HEAD"
+   },
+   "result_chars": 13878,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryClusterByCode|QUERY_CLUSTER_BY_CODE|query-by-code|1200028|queryByClusterCode\" --include=* . -I 2>/dev/null | grep -v node_modules | grep -v \"^./.git/\" | head -30"
+   },
+   "result_chars": 3085,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}
