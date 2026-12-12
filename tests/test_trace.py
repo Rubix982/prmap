@@ -193,3 +193,72 @@ def test_text_lists_callers_and_routes_with_every_place_openable(demo_model, tmp
     assert cli.main(["text", str(saved)]) == 0
     assert capsys.readouterr().out == text
     assert cli.main(["text", str(tmp_path / "missing.json")]) == 1
+
+
+def test_code_that_runs_around_requests_is_an_entry_point_with_its_evidence():
+    from prmap.entry import evidence
+    src = """
+        public class LoginInterceptor implements HandlerInterceptor {
+          public boolean preHandle(HttpServletRequest r, HttpServletResponse s, Object h) { return true; }
+          public void helper() {}
+        }
+        public class AuthFilter extends OncePerRequestFilter {
+          protected void doFilterInternal(HttpServletRequest a, HttpServletResponse b, FilterChain c) {}
+        }
+        @Aspect public class LogAspect { @Around("@annotation(OperatorLog)") public Object log(ProceedingJoinPoint p) { return null; } }
+        @RestControllerAdvice public class Errors { @ExceptionHandler(ServiceException.class) public Result handle(ServiceException e) { return null; } }
+    """
+    defs = {d.qual: d for d in extract("Web.java", src.encode())}
+    got = {q: entry_of(d) for q, d in defs.items() if d.kind != "module"}
+    assert got == {"LoginInterceptor.preHandle": "interceptor: runs before each request it is registered for",
+                   "LoginInterceptor.helper": None,
+                   "AuthFilter.doFilterInternal": "filter: runs on each request it is registered for",
+                   "LogAspect.log": "aspect: runs around the methods matching @annotation(OperatorLog)",
+                   "Errors.handle": "exception handler: runs when a controller throws ServiceException"}
+    assert evidence(defs["LoginInterceptor.preHandle"]) == ["class LoginInterceptor extends HandlerInterceptor"]
+    assert evidence(defs["LogAspect.log"]) == ["@Aspect", '@Around("@annotation(OperatorLog)")']
+    py = entries("hooks.py", "@app.before_request\ndef load_user(): pass\n")
+    assert py["load_user"] == "runs before each request"
+
+
+def test_the_text_carries_the_whole_change_outside_tests(demo_model):
+    text = as_text(demo_model)
+    # Each method's changed lines, under it.
+    checkout = text[text.index("CHANGED checkout"):].split("\n\n")[0]
+    assert "is itself an entry point: POST /checkout  (@app.post(\"/checkout\"))" in checkout
+    assert "    +     if not LIMITER.allow(_client_key(request)):" in checkout
+    assert "    -     order = service.create_order(cart, request.coupon)" in checkout
+    # Lines outside methods and in files prmap does not read: imports, a module-level object, a YAML file.
+    other = text[text.index("OTHER CHANGES"):]
+    assert "config/limits.yaml (new file, not read by prmap)" in other and "  +  per_minute: 10" in other
+    assert "  +LIMITER = RateLimiter(per_minute=10, burst=3)" in other
+    assert "tests/" not in other.split("TESTS touched")[0]  # test files are left out
+    # What prmap read, so a reader knows what the callers were searched in.
+    assert "To find callers prmap read 14 files at the head commit (12 Python, 2 JavaScript/TypeScript)" in text
+    assert '(@app.post("/checkout"))' in text[text.index("ENTRY POINTS"):]  # each route's evidence
+
+
+def test_an_interceptor_entry_shows_where_it_is_registered(tmp_path):
+    web = """
+        public class LoginInterceptor implements HandlerInterceptor {
+            private final Sessions sessions = new Sessions();
+            public boolean preHandle(HttpServletRequest r, HttpServletResponse s, Object h) {
+                return sessions.valid(r);
+            }
+        }
+    """
+    config = """
+        public class AppConfiguration implements WebMvcConfigurer {
+            public void addInterceptors(InterceptorRegistry registry) {
+                registry.addInterceptor(new LoginInterceptor()).addPathPatterns("/**").excludePathPatterns("/login");
+            }
+        }
+    """
+    old = "public class Sessions {\n    public boolean valid(Object r) { return true; }\n}\n"
+    files = {"src/main/java/LoginInterceptor.java": web, "src/main/java/AppConfiguration.java": config}
+    m = run(make_repo(tmp_path / "w", {**files, "src/main/java/Sessions.java": old},
+                      {**files, "src/main/java/Sessions.java": old.replace("return true;", "return r != null;")}))
+    text = as_text(m)
+    assert "interceptor: runs before each request it is registered for: LoginInterceptor.preHandle" in text
+    assert ('registered in AppConfiguration.addInterceptors AppConfiguration.java:2:\n'
+            '    registry.addInterceptor(new LoginInterceptor()).addPathPatterns("/**").excludePathPatterns("/login");') in text

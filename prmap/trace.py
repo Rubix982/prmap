@@ -11,7 +11,7 @@ from __future__ import annotations
 import heapq
 import itertools
 
-from .entry import entry_of
+from .entry import entry_of, evidence
 from .model import Def
 from .resolve import is_test_path, pretty
 
@@ -79,11 +79,13 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
             nid = nxt
         return steps  # from where it comes in, down to the changed method's direct caller
 
-    ends = [{"label": entries.get(n), "sure": best[n][0] == 0, "steps": chain(n)} for n in [*entries, *roots]]
+    ends = [{"label": entries.get(n), "sure": best[n][0] == 0, "steps": chain(n),
+             "evidence": evidence(defs[n]) if n in entries else []} for n in [*entries, *roots]]
     ends.sort(key=lambda e: (e["label"] is None, not e["sure"], len(e["steps"]), e["label"] or "",
                              e["steps"][0]["path"], e["steps"][0]["line"]))
     kept = ends[:MAX_ENDS]
     left = ends[MAX_ENDS:]
-    return {"ends": kept, "entry": entry_of(start),
+    own = entry_of(start)
+    return {"ends": kept, "entry": own, "entry_evidence": evidence(start) if own else [],
             "more_entries": sum(1 for e in left if e["label"]), "more_roots": sum(1 for e in left if not e["label"]),
             "entries": len(entries), "methods": len(best) - 1, "tests": len(tests), "deeper": deeper}

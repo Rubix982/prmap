@@ -169,8 +169,11 @@ a test (`tests/test_hostile_input.py`).
   other entry points whose calls lead to it, each with the methods on the way:
   `POST /checkout` › `checkout` › `OrderService.create_order`. Routes are read
   from Spring, JAX-RS, ASP.NET, Flask and FastAPI annotations, joined to the
-  class's path; where none is found, the chain ends at a method nothing in the
-  repo calls. It walks up to eight steps back, counts tests without following
+  class's path. Code a framework runs around requests is an entry point too:
+  Spring interceptors, servlet filters, aspects and controller-wide exception
+  handlers, ASP.NET middleware and action filters, Flask's before- and
+  after-request hooks. Where none is found, the chain ends at a method nothing
+  in the repo calls. It walks up to eight steps back, counts tests without following
   them, and prefers a chain of sure links to a shorter one with a guess. A step
   through an interface is marked "probably" when the interface has more than
   one implementation, since prmap cannot know which one runs.
@@ -224,8 +227,12 @@ What the boxes and lines mean:
 method with its signature (and the old one), every caller as `path:line`
 (marked "probably" where prmap guessed, BREAKS where a call no longer fits),
 and, once per route or job, the calls from it down to every changed method it
-reaches. An agent such as Claude Code can run it itself, or you can paste it
-into a prompt.
+reaches, with the annotation each route was read from. It also carries the
+change itself: each method's changed lines, and every other changed line
+outside the tests (imports, fields, and files prmap does not parse, such as
+SQL in XML or YAML settings), so an agent need not run `git diff`. A line says
+which files prmap read to find callers. An agent such as Claude Code can run
+it itself, or you can paste it into a prompt.
 
 In a test on five Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet
 5.5) answered "which endpoints reach this change, and what might break?" three
@@ -409,10 +416,12 @@ a lead to check, not a fact.
   integer (`int` to `long` passes), knows variance only for the common library
   collections and for C# interfaces that declare `out`/`in`, and says nothing
   about unbounded type parameters. Plain JavaScript is not checked at all.
-- Routes are recognised only from annotations and decorators. A handler
-  registered by passing a function to a router call (Express, Hono, gin, axum,
-  ASP.NET minimal APIs) or a NestJS controller is not named: its chains end at
-  "nothing in the repo calls it".
+- Routes are recognised only from annotations, decorators and the classes a
+  handler extends. A handler registered by passing a function to a router call
+  (Express, Hono, gin, axum, ASP.NET minimal APIs) or a NestJS controller is not
+  named: its chains end at "nothing in the repo calls it". For an interceptor
+  the text quotes where it is registered; it does not work out which routes its
+  path patterns cover.
 - Only code in the six languages is read. SQL in MyBatis mapper XML, templates
   and config are not, so a route that reaches a changed query is not traced
   (one such endpoint in the agent test above).

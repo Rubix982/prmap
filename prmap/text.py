@@ -10,6 +10,9 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 MAX_CALLERS = 40  # non-test callers listed per method; the rest are counted
+MAX_DIFF_LINES = 40  # changed lines shown per method; a new method longer than this is cut
+FAMILY_NAMES = {"java": "Java", "js": "JavaScript/TypeScript", "python": "Python", "go": "Go", "rust": "Rust",
+                "csharp": "C#"}
 
 
 def _plural(n: int, word: str) -> str:
@@ -27,6 +30,7 @@ def as_text(model: dict) -> str:
             paths |= {c["path"] for c in live} | {c["path"] for c in b["callers"] if c["test"]}
             paths |= {c["path"] for c in b.get("callees", []) if c.get("new")}
             paths |= {st["path"] for e in ((b.get("reach") or {}).get("ends") or []) for st in e["steps"]}
+    paths |= {r["path"] for r in model.get("registrations") or []}
     same: dict[str, list[str]] = defaultdict(list)
     for p in paths:
         same[p.rsplit("/", 1)[-1]].append(p)
@@ -42,7 +46,14 @@ def as_text(model: dict) -> str:
            "<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.",
            "BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.",
            "Files are named by their last part; the full path of each is under \"Files named above\" at the end.",
-           ""]
+           "Each method's changed lines are under it, and every other changed line outside the tests is under",
+           "OTHER CHANGES, so together they are the whole change apart from test files."]
+    cov = model.get("coverage")
+    if cov:
+        langs = ", ".join(f"{n:,} {FAMILY_NAMES.get(f, f)}" for f, n in cov["by_family"].items())
+        out.append(f"To find callers prmap read {cov['files']:,} files at the head commit ({langs}). It does not read"
+                   " other files (XML, SQL, YAML, templates), so it cannot see calls made from them.")
+    out.append("")
     warnings = [h for h in model.get("hints", []) if h["level"] in ("danger", "warn")]
     out += [f"! {h['text']}" for h in warnings] + ([""] if warnings else [])
 
@@ -71,7 +82,8 @@ def as_text(model: dict) -> str:
                        + ", ".join(f"{f} ({n})" if n > 1 else f for f, n in tests.most_common()))
         r = b.get("reach")
         if r and r.get("entry"):
-            out.append(f"  is itself an entry point: {r['entry']}")
+            ev = r.get("entry_evidence") or []
+            out.append(f"  is itself an entry point: {r['entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
         elif not b["callers"] and b["status"] != "deleted":
             out.append("  nothing in the repo calls it")
         if r and r["ends"]:
@@ -91,6 +103,7 @@ def as_text(model: dict) -> str:
                 out.append(f"  -> calls {c['name']}, which this PR removes")
         if b.get("lost_calls"):
             out.append(f"  no longer calls: {', '.join(b['lost_calls'])}")
+        out += _diff_lines(b.get("diff") or [])
         out.append("")
 
     if trees:
@@ -103,8 +116,27 @@ def as_text(model: dict) -> str:
             else:
                 out.append(f"{eid} {tree['label'] or 'nothing in the repo calls'}: {top['name']} "
                            f"{where(top['path'])}:{top['line']}{_mark(top, boxes)}")
+            if tree.get("evidence"):
+                out.append(f"  ({' '.join(tree['evidence'])})")
+            if (tree["label"] or "").startswith("interceptor:"):
+                for reg in model.get("registrations") or []:
+                    out.append(f"  registered in {reg['name']} {where(reg['path'])}:{reg['line']}:")
+                    out += [f"    {line}" for line in reg["code"]]
             _walk(tree["kids"], 1, out, where, boxes)
             out.append("")
+
+    others = model.get("other_changes") or []
+    if others:
+        out += ["OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.", ""]
+        for o in others:
+            what = {"added": "new file", "deleted": "removed file", "modified": "changed"}[o["status"]]
+            out.append(f"{o['path']} ({what}{'' if o['parsed'] else ', not read by prmap'})")
+            for h in o["hunks"]:
+                out.append(f"  @@ -{h['old']} +{h['new']}")
+                out += [f"  {line}" for line in h["lines"]]
+            if o["more"]:
+                out.append(f"  … {o['more']} more changed lines")
+        out.append("")
 
     tests_changed = [b for b in changed if b["test"]]
     if tests_changed:
@@ -139,7 +171,8 @@ def _trees(boxes: list[dict]) -> tuple[list[tuple[str, dict]], dict]:
     for b in boxes:
         for e in (b.get("reach") or {}).get("ends") or []:
             steps = e["steps"]
-            kids = roots.setdefault(_key(steps[0]), {"label": e["label"], "node": steps[0], "kids": {}})["kids"]
+            kids = roots.setdefault(_key(steps[0]), {"label": e["label"], "node": steps[0], "kids": {},
+                                                     "evidence": e.get("evidence") or []})["kids"]
             for i, st in enumerate(steps):
                 nxt = steps[i + 1] if i + 1 < len(steps) else {"name": b["qual"], "path": b["path"], "line": b["line"]}
                 kids = kids.setdefault((_key(nxt), st["call_line"]), {"node": nxt, "from": st, "kids": {}})["kids"]
@@ -161,3 +194,27 @@ def _walk(kids: dict, depth: int, out: list[str], where, boxes: list[dict]):
         guess = "" if st["sure"] else " (probably" + (f", through {st['via']}" if st.get("via") else "") + ")"
         out.append(f"{'  ' * depth}-> {n['name']} {where(st['path'])}:{line}{guess}{_mark(n, boxes)}")
         _walk(child["kids"], depth + 1, out, where, boxes)
+
+
+def _diff_lines(rows: list) -> list[str]:
+    """A method's diff as + and - lines with one line of context each side, its common indent removed:
+    `@@ 120` gives the line number where each run of changes starts."""
+    changed = [i for i, r in enumerate(rows) if r[0] in ("a", "d")]
+    if not changed:
+        return []
+    near = {j for i in changed for j in (i - 1, i, i + 1)}
+    keep = [r for i, r in enumerate(rows) if i in near and r[0] in ("a", "d", "c")]
+    texts = [r[3] for r in keep if r[3].strip()]
+    indent = min((len(t) - len(t.lstrip(" \t")) for t in texts), default=0)
+    out, last, shown = [], None, 0
+    for i, r in enumerate(rows):
+        if i not in near or r[0] not in ("a", "d", "c"):
+            continue
+        if shown >= MAX_DIFF_LINES:
+            out.append(f"    … {sum(1 for j in changed if j >= i)} more changed lines")
+            break
+        if last is None or i != last + 1:
+            out.append(f"    @@ {r[2] or r[1]}")
+        out.append(f"    {'+' if r[0] == 'a' else '-' if r[0] == 'd' else ' '} {r[3][indent:]}".rstrip())
+        last, shown = i, shown + 1
+    return out

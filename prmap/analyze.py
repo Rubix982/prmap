@@ -6,7 +6,7 @@ import posixpath
 import re
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -32,6 +32,10 @@ MAX_DIFF_ROWS = 400
 CONTEXT_LINES = 30  # around a method whose file is not carried whole (see FULL_FILES_BUDGET)
 FULL_FILES_BUDGET = 1_500_000  # bytes of code: changed files carried whole, smallest first, up to this
 MAX_CONTEXT_BOXES = 300  # outside callers drawn in total; the rest are listed in the side panel
+OTHER_LINES_PER_FILE = 40  # changed lines kept per file outside methods (see other_changes)
+OTHER_LINES_TOTAL = 400
+OTHER_FILE_BYTES = 200_000  # a file prmap does not parse is diffed only below this size
+NOT_DIFFED = (".md", ".rst", ".txt", ".adoc", ".lock", ".svg", ".min.js", ".map", ".snap")
 
 
 def skip_path(path: str) -> bool:
@@ -304,6 +308,65 @@ def rank_components(comps: list[str], edges: set[tuple[str, str]]) -> dict[str, 
 
 
 # ---------------------------------------------------------------- main entry
+
+
+def other_changes(repo: Path, base: str, head: str, changes: list, boxes: list,
+                  lines_base: dict, lines_head: dict) -> list[dict]:
+    """Every changed line that no method's diff shows: fields, imports and constants in the files prmap
+    parses, and the changes in files it does not parse (a MyBatis mapper's SQL, a YAML setting). With these
+    and the methods' diffs, a reader has the whole change outside the tests without running git diff.
+    Tests, docs and lock files are left out; each file keeps OTHER_LINES_PER_FILE lines at most."""
+    head_ranges: dict[str, list] = defaultdict(list)
+    base_ranges: dict[str, list] = defaultdict(list)
+    for b in boxes:
+        if b.status in ("added", "modified"):
+            head_ranges[b.d.path].append((b.d.start, b.d.end))
+        if b.status == "modified" and b.old is not None:
+            base_ranges[b.old.path].append((b.old.start, b.old.end))
+        if b.status == "deleted":
+            base_ranges[b.d.path].append((b.d.start, b.d.end))
+
+    def inside(ranges, line):
+        return any(a <= line <= z for a, z in ranges)
+
+    out, budget = [], OTHER_LINES_TOTAL
+    with gitio.BlobReader(repo) as blobs:
+        for c in changes:
+            path = c.path
+            if (c.binary or gitio.unusual(path) or is_test_path(path) or path.lower().endswith(NOT_DIFFED)
+                    or skip_path(path) or budget <= 0):
+                continue
+            parsed = lang_for(path) is not None
+            old_lines = lines_base.get(c.old_path) if parsed and c.old_path else None
+            new_lines = lines_head.get(c.new_path) if parsed and c.new_path else None
+            if old_lines is None and c.old_path:
+                raw = blobs.read(base, c.old_path)
+                old_lines = file_lines(raw) if raw is not None and len(raw) <= OTHER_FILE_BYTES else None
+            if new_lines is None and c.new_path:
+                raw = blobs.read(head, c.new_path)
+                new_lines = file_lines(raw) if raw is not None and len(raw) <= OTHER_FILE_BYTES else None
+            if (c.old_path and old_lines is None) or (c.new_path and new_lines is None):
+                continue  # too large, or unreadable
+            hunks, kept, total = [], 0, 0
+            sm = SequenceMatcher(None, old_lines or [], new_lines or [], autojunk=False)
+            for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                if tag == "equal":
+                    continue
+                rows = [("-", i + 1, (old_lines or [])[i]) for i in range(i1, i2)
+                        if not inside(base_ranges.get(c.old_path or "", []), i + 1)]
+                rows += [("+", j + 1, (new_lines or [])[j]) for j in range(j1, j2)
+                         if not inside(head_ranges.get(c.new_path or "", []), j + 1)]
+                rows = [r for r in rows if r[2].strip()]  # a blank line added or dropped says nothing
+                total += len(rows)
+                room = min(OTHER_LINES_PER_FILE - kept, budget)
+                if rows and room > 0:
+                    hunks.append({"old": i1 + 1, "new": j1 + 1, "lines": [f"{s}{t}" for s, _, t in rows[:room]]})
+                    kept += min(len(rows), room)
+                    budget -= min(len(rows), room)
+            if total:
+                out.append({"path": path, "parsed": parsed, "status": "added" if not c.old_path else
+                            "deleted" if not c.new_path else "modified", "hunks": hunks, "more": total - kept})
+    return out
 
 
 def log(msg: str):
@@ -811,6 +874,19 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     log(f"{n_add} new, {n_mod} changed, {n_del} removed, {t_add + t_mod + t_del} tests touched, {n_ctx} outside callers, "
         f"{len(components)} components ({time.time() - t0:.1f}s)")
 
+    others = other_changes(repo, mb, head_sha, changes, list(boxes.values()), lines_base, lines_head)
+    # Where the interceptors a change is reached through are registered, and for which paths: Spring's
+    # addInterceptors, whose body names the path patterns. Without it a reader has to search for them.
+    labels = [e["label"] or "" for b in out_boxes for e in (b.get("reach") or {}).get("ends", [])]
+    labels += [(b.get("reach") or {}).get("entry") or "" for b in out_boxes]
+    registrations = []
+    if any(lab.startswith("interceptor:") for lab in labels):
+        for d in all_head:
+            if d.name == "addInterceptors" and d.kind == "method" and not is_test_path(d.path):
+                code = [ln.strip() for ln in d.text.split("\n")[1:] if ln.strip() and ln.strip() != "}"][:15]
+                registrations.append({"name": pretty(d.qual), "path": d.path, "line": d.start, "code": code})
+    by_lang = Counter(FAMILY[lang_for(p)] for p in head_defs)
+
     blob_base = None
     if meta.get("slug") and meta.get("pr"):
         blob_base = f"https://github.com/{meta['slug']}/blob/"
@@ -828,6 +904,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         "hints": hints,
         "sources": sources,
         "off_map": off_map,
+        "other_changes": others,
+        "registrations": registrations,
+        "coverage": {"files": len(head_defs), "by_family": dict(by_lang.most_common())},
         "partly_read": {"changed": sorted(set(partly_read) & {c.path for c in changes}),
                         "total": len(partly_read)},
         "stopped_early": int(time_limit) if out_of_time or any(v.startswith("not read: prmap ran out")

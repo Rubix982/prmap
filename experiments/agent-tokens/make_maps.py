@@ -18,6 +18,8 @@ SLUG = "apache/dolphinscheduler"
 PRS = [18845, 18797, 18824, 18799, 18734]
 # The third run's fresh PRs, picked on 2026-12-12 by the same rule with the five above left out.
 FRESH = [18729, 18676, 18658, 18664, 18653]
+# The fourth run's: the next five by the same rule, all ten above left out (2026-12-12).
+FRESH_4 = [18602, 18597, 18584, 18590, 18569]
 
 if __name__ == "__main__":
     scratch = Path(sys.argv[1])
