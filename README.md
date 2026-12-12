@@ -237,7 +237,8 @@ What the boxes and lines mean:
   library's users may add implementations the repo doesn't have, so in a library
   this can be wrong.
 - Hover or select a box: blue lines are its callers (faint blue, their callers),
-  dark lines are what it calls.
+  orange lines are what it calls. A key on the map says so while a method is in
+  focus, and the side panel's "Called by" and "Calls" carry the same colours.
 - On a busy map (more than 30 lines on screen) the lines rest as one per pair
   of cards, as thick as the calls it carries, with the count at its end, and
   calls within a card are not drawn. Point at a method, or select it, and its

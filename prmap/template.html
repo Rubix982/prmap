@@ -19,6 +19,7 @@
   --chg: #8F5D00;   --chg-bg: #F8EBD2;
   --del: #B3342B;   --del-bg: #F9E2DF;
   --focus: #2350D6; --focus-bg: #E3EAFD;
+  --out: #D9480F;   /* what a method calls: orange against the blue of its callers */
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --col: 288px;
@@ -57,6 +58,7 @@
   --chg: #E6A945;   --chg-bg: #3A2D13;
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
+  --out: #FF8A3D;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -90,6 +92,7 @@
   --chg: #E6A945;   --chg-bg: #3A2D13;
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
+  --out: #FF8A3D;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -424,7 +427,7 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .box.sel { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
 .box.in { border-color: var(--focus); box-shadow: 0 0 0 2px var(--focus); }
 .box.in2 { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.box.out { border-color: var(--ink2); box-shadow: 0 0 0 1.5px var(--ink2); }
+.box.out { border-color: var(--out); box-shadow: 0 0 0 1.5px var(--out); }
 .focusing .box:not(.sel):not(.in):not(.in2):not(.out) { opacity: 0.3; }
 .focusing .comp.quiet { opacity: 0.6; }
 .searching .box:not(.match) { opacity: 0.25; }
@@ -435,7 +438,7 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .wire.dead { stroke: var(--del); opacity: 0.85; }
 .focusing .wires.base .wire { opacity: 0.16; }
 .wire.hot-in { stroke: var(--focus); stroke-width: 2.3; opacity: 1; }
-.wire.hot-out { stroke: var(--ink); stroke-width: 2; opacity: 1; }
+.wire.hot-out { stroke: var(--out); stroke-width: 2; opacity: 1; }
 .wire.hot-2 { stroke: var(--focus); stroke-width: 1.5; opacity: 0.4; }
 .wire.dead.hot-in, .wire.dead.hot-out { stroke: var(--del); }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
@@ -462,6 +465,15 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
   font-weight: 650;
 }
 .panel h2 .ct { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.panel h2 .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+.sw.in { background: var(--focus); }
+.sw.out { background: var(--out); }
+.focuskey {
+  position: absolute; right: 16px; top: 12px; z-index: 6; display: flex; gap: 14px; align-items: center;
+  padding: 6px 12px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px;
+  font: 12.5px var(--sans); color: var(--ink2); pointer-events: none;
+}
+.focuskey .sw { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .panel > :first-child { margin-top: 0; }
 .howto { margin: 0; color: var(--ink2); font-size: 14.5px; max-width: 46ch; }
 .back {
@@ -665,12 +677,12 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .box.sel { border-color: var(--focus); box-shadow: none; background: color-mix(in srgb, var(--focus) 13%, transparent); }
 .box.in { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 8%, transparent); }
 .box.in2 { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 4%, transparent); }
-.box.out { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.box.out { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--out) 10%, transparent); }
 .box.match { box-shadow: none; border-color: var(--focus); }
 .wire { stroke-width: 1.4; opacity: 0.6; stroke-linecap: round; }
 .wire.hot-in, .wire.hot-out { stroke-width: 2; }
 .bead { fill: var(--focus); }
-.bead.out { fill: var(--ink); }
+.bead.out { fill: var(--out); }
 .bead.dead { fill: var(--del); }
 .panel { padding: 18px 22px 40px; }
 .panel h2 { font-size: 13px; margin-top: 22px; }
@@ -768,6 +780,7 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
     <section class="components" id="components" hidden aria-label="Components and the calls between them"></section>
     <div class="minimap" id="minimap" hidden title="Click or drag to move around the map"></div>
     <button class="backbtn" id="backbtn" type="button" hidden>← All components</button>
+    <div class="focuskey" id="focuskey" hidden><span><span class="sw in"></span>Called by</span><span><span class="sw out"></span>Calls</span></div>
     <div class="isolated" id="isolated" hidden></div>
     <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
   </div>
@@ -1043,7 +1056,7 @@ const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("clas
 const markerPaths = {};
 function paintMarkers() {
   const css = getComputedStyle(document.documentElement);
-  const colour = { base: "--wire", in: "--focus", out: "--ink", dead: "--del" };
+  const colour = { base: "--wire", in: "--focus", out: "--out", dead: "--del" };
   for (const [id, p] of Object.entries(markerPaths)) p.setAttribute("fill", css.getPropertyValue(colour[id]).trim());
 }
 (function defs() {
@@ -1060,7 +1073,7 @@ function paintMarkers() {
   const css = getComputedStyle(document.documentElement);
   mk("base", css.getPropertyValue("--wire").trim());
   mk("in", css.getPropertyValue("--focus").trim());
-  mk("out", css.getPropertyValue("--ink").trim());
+  mk("out", css.getPropertyValue("--out").trim());
   mk("dead", css.getPropertyValue("--del").trim());
   // Markers live in a zero-size svg so the key samples in the bar can use them too.
   const holder = document.createElementNS(SVGNS, "svg");
@@ -1659,6 +1672,7 @@ function drawFocus() {
   const id = state.hover || state.sel;
   topSvg.replaceChildren();
   board.classList.toggle("focusing", !!id);
+  document.getElementById("focuskey").hidden = !id || state.view !== "map";
   for (const node of boxEl.values()) node.classList.remove("sel", "in", "in2", "out");
   for (const r of compEl.values()) r.classList.remove("quiet");
   if (!id || !geo) return;
@@ -1774,6 +1788,7 @@ function setView(view) {
   state.view = view;
   if (view !== "map") fromComponents = false;
   backBtn.hidden = !(view === "map" && fromComponents);
+  document.getElementById("focuskey").hidden = view !== "map" || !(state.hover || state.sel);
   if (!history.state || history.state.view !== view) {
     const st = history.state && history.state.from === "components" && view === "map" ? history.state : { view };
     history.replaceState(st, "", location.href);
@@ -2189,7 +2204,7 @@ function renderDetail(b) {
   }
   if (b.status === "deleted") {
     // What breaks, right above the removed code.
-    kids.push(el("h2", null, "What breaks", el("span", { class: "ct", text: b.callers.length })));
+    kids.push(el("h2", null, el("span", null, el("span", { class: "sw in", "aria-hidden": "true" }), "What breaks"), el("span", { class: "ct", text: b.callers.length })));
     if (b.callers.length) {
       kids.push(el("p", { class: "more", text: "Each of these lines calls the method this PR removes." }));
       kids.push(...relList(b.callers, "caller"));
@@ -2200,7 +2215,7 @@ function renderDetail(b) {
     const order = (c) => (c.touched ? 0 : 1);
     const code = b.callers.filter(c => !c.test).sort((x, y) => order(x) - order(y));
     const tests = b.callers.filter(c => c.test).sort((x, y) => order(x) - order(y));
-    kids.push(el("h2", null, "Called by", el("span", { class: "ct", text: b.callers.length })));
+    kids.push(el("h2", null, el("span", null, el("span", { class: "sw in", "aria-hidden": "true" }), "Called by"), el("span", { class: "ct", text: b.callers.length })));
     if (code.length) kids.push(...relList(code, "caller"));
     else if (!tests.length) kids.push(el("p", { class: "more", text: b.status === "deleted"
       ? "Nothing in the new code calls it." : "No callers in this repository." }));
@@ -2249,7 +2264,7 @@ function renderDetail(b) {
   }
   const diffAt = kids.length;
   if (b.status !== "deleted") {  // a removed method's own calls are not read from the old code
-    kids.push(el("h2", null, b.status === "context" ? "Calls these changed methods" : "Calls",
+    kids.push(el("h2", null, el("span", null, el("span", { class: "sw out", "aria-hidden": "true" }), b.status === "context" ? "Calls these changed methods" : "Calls"),
                  el("span", { class: "ct", text: callees.length })));
     if (callees.length) kids.push(...relList(callees, "callee"));
     else kids.push(el("p", { class: "more", text: "No calls to code in this repo." }));
