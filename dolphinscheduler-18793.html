@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2i0YZ7XiKsTL8cADAAV06g9ubD8zNHEG8EHfckQ/FeA='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rmpp25QvAHI4bCxsfHeoQ+xpvojTYUoklX+2eWT2z3Y='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#18793 [Fix-18792][Tools] Preserve workflow and task ownership in lineage mig</title>
 <style>
 :root {
@@ -323,6 +323,23 @@ h1 {
   text-align: left;
 }
 .boxes { display: flex; flex-direction: column; gap: 6px; }
+button.file-name { display: flex; align-items: baseline; gap: 2px; width: 100%; border: 0; background: none;
+                   cursor: pointer; direction: ltr; text-align: left; }
+button.file-name .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+button.file-name .fn::before, button.file-name .fn::after { content: "\200E"; }
+button.file-name .chev, button.file-name .fc { flex: none; }
+.file-name .chev, .fold .chev { display: inline-block; width: 1.1em; color: var(--ink3); }
+.file-name .fc { color: var(--ink3); }
+.file.folded .file-name { color: var(--ink); }
+.fold {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center;
+  min-height: 30px; padding: 4px 8px; border: 1px dashed var(--hair); border-radius: 7px;
+  background: none; color: var(--ink2); font: 12.5px var(--sans); text-align: left; cursor: pointer;
+}
+.fold:hover, button.file-name:hover { color: var(--ink); }
+.fold .g { text-align: center; }
+.fold.match, .file-name.match { outline: 2px solid var(--accent, #3b82f6); outline-offset: 1px; }
+.comp.long .box .sg { display: none; }
 
 .box {
   position: relative;
@@ -974,6 +991,11 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
 const board = document.getElementById("board");
 const mapEl = document.getElementById("map");
 const boxEl = new Map(), compEl = new Map(), colEls = [];
+// Folds keep a long card short: a file folds to its name, and in a long card each file's outside callers
+// fold to one row. A folded box keeps its lines, drawn from the row that stands for it.
+const folds = [];          // { row, body, ids, kind: "file" | "callers", label }
+const foldsOf = new Map(); // box id -> the folds it sits in, outermost first
+const LONG_CARD = 15;      // boxes in a card past which callers fold and signatures drop
 const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
 const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires top");
 const markerPaths = {};
@@ -1172,10 +1194,31 @@ function boxNode(b) {
     const region = el("div", { class: "comp" + (c.test ? " tests" : ""), "data-comp": c.id },
       el("div", { class: "comp-name", text: compLabel(c.name) }),
       el("div", { class: "comp-meta", text: parts.join(", ") }));
+    const total = c.files.reduce((n, f) => n + f.boxes.length, 0);
+    const long = total > LONG_CARD;
+    if (long) region.classList.add("long");
     for (const f of c.files) {
-      region.append(el("div", { class: "file", "data-file": f.path },
-        el("span", { class: "file-name", title: f.path, text: f.short }),
-        el("div", { class: "boxes" }, f.boxes.map(id => boxNode(boxes.get(id))))));
+      const inner = f.boxes.filter(id => boxes.get(id).status !== "context");
+      const outer = f.boxes.filter(id => boxes.get(id).status === "context");
+      const list = el("div", { class: "boxes" }, (long && outer.length > 1 ? inner : f.boxes).map(id => boxNode(boxes.get(id))));
+      if (long && outer.length > 1) {
+        const body = el("div", { class: "boxes foldbody", hidden: true }, outer.map(id => boxNode(boxes.get(id))));
+        const row = el("button", { class: "fold callers", type: "button", "aria-expanded": "false" });
+        const fold = { row, body, ids: outer, kind: "callers" };
+        row.addEventListener("click", () => toggleFold(fold));
+        folds.push(fold);
+        outer.forEach(id => foldsOf.set(id, [fold]));
+        list.append(row, body);
+      }
+      // A long card starts as an index: each file folded to its name and what it holds. Small files stay open.
+      const start = long && f.boxes.length > 2;
+      const name = el("button", { class: "file-name", type: "button", title: f.path, "aria-expanded": String(!start) }, f.short);
+      const fold = { row: name, body: list, ids: f.boxes, kind: "file", label: f.short };
+      name.addEventListener("click", () => toggleFold(fold));
+      folds.push(fold);
+      f.boxes.forEach(id => foldsOf.set(id, [fold, ...(foldsOf.get(id) || [])]));
+      list.hidden = start;
+      region.append(el("div", { class: "file" + (start ? " folded" : ""), "data-file": f.path }, name, list));
     }
     compEl.set(c.id, region);
     colEls[c.rank].append(region);
@@ -1183,6 +1226,46 @@ function boxNode(b) {
   board.prepend(base);
   board.append(topSvg);
 })();
+
+function toggleFold(fold, open) {
+  const show = open ?? fold.body.hidden;
+  fold.body.hidden = !show;
+  fold.row.setAttribute("aria-expanded", String(show));
+  fold.row.closest(".file")?.classList.toggle("folded", fold.kind === "file" && !show);
+  labelFolds();
+  route();
+}
+// A fold's row says what it holds, counting only what the filters leave on screen.
+function labelFolds() {
+  for (const f of folds) {
+    const shown = f.ids.filter(id => !boxEl.get(id).hidden);
+    if (f.kind === "callers") {
+      f.row.hidden = shown.length === 0;
+      f.row.replaceChildren(el("span", { class: "g", "aria-hidden": "true", text: "·" }),
+        el("span", { class: "n", text: `${plural(shown.length, "caller")} outside this PR` }),
+        el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }));
+    } else {
+      const changed = shown.filter(id => boxes.get(id).status !== "context").length;
+      const callers = shown.length - changed;
+      const what = [changed ? `${changed} changed` : "", callers ? plural(callers, "caller") : ""].filter(Boolean).join(", ");
+      const parts = [el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }),
+                     el("span", { class: "fn", text: f.label })];
+      if (f.body.hidden && what) parts.push(el("span", { class: "fc", text: "· " + what }));
+      f.row.replaceChildren(...parts);
+    }
+  }
+}
+// Open the folds a box sits in, so it can be seen and selected.
+function unfoldFor(id) {
+  let changed = false;
+  for (const f of foldsOf.get(id) || []) if (f.body.hidden) { toggleFoldQuiet(f); changed = true; }
+  if (changed) { labelFolds(); route(); }
+}
+function toggleFoldQuiet(f) {
+  f.body.hidden = false;
+  f.row.setAttribute("aria-expanded", "true");
+  f.row.closest(".file")?.classList.remove("folded");
+}
 
 // ---------------------------------------------------------------- filters
 // The selected method, its callers (two levels up) and what it calls.
@@ -1227,6 +1310,7 @@ function applyFilters() {
     region.hidden = ![...region.querySelectorAll(".file")].some(f => !f.hidden);
   }
   for (const col of colEls) col.hidden = ![...col.children].some(c => !c.hidden);
+  labelFolds();
   if (state.sel && !isVisible(boxes.get(state.sel))) select(null);
   route();
   if (state.view === "list") renderList();
@@ -1239,6 +1323,7 @@ function applySearch() {
   if (state.view === "list") renderList();
   board.classList.toggle("searching", !!state.query);
   for (const [id, node] of boxEl) node.classList.toggle("match", !!matches(boxes.get(id)));
+  for (const f of folds) f.row.classList.toggle("match", f.body.hidden && f.ids.some(id => matches(boxes.get(id))));
 }
 
 // ---------------------------------------------------------------- wires
@@ -1258,7 +1343,8 @@ function measure() {
   const pos = new Map();
   for (const [id, node] of boxEl) {
     if (node.hidden) continue;
-    const r = rel(node.getBoundingClientRect(), o);
+    const folded = (foldsOf.get(id) || []).find(f => f.body.hidden);
+    const r = rel((folded ? folded.row : node).getBoundingClientRect(), o);
     pos.set(id, { ...r, cy: (r.t + r.b) / 2, col: compOf.get(boxes.get(id).component).rank });
   }
   return { cols, regions, pos, w: board.scrollWidth, h: board.scrollHeight };
@@ -2005,6 +2091,7 @@ function select(id, reveal) {
       document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", "true"));
       applyFilters();
     }
+    unfoldFor(id);
     renderDetail(b);
     history.replaceState(null, "", "#" + id);
     if (reveal) boxEl.get(id).scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
