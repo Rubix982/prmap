@@ -131,9 +131,10 @@ def test_a_change_deep_in_a_service_is_traced_to_its_route(tmp_path):
     assert [e["label"] for e in r["ends"]] == ["POST /orders"]
     steps = r["ends"][0]["steps"]
     assert [(s["name"], s["call_line"]) for s in steps] == [("OrderController.create", 8), ("OrderServiceImpl.place", 4)]
-    # The controller holds an OrderService: which implementation runs is a guess, and the chain says so.
-    assert steps[0]["sure"] is False and steps[0]["via"] == "OrderService.place" and steps[1]["sure"] is True
-    assert r["ends"][0]["sure"] is False
+    # The controller holds an OrderService, whose only implementation is OrderServiceImpl: a sure step,
+    # still labelled with the interface it goes through.
+    assert steps[0]["sure"] is True and steps[0]["via"] == "OrderService.place" and steps[1]["sure"] is True
+    assert r["ends"][0]["sure"] is True
     assert r["tests"] == 1 and r["methods"] == 2 and not r["deeper"]
 
 
@@ -172,10 +173,20 @@ def test_the_demo_traces_a_changed_service_to_its_routes(demo_model):
 def test_text_lists_callers_and_routes_with_every_place_openable(demo_model, tmp_path, capsys):
     text = as_text(demo_model)
     assert "CHANGED OrderService.create_order" in text
-    assert "reached from" in text and "POST /checkout: checkout routes.py:" in text
     assert "is itself an entry point: POST /checkout" in text
     assert "! " in text  # the map's warnings come first
-    assert "Files named above:" in text and "  routes.py = shop/api/routes.py" in text
+    # Each entry point is written once, numbered, with the calls down to every changed method it reaches;
+    # a method names the entry points that reach it by number.
+    assert text.count("POST /checkout: checkout routes.py:27") == 1
+    entry = text[text.index("POST /checkout: checkout"):].split("\n\n")[0]
+    assert "\n  -> OrderService.create_order routes.py:33  [CHANGED]\n    -> find_by_idempotency_key orders.py:9  [NEW]" in entry
+    eid = text[text.index("POST /checkout: checkout") - 3:].split()[0]
+    create = text[text.index("CHANGED OrderService.create_order"):].split("\n\n")[0]
+    assert f"reached from E1, {eid} (" in create  # E1: POST /admin/carts/import
+    # Files are named by their last part; the full paths of only the files named are listed at the end.
+    body, legend = text.split("Files named above:\n")
+    assert "  routes.py = shop/api/routes.py" in legend
+    assert all(f" {line.split(' = ')[0].strip()}:" in body for line in legend.strip().splitlines())
     # A saved map reads back as the same text.
     saved = tmp_path / "map.json"
     saved.write_text(json.dumps(demo_model))

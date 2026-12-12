@@ -578,6 +578,8 @@ class Extractor:
                 d.private, d.crate_only = visibility(self.lang, node)
                 d.modifiers = modifiers_of(self.lang, node)
                 d.marks = marks_of(self.lang, node)
+                d.has_body = node.child_by_field_name("body") is not None or any(
+                    c.type in ("block", "arrow_expression_clause", "statement_block") for c in node.children)
                 d.class_marks = self.class_marks.get(container, []) if container else []
                 d.returns = returns_of(self.lang, node, container, kind)
                 d.ret_text = declared_return(self.lang, node)

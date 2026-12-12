@@ -25,12 +25,30 @@ def test_a_call_through_an_interface_reaches_its_implementations(tmp_path):
             "src/Use.cs": "class Use {\n    void A(IRepo r) { r.Save(1); }\n    void B(Base b) { b.Plain(1); b.Hook(2); }\n}\n"}
     head = dict(base, **{"src/Lib.cs": lib.replace("{ }", "{ Log(); }")})
     m = run(make_repo(tmp_path / "r", base, head))
-    # The interface's method for sure; the implementation it may land in, dashed and labelled.
-    assert _callers(m, "SqlRepo.Save") == [("Use.A", "likely", "IRepo.Save")]
+    # IRepo.Save has no body and one implementation, so the call can only run SqlRepo.Save: sure, labelled.
+    assert _callers(m, "SqlRepo.Save") == [("Use.A", "sure", "IRepo.Save")]
     # C#: only virtual methods dispatch. `new void Plain` hides Base.Plain; it is not called through Base.
     assert _callers(m, "Child.Hook") == [("Use.B", "likely", "Base.Hook")]
     assert _callers(m, "Child.Plain") == []
     assert _callers(m, "Base.Plain") == [("Use.B", "sure", None)]
+
+
+def test_two_implementations_are_a_guess_and_a_test_fake_does_not_count(tmp_path):
+    lib = ("public interface Repo { void save(int x); }\n"
+           "class SqlRepo implements Repo { public void save(int x) { } }\n"
+           "interface Store { void put(int x); }\n"
+           "class DiskStore implements Store { public void put(int x) { } }\n"
+           "class CloudStore implements Store { public void put(int x) { } }\n")
+    base = {"src/main/Lib.java": lib,
+            "src/main/Use.java": "class Use {\n    void a(Repo r) { r.save(1); }\n    void b(Store s) { s.put(1); }\n}\n",
+            "src/test/FakeRepo.java": "class FakeRepo implements Repo { public void save(int x) { } }\n"}
+    head = dict(base, **{"src/main/Lib.java": lib.replace("{ } }", "{ log(); } }")})
+    m = run(make_repo(tmp_path / "r", base, head))
+    # The fake in the tests never runs in production: SqlRepo is still the only implementation.
+    assert _callers(m, "SqlRepo.save") == [("Use.a", "sure", "Repo.save")]
+    # Two implementations: either may run.
+    assert _callers(m, "DiskStore.put") == [("Use.b", "likely", "Store.put")]
+    assert _callers(m, "CloudStore.put") == [("Use.b", "likely", "Store.put")]
 
 
 def test_overrides_in_java_python_typescript_and_rust(tmp_path):
@@ -52,7 +70,7 @@ def test_overrides_in_java_python_typescript_and_rust(tmp_path):
                          "web/s.ts": ts.replace("return x }", "return x + 1 }"),
                          "src/lib.rs": rs.replace("x: u8) {}", "x: u8) { let _ = x; }")})
     m = run(make_repo(tmp_path / "r", base, head))
-    assert _callers(m, "Square.area") == [("Use.total", "likely", "Shape.area")]
+    assert _callers(m, "Square.area") == [("Use.total", "sure", "Shape.area")]  # abstract, one subclass
     assert _callers(m, "Json.handle") == [("Handler.run", "likely", "Handler.handle")]
     db = [b for b in m["boxes"] if b["qual"] == "Db.save"]
     assert sorted((b["lang"], [(c["name"], c["confidence"], c["via"]) for c in b["callers"]]) for b in db) == [
@@ -325,5 +343,5 @@ def test_java_try_resources_enum_constants_and_anonymous_classes(tmp_path):
     assert _callers(m, "Bounded.read") == [("Use.b", "sure", None)]  # declared in try (...)
     assert _callers(m, "Two.take") == [("Use.c", "sure", None)]  # new char[1] is a char[], not a CharBuffer
     # get(char[]) through Src reaches Impl's get(char[]), not its get(CharBuffer): an override has the same types.
-    assert _callers(m, "Impl.get") == [("Use.e", "likely", "Src.get")]
+    assert _callers(m, "Impl.get") == [("Use.e", "sure", "Src.get")]  # Src's only implementation
     assert _callers(m, "Impl.get #2") == []

@@ -58,6 +58,7 @@ class Def:
     modifiers: set = field(default_factory=set)  # static, abstract, virtual, override, ... as written
     ret_text: str | None = None  # the return type exactly as declared, void and Task included
     locals: set = field(default_factory=set)  # every name bound inside it: f() then calls the local, not a def
+    has_body: bool = True  # False for an interface or abstract method declared without code
     marks: list = field(default_factory=list)  # annotations, attributes, decorators as written: @GetMapping("/x")
     class_marks: list = field(default_factory=list)  # the same on its class: @RequestMapping("/api")
 

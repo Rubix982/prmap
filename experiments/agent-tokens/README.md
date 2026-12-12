@@ -63,6 +63,15 @@ used 13% more tokens in all, though 14% less money, because re-reading a cached 
 - **Most tokens are cache reads**: 85% of A's and 87% of B's. They cost a tenth as much as fresh input, which is why
   cost fell more than tokens did.
 
+## Since this test
+
+prmap's text has changed since these runs (2026-12-12). Each entry point is now written once, with the calls
+from it down to every changed method it reaches, instead of a full chain under each method; files are named
+by their last part. A call through an interface with one implementation is now a sure link. On these five
+PRs the text is 35% shorter in all (#18845: 43,191 to 24,553 characters), and the links marked "probably"
+fell from 38 callers and 100 chain steps to 2 callers and none. `maps/` keeps the text the agents were given.
+The test has not been run again with the new text, so whether the agent now saves more is not known.
+
 ## Running it again
 
 ```bash

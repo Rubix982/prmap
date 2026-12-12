@@ -172,8 +172,8 @@ a test (`tests/test_hostile_input.py`).
   class's path; where none is found, the chain ends at a method nothing in the
   repo calls. It walks up to eight steps back, counts tests without following
   them, and prefers a chain of sure links to a shorter one with a guess. A step
-  through an interface is marked "probably", since prmap cannot know which
-  implementation runs.
+  through an interface is marked "probably" when the interface has more than
+  one implementation, since prmap cannot know which one runs.
 - **Select a box** to see who calls it, with the calling line itself
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
@@ -208,7 +208,10 @@ What the boxes and lines mean:
 - Solid line: a call prmap is sure about. Dashed: a probable call. Either the
   receiver's type is unknown (`x.save()`), the call fits two overloads equally,
   or it goes through an interface or base class and may land in this override
-  (the side panel says "through IRepo.Save").
+  (the side panel says "through IRepo.Save"). A call through an interface or
+  abstract method with only one implementation outside the tests is solid: it
+  can only land there. A library's users may add implementations the repo
+  doesn't have, so in a library this can be wrong.
 - Hover or select a box: blue lines are its callers (faint blue, their callers),
   dark lines are what it calls.
 - The chips at the top filter by kind. Tests are hidden at first when there are
@@ -220,15 +223,18 @@ What the boxes and lines mean:
 `prmap 123 --text` prints the map as plain text instead of a page: each changed
 method with its signature (and the old one), every caller as `path:line`
 (marked "probably" where prmap guessed, BREAKS where a call no longer fits),
-and the chains back to the routes and jobs that reach it. An agent such as
-Claude Code can run it itself, or you can paste it into a prompt.
+and, once per route or job, the calls from it down to every changed method it
+reaches. An agent such as Claude Code can run it itself, or you can paste it
+into a prompt.
 
 In a test on five Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet
 5.5) answered "which endpoints reach this change, and what might break?" three
 times with and three times without the text. With it, it found the same
 endpoints and used 12% fewer tokens, 23% less money and 31% fewer turns over
 the 30 runs. On one PR it used 59% fewer tokens. On the largest PR, whose text
-is 43 KB, it used 13% more, because the text is re-read on every turn. The
+was 43 KB, it used 13% more, because the text is re-read on every turn. The
+text has since been made shorter (25 KB for that PR, 35% less over the five),
+which has not yet been measured with the agent. The
 setup, every answer and what the test does not show are in
 [experiments/agent-tokens](experiments/agent-tokens/README.md).
 

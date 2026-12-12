@@ -16,7 +16,8 @@ from .highlight import highlight
 from .imports import Imported, RepoLayout, parse_imports
 from .langs import FAMILY, extract, extract_full, lang_for
 from .model import Def
-from .resolve import _drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty
+from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty,
+                      sole_implementation)
 from .syntax import fit
 from .trace import reach
 from .typer import Typer
@@ -506,11 +507,14 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             direct = {id(t) for t, _ in found}
             # A call to an interface or base method may land in any override: link those too, dashed,
             # so a changed implementation does not look as if nothing calls it.
-            for t, _ in found if not getattr(call, "_super", False) else []:  # super.f() never dispatches
-                for impl in implementations(t, call, idx):
+            for t, tconf in found if not getattr(call, "_super", False) else []:  # super.f() never dispatches
+                impls = implementations(t, call, idx)
+                # An interface method with one implementation outside the tests can only run that one.
+                sole = sole_implementation(t, impls, idx) if tconf == "sure" else None
+                for impl in impls:
                     if id(impl) not in direct:
                         direct.add(id(impl))
-                        links.append((impl, "likely", pretty(t.qual)))
+                        links.append((impl, "sure" if impl is sole else "likely", pretty(t.qual)))
             if call.typed_receiver and call.hint:  # through an interface the repo has no body for (TS, Rust traits)
                 links = [(t, c, v or (pretty(call.hint) if t.container != call.hint
                                        and t.container in idx.descendants(t.family, call.hint) else None))
@@ -536,7 +540,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                     if conf == "sure" and info["confidence"] != "sure":
                         # Show the call that earned "sure", not the first one that was only a guess.
                         info.update(confidence="sure", line=call.line, kind=call.kind, hint=call.hint, call=call,
-                                    via=None)
+                                    via=via)
                     elif via is None and info.get("via"):
                         info.update(confidence=conf, line=call.line, kind=call.kind, hint=call.hint, call=call,
                                     via=None)  # a direct call beats one through an interface

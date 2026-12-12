@@ -458,6 +458,23 @@ def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
     return sorted(_nearest_twins(out, target), key=lambda d: (d.path, d.start))[:MAX_IMPLEMENTATIONS]
 
 
+def sole_implementation(target: Def, impls: list[Def], idx: Index) -> Def | None:
+    """The one place a call to `target` can run, when target has no code of its own (an interface or abstract
+    method) and the repo has exactly one implementation of it outside its tests: OrderService.place and its
+    only OrderServiceImpl.place. Same-named classes elsewhere count too, so no twin is hidden. A library's
+    interface may be implemented by its users, outside the repo; that is not knowable here."""
+    if target.has_body and "abstractmethod" not in target.modifiers:  # Python's abstract methods have a body
+        return None
+    live = [d for d in impls if not is_test_path(d.path)]
+    if len(live) != 1:
+        return None
+    kids = idx.descendants(target.family, target.container)
+    twins = [d for d in idx.by_name.get((target.family, target.name), [])
+             if d.container in kids and d.kind == target.kind and not is_test_path(d.path)
+             and _same_parameters(d, target)]
+    return live[0] if len(twins) == 1 else None
+
+
 def _same_parameters(override: Def, base: Def) -> bool:
     """An override takes the same parameter types as the method it overrides: read(char[]) does not override
     read(CharBuffer). Where either side's types are not written (Python, JavaScript), the count decides."""
