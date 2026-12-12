@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "A",
+ "rep": "1",
+ "turns": 7,
+ "cost": 0.0628927,
+ "wall_s": 26,
+ "input": 16,
+ "cache_write": 12217,
+ "cache_read": 51782,
+ "output": 2714,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 66729,
+ "answer": "The PR changes one method, `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion`. It now reads the target version's task relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion` instead of `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode`. It also skips `taskDefinitionLogMapper.queryByTaskDefinitions` when the relation list yields no task codes. I traced the callers and the downstream calls statically and did not run anything.\n\n**Question 1: endpoints**\n\nThe only caller of the changed method is `WorkflowDefinitionController.switchWorkflowDefinitionVersion` (line 326). The controller is mapped at `projects/{projectCode}/workflow-definition`, and the method has `@GetMapping(\"/{code}/versions/{version}\")`. I found no other callers outside tests. The private helper `getTaskCodeVersionDtos` is called only from this method.\n\n**Question 2: calls that may behave differently**\n\nAll of these sit in the changed method and consume `taskDefinitionLogList`, whose contents or emptiness the PR can change:\n\n- `WorkflowDefinitionServiceImpl.java:1712`: `taskDatasourcePermissionChecker.checkPermission` now checks the target version's tasks, not the currently stored relations' tasks. It receives an empty list when the target version has no relations.\n- `WorkflowDefinitionServiceImpl.java:1713`: `taskSubWorkflowPermissionChecker.checkPermission` has the same change.\n- `WorkflowDefinitionServiceImpl.java:1715`: `processService.switchVersion` is unchanged, but it now runs after checks made on different data. When the target version has no relations, it is still reached (the new test confirms this). Inside it, `switchWorkflowTaskRelationVersion` (`ProcessServiceImpl.java:386`) then batch-inserts an empty list, which I read as returning failure, so the endpoint would throw `SWITCH_WORKFLOW_DEFINITION_VERSION_ERROR`.\n- `WorkflowDefinitionServiceImpl.java:1724`: `saveWorkflowLineage` now receives the target version's task logs. The lineage is rebuilt from them in `generateWorkflowLineageList`, around lines 336-351. It receives an empty list when the target version has no relations.\n\n`WorkflowDefinitionServiceImpl.java:1722` (`schedulerService.offlineSchedulerByWorkflowCode`) does not use the changed data, so I left it out.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1712\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1713\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1715\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1724",
+ "stderr": ""
+}

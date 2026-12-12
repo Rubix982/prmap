@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "B",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0333265,
+ "wall_s": 17,
+ "input": 10,
+ "cache_write": 6567,
+ "cache_read": 14790,
+ "output": 1541,
+ "prompt_chars": 3371,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22908,
+ "answer": "The PR changes one line in `UsersServiceImpl.updateUser(loginUser, userId, userName, \u2026)`. The username format and uniqueness checks now run only when the supplied `userName` differs from the stored one. I checked the call sites with grep and read the code around each one.\n\n- **Endpoint:** the only controller that reaches the changed code is `UsersController.updateUser`, which is `@PostMapping(\"/update\")` under `@RequestMapping(\"/users\")`. It calls the changed method at line 148.\n- **Python gateway:** `PythonGateway.createUser` (line 456) and `PythonGateway.updateUser` (line 469) both call `createUserIfNotExists`. For an existing user that method calls the changed `updateUser` at `UsersServiceImpl.java:993`. These are Py4J gateway methods, not HTTP routes.\n- **Not affected:** `updateUser(User)` at `OidcAuthenticator.java:150` is a different overload, so it is not touched.\n\n**Behaviour changes**\n- **`UsersController.java:148`:** an update that sends the user's current name no longer goes through `CheckUtils.checkUserName` or the duplicate-name lookup. A legacy user whose stored name fails the format check can now be updated. Before, that update was rejected with `REQUEST_PARAMS_NOT_VALID_ERROR`.\n- **`UsersServiceImpl.java:993`:** `createUserIfNotExists` always passes the existing user's own name here, so it now skips both checks. The old duplicate check found the same user and passed, so the only difference is that an invalid legacy name is no longer rejected. The Python gateway callers at `PythonGateway.java:456` and `:469` reach this call, so they inherit that change.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:148\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469",
+ "stderr": ""
+}

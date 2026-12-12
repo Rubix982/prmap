@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "B",
+ "rep": "3",
+ "turns": 5,
+ "cost": 0.0559002,
+ "wall_s": 27,
+ "input": 10,
+ "cache_write": 9809,
+ "cache_read": 32677,
+ "output": 2809,
+ "prompt_chars": 8286,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 45305,
+ "answer": "The PR changes two behaviours: DEPENDENT self-reference remapping in batch copy, and `taskDependentMsg` when `taskCode == 0`. I traced both from the diff and the call sites. I didn't run any tests.\n\n**What changed**\n- **Batch copy:** `copyWorkflowDefinitions` now calls the new `replaceSelfReferencesForDependentTaskParams` for DEPENDENT tasks. It rewrites any dependency item that points at the source workflow and project, so it points at the new copy. Its only caller is `batchCopyWorkflowDefinition` (`WorkflowDefinitionServiceImpl.java:1375`).\n- **`taskDependentMsg` with `taskCode == 0`:** This is the workflow-level check. It now throws `WORKFLOW_DEFINITION_NOT_EXIST` if the workflow doesn't exist. It throws `PROJECT_WORKFLOW_NOT_MATCH` if the workflow isn't in the given project. It queries dependents across all projects (project code 0) instead of only the given one. It also skips lineage rows where the workflow depends on itself.\n- **`taskDependentMsg` with `taskCode != 0`:** Behaviour is the same as before.\n\n**Endpoints**\n- `POST /projects/{projectCode}/workflow-definition/batch-copy` reaches the copy change.\n- `POST /projects/{projectCode}/lineages/tasks/verify-delete` calls `taskDependentMsg` directly (`WorkflowLineageController.java:137`). A request with `taskCode=0` gets the new behaviour.\n- `DELETE /projects/{projectCode}/workflow-definition/{code}` and `POST /projects/{projectCode}/workflow-definition/batch-delete` both reach `taskDependentMsg` with `taskCode=0` through `deleteWorkflowDefinitionByCode`.\n- `PUT /projects/{projectCode}/workflow-definition/{code}` reaches `taskDependentMsg` through `updateDagDefine` and `taskUsedInOtherTaskValid`. That path passes a non-zero task code, so its behaviour is unchanged. It still reaches changed code.\n- I left out `PythonGateway.createOrUpdateWorkflow` (`PythonGateway.java:261`). It also reaches the changed code through `updateWorkflowDefinition`, but it's a py4j gateway method, not an HTTP route.\n\n**At risk**\n- `WorkflowDefinitionServiceImpl.java:948` passes `taskCode=0` for delete and batch-delete. Deleting a workflow now also checks dependents in other projects. Self-dependencies no longer block the delete. It can now throw the not-exist and project-mismatch errors.\n- `WorkflowLineageController.java:137` passes the request's `taskCode` straight through. When a caller sends `0`, the verify-delete endpoint gets the new validation errors and the cross-project, self-excluding result.\n- `WorkflowDefinitionServiceImpl.java:765` is not at risk. It passes the real post-task code, which is non-zero, so it takes the old path.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPUT /projects/{projectCode}/workflow-definition/{code}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137",
+ "stderr": ""
+}

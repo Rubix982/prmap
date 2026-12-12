@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "B",
+ "rep": "2",
+ "turns": 8,
+ "cost": 0.05807690000000001,
+ "wall_s": 23,
+ "input": 16,
+ "cache_write": 12550,
+ "cache_read": 47999,
+ "output": 2187,
+ "prompt_chars": 3399,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 62752,
+ "answer": "The PR changes one method, `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion`, and one controller route reaches it.\n\n**1. Endpoint.** `WorkflowDefinitionController` is mapped to `projects/{projectCode}/workflow-definition`. Its `switchWorkflowDefinitionVersion` method is a `@GetMapping(\"/{code}/versions/{version}\")` and calls the changed service method at line 326. The service interface declares the method at `WorkflowDefinitionService.java:194`, and the controller is its only non-test caller.\n\n**2. What changed.**\n- The method now reads the target version's task relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion(...)` and wraps each one with `new WorkflowTaskRelation(log)`. Before, it read the current relations through `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode`.\n- If the target version has no tasks, it skips `taskDefinitionLogMapper.queryByTaskDefinitions` and uses an empty list.\n- The signature, return type and exceptions are unchanged, so no caller fails to compile.\n\n**3. Code outside the PR's changes.**\n- `ProcessServiceImpl.java:367` (`switchVersion`) is called at `WorkflowDefinitionServiceImpl.java:1715` with the same arguments. `switchWorkflowTaskRelationVersion` at `ProcessServiceImpl.java:393-395` already reads the same log table, so its behavior is unchanged.\n- The `taskDatasourcePermissionChecker.checkPermission` and `taskSubWorkflowPermissionChecker.checkPermission` calls (about lines 1711-1712) and `saveWorkflowLineage` (line 1724) now receive the target version's task list instead of the current one. That is the intended fix. The two permission checkers and `saveWorkflowLineage` can also get an empty list now, which they didn't before.\n- `WorkflowDefinitionServiceTest.java:606` (`testReadOnlyUserCannotSwitchOrReleaseWorkflowDefinition`) is not changed by the PR. It throws at the permission check, before any changed line, so it should be unaffected.\n- `WorkflowDefinitionControllerTest.java:355-356` mocks the service, so it is unaffected.\n\nI found no unchanged call that breaks or behaves differently.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\n(none)",
+ "stderr": ""
+}

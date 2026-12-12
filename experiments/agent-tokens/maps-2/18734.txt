@@ -1,0 +1,26 @@
+PR apache/dolphinscheduler#18734: [Fix-18733][API] Use target task relations when switching versions
+base a46fb18382, head aae540d5dd
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+
+CHANGED WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion  switchWorkflowDefinitionVersion(User loginUser, long projectCode, long code, int version): void  WorkflowDefinitionServiceImpl.java:1671-1729  (+8 -5)
+  <- WorkflowDefinitionController.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:326
+  tests calling it: 5, in WorkflowDefinitionServiceTest.java (5)
+  reached from E1 (1 method on the way, 5 tests not followed)
+  -> now calls WorkflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion WorkflowTaskRelationLogMapper.java:38
+  no longer calls: queryWorkflowTaskRelationsByWorkflowDefinitionCode
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}: WorkflowDefinitionController.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:313
+  -> WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:326  [CHANGED]
+
+TESTS touched: 4
+  WorkflowDefinitionServiceTest.java: changed testSwitchWorkflowDefinitionVersionShouldRejectUnauthorizedDatasource, testSwitchWorkflowDefinitionVersionShouldRejectUnavailableSubWorkflow, testSwitchWorkflowDefinitionVersionShouldOfflineSchedule; new testSwitchWorkflowDefinitionVersionShouldNotQueryAllTasksWhenTargetVersionHasNoRelations
+
+Files named above:
+  WorkflowDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java
+  WorkflowDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java
+  WorkflowDefinitionServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java
+  WorkflowTaskRelationLogMapper.java = dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/mapper/WorkflowTaskRelationLogMapper.java

@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "B",
+ "rep": "3",
+ "turns": 6,
+ "cost": 0.0333433,
+ "wall_s": 19,
+ "input": 14,
+ "cache_write": 4992,
+ "cache_read": 32053,
+ "output": 1763,
+ "prompt_chars": 3399,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 38822,
+ "answer": "The only production caller of the changed method is the controller. `WorkflowDefinitionController.java:326` calls it. The controller test and the service tests also call it, but the service tests were already updated.\n\nThe PR changes only `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion`. The method now reads the target version's relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion`. Before, it called `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode`. It also skips `taskDefinitionLogMapper.queryByTaskDefinitions` when the target version has no task relations. The signature is unchanged, so no call breaks at compile time. I didn't check the `WorkflowTaskRelation` constructor taking a log entity beyond the diff.\n\nThe method behaves differently in two ways:\n- **Relations source:** the relations used for the datasource and sub-workflow permission checks and for the lineage save now come from the target version's relation log. Before, they came from the workflow's relation lookup.\n- **Empty versions:** a target version with no relations now passes an empty list to the two permission checkers and to `saveWorkflowLineage`. Before, this case called `queryByTaskDefinitions` with an empty list.\n\nCall sites outside the changed code:\n- `WorkflowDefinitionController.java:326` is the only production call. Its signature still fits and it only discards the result. The behaviour change above reaches it.\n- `WorkflowDefinitionControllerTest.java:355-356` mocks the service, so it is unaffected.\n- `WorkflowDefinitionServiceTest.java:606` (`testReadOnlyUserCannotSwitchOrReleaseWorkflowDefinition`) throws at the write-permission check, which is before the changed code, so it is unaffected.\n- `WorkflowDefinitionServiceTest.java:1126, 1157, 1185, 1214` are the PR's own updated tests. They stub `workflowTaskRelationLogMapper`.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:326",
+ "stderr": ""
+}

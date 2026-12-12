@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "A",
+ "rep": "1",
+ "turns": 5,
+ "cost": 0.047498799999999994,
+ "wall_s": 18,
+ "input": 10,
+ "cache_write": 11213,
+ "cache_read": 19663,
+ "output": 1748,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 32634,
+ "answer": "The PR makes two changes. `generateToken` now takes no arguments, and tokens are random 128-bit hex strings from `SecureRandom` instead of an MD5 of the user id, expire time and current time. Format and length are unchanged (32 lowercase hex characters). I only grepped the code and did not run anything.\n\n**1. Endpoints.** All three are in `AccessTokenController`, which is mapped at `/access-tokens`.\n- `POST /access-tokens/generate` calls `generateToken()` directly. It no longer accepts `userId` or `expireTime`; Spring ignores any it receives, so a request that still sends them is not rejected.\n- `POST /access-tokens` calls `createToken` (line 91). When `token` is blank, the service now calls `generateToken()` at `AccessTokenServiceImpl.java:124`.\n- `PUT /access-tokens/{id}` calls `updateToken` (line 204). When `token` is blank, the service now calls `generateToken()` at `AccessTokenServiceImpl.java:205`.\n\n**2. At risk.** The only callers of the changed code outside the diff are in the controller. The old `generateToken` signature has no other callers, so nothing else breaks at compile time.\n- `AccessTokenController.java:91` (create) now gets a random token instead of a deterministic MD5 when none is supplied. The format is the same, but the token can no longer be derived from its inputs.\n- `AccessTokenController.java:204` (update) has the same behavior change.\n- The `/access-tokens/generate` contract changed. Any external client that sends `userId` and `expireTime` has them silently ignored. The only in-repo caller is the UI, `dolphinscheduler-ui/src/service/modules/token/index.ts:63`, which the PR updates. The old `@Parameter(hidden = true)` is also gone, so the endpoint may now show up in the OpenAPI docs. I did not check this.\n\nENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:91\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:204\ndolphinscheduler-ui/src/service/modules/token/index.ts:63",
+ "stderr": ""
+}

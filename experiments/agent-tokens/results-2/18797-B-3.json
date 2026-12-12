@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "B",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.03158420000000001,
+ "wall_s": 17,
+ "input": 10,
+ "cache_write": 5922,
+ "cache_read": 25492,
+ "output": 1421,
+ "prompt_chars": 6337,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 32845,
+ "answer": "The PR changes four HTTP endpoints. I found one call outside the changed code that behaves differently, and it only behaves differently in a minor way.\n\n**Endpoints.** All four are in `AccessTokenController`.\n- `POST /access-tokens/generate` is itself changed. It no longer takes `loginUser`, `userId` or `expireTime`, and it now calls `accessTokenService.generateToken()`.\n- `POST /access-tokens` (`createToken`) calls `AccessTokenServiceImpl.createToken`. When the token is blank, that now calls `generateToken()` at line 124.\n- `PUT /access-tokens/{id}` (`updateToken`) calls `AccessTokenServiceImpl.updateToken`. When the token is blank, that now calls `generateToken()` at line 205.\n\nI checked the whole repo for other callers of `AccessTokenService`. The controller is the only one, and only through these routes.\n\n**At risk.**\n- `AccessTokenController.java:104` is the only main-code caller of the removed three-argument `generateToken`. It was updated in this PR, so it compiles.\n- `use-modal.ts:103` is the only UI caller of the changed `generateToken` function, and the PR updated it. The \"generate\" button `onClick={() => getToken()}` at `token-modal.tsx:214` now ignores the selected user and expiry time. The old generator used those only as MD5 input, so nothing functional is lost.\n- `use-modal.ts:22` (`format`) and `use-modal.ts:37` (`userStore`) are still used at lines 127, 133 and 146, so there are no unused-import problems.\n- Any external client of `POST /access-tokens/generate` that still sends `userId` and `expireTime` is unaffected, because extra parameters are ignored. The generated token is still 32 hex characters, but it is now random instead of an MD5 of the inputs. The only caller I found in the repo is the UI.\n\nENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx:214",
+ "stderr": ""
+}

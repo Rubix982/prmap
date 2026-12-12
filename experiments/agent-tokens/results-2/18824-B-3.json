@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "B",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0215393,
+ "wall_s": 14,
+ "input": 8,
+ "cache_write": 3368,
+ "cache_read": 9533,
+ "output": 1215,
+ "prompt_chars": 3371,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14124,
+ "answer": "The PR changes one condition in `UsersServiceImpl.updateUser` (10-argument overload). The username block now runs only when the supplied name is non-empty and differs from the stored one. I read the diff and the call sites, and I did not run any tests.\n\n1. **Endpoint:** `UsersController.updateUser` is mapped with `@PostMapping(\"/update\")`, and the class is rooted at `/users`. It calls the changed method at line 148, so the endpoint is `POST /users/update`. `PythonGateway.createUser` and `PythonGateway.updateUser` also reach the change through `createUserIfNotExists`. They are Py4J gateway methods, not Spring routes, so I left them out of ENDPOINTS.\n\n2. **At risk:**\n   - **`UsersController.java:148`:** a request that sends the user's existing username now skips `CheckUtils.checkUserName` and the duplicate lookup. Before, an unchanged legacy username that failed the format check was rejected with `REQUEST_PARAMS_NOT_VALID_ERROR`. Now it is accepted. This is the intended fix, but it is a behaviour change.\n   - **`UsersServiceImpl.java:993`:** `createUserIfNotExists` calls `updateUser` with the name of a user it has just looked up, so the name is always unchanged. Name validation is now always skipped on this path, and the old format check no longer applies there. `PythonGateway.java:456` and `PythonGateway.java:469` reach this path.\n\n   The other `updateUser(User)` overload, used by `OidcAuthenticator.java:150`, is a different method and is not affected.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:148\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993",
+ "stderr": ""
+}

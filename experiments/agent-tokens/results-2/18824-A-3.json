@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "A",
+ "rep": "3",
+ "turns": 6,
+ "cost": 0.0354282,
+ "wall_s": 19,
+ "input": 14,
+ "cache_write": 5880,
+ "cache_read": 35102,
+ "output": 1719,
+ "prompt_chars": 756,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 42715,
+ "answer": "The PR changes one line, the username condition in `UsersServiceImpl.updateUser(...)`, at about line 357. It also adds tests. The condition used to run whenever `userName` was non-empty. It now runs only when `userName` is non-empty and differs from the stored username. When the username is unchanged, the code now skips `CheckUtils.checkUserName`, the `queryByUserNameAccurately` duplicate lookup and `user.setUserName`.\n\n**Question 1: endpoints.** Only `UsersController.updateUser` (`@PostMapping(\"/update\")` under `@RequestMapping(\"/users\")`) calls the 10-argument `updateUser`. `createUserIfNotExists` reaches the changed code too, but only from `PythonGateway` methods, which are not HTTP endpoints. The one-argument `updateUser(User)` used by `OidcAuthenticator` is a different overload and is unaffected.\n\n**Question 2: calls outside the changed code that behave differently.**\n- `UsersServiceImpl.java:993` is in `createUserIfNotExists`. It calls `updateUser(user, ..., userName, ...)` with a username it just looked up, so the username always equals the stored one. Before the PR it ran the `checkUserName` format check and the duplicate lookup on every call. Now it skips both. This is the intended fix: an existing user whose name fails `checkUserName`, such as an email address, no longer gets an error. It does mean legacy usernames are no longer validated on this path.\n- `PythonGateway.java:456` is `createUser(...)`, which calls `createUserIfNotExists` and so can reach line 993 for an existing user.\n- `PythonGateway.java:469` is `updateUser(...)`, which also calls `createUserIfNotExists`.\n\nI found no other callers of the 10-argument `updateUser` in non-test code.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469",
+ "stderr": ""
+}

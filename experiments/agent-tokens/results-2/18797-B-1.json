@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "B",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.0436427,
+ "wall_s": 18,
+ "input": 10,
+ "cache_write": 10278,
+ "cache_read": 21577,
+ "output": 1577,
+ "prompt_chars": 6337,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 33442,
+ "answer": "Only the three `/access-tokens` endpoints reach the changed code, plus the UI button that calls `/generate`. I read the diff and grepped for other callers of `generateToken` and `/access-tokens/generate`. I didn't run the tests or the UI.\n\n**Endpoints**\n- `POST /access-tokens/generate` is the changed controller method. It now takes no parameters and calls `AccessTokenService.generateToken()`.\n- `POST /access-tokens` reaches `createToken`, which calls the new `generateToken()` when the token is blank.\n- `PUT /access-tokens/{id}` reaches `updateToken`, which also calls the new `generateToken()` when the token is blank.\n\n**At risk**\n- `token-modal.tsx:214` is the \"generate token\" button's `onClick={() => getToken()}`, and `getToken` is defined at `use-modal.ts:101`. Before this PR, `getToken` built `userId` and `expireTime` and sent them to the server. It no longer sends anything. The server ignores the old `userId` and `expireTime` parameters, so old API clients don't break. Spring doesn't reject unknown parameters.\n- `use-modal.ts:127` and `use-modal.ts:146` still call `format(variables.model.expireTime!, \u2026)` on submit. They are unaffected, and `format` and `userStore` are still used there.\n- `AccessTokenServiceTest.java:156` and `AccessTokenServiceTest.java:159` call `generateToken()` with the new signature. The PR already updates them, so they are not a break.\n- `AccessTokenServiceImpl.java:124` and `AccessTokenServiceImpl.java:205` are inside changed methods. They now produce a random 32-character hex token instead of an MD5 of the user ID, expiry time and current time. The format and length are unchanged.\n\nI found no other callers of `generateToken` or `/access-tokens/generate` in the repo.\n\nENDPOINTS\nPOST /access-tokens\nPOST /access-tokens/generate\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx:214",
+ "stderr": ""
+}

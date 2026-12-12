@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "A",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0351591,
+ "wall_s": 18,
+ "input": 10,
+ "cache_write": 6367,
+ "cache_read": 16716,
+ "output": 1755,
+ "prompt_chars": 756,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 24848,
+ "answer": "The PR changes one line, in `UsersServiceImpl.updateUser(User loginUser, Integer userId, String userName, ...)`. That line is the condition at `UsersServiceImpl.java:357`. The username format check, the duplicate-name check and `user.setUserName(...)` now run only when the submitted username differs from the stored one. An unchanged username used to go through `CheckUtils.checkUserName`, so a name such as an email address failed validation. It now skips that check.\n\nI found two callers of this method outside the PR's changes:\n- **`UsersController.updateUser`:** it is the only Spring endpoint that reaches the method. It is mapped by `@RequestMapping(\"/users\")` plus `@PostMapping(\"/update\")`.\n- **`UsersServiceImpl.createUserIfNotExists`:** it calls the method at line 993 when the user already exists. The only callers of `createUserIfNotExists` are the two Python gateway methods, `PythonGateway.createUser` and `PythonGateway.updateUser`. These are reached over py4j, not through a Spring controller, so they are not HTTP endpoints.\n\nThe other `updateUser` overload, `updateUser(User)`, is not changed. `OidcAuthenticator.java:150` calls it, so it is unaffected. I did not run the tests.\n\n**What changes for the at-risk callers**\n- **`UsersController.java:148`:** `POST /users/update` now accepts an unchanged username that fails `checkUserName`, which is the bug being fixed. A changed username is still validated and checked for duplicates.\n- **`UsersServiceImpl.java:993`:** `createUserIfNotExists` looks the user up by name and then passes that same name to `updateUser`. The username check is therefore now always skipped on this path. An existing user whose stored name fails `checkUserName` used to make the Python update throw `REQUEST_PARAMS_NOT_VALID_ERROR`, and now succeeds.\n- **`PythonGateway.java:456` and `PythonGateway.java:469`:** both reach line 993 and so get the same behaviour change as above.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:148\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469",
+ "stderr": ""
+}

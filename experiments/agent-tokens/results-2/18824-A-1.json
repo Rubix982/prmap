@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "A",
+ "rep": "1",
+ "turns": 5,
+ "cost": 0.0437902,
+ "wall_s": 19,
+ "input": 12,
+ "cache_write": 9304,
+ "cache_read": 22862,
+ "output": 1822,
+ "prompt_chars": 756,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 34000,
+ "answer": "The PR changes one condition in `UsersServiceImpl.updateUser(...)`, the 10-argument overload. The username validation block now runs only when the submitted name differs from the stored one. I found two production callers of that overload, and only one of them is an HTTP endpoint. The OIDC path calls a different overload, `updateUser(User)`, so it is not affected.\n\n**1. Endpoints**\n- `POST /users/update` is the only endpoint that reaches the changed code. `UsersController.updateUser` (line 138) is mapped with `@PostMapping(\"/update\")` under `@RequestMapping(\"/users\")`. It calls `usersService.updateUser(...)` at line 148.\n- `createUserIfNotExists` also reaches the change, through `UsersServiceImpl.java:993`. It is not an HTTP endpoint, because only `PythonGateway` calls it.\n\n**2. At risk**\n- `UsersServiceImpl.java:993` is `createUserIfNotExists`, which calls `updateUser(user, user.getId(), userName, ...)`. Here `userName` always equals the stored name, because the user was just looked up by that name. Before the PR, this path re-ran `CheckUtils.checkUserName` and `queryByUserNameAccurately`. It could throw `REQUEST_PARAMS_NOT_VALID_ERROR` for an existing user whose name fails the format check, for example an email-style name. Now that check is skipped, so such an existing user is updated instead of rejected. This is the same bug fix, but the behavior differs.\n- `PythonGateway.java:456` and `PythonGateway.java:469` call `createUserIfNotExists`. These are the Python gateway's `createUser` and `updateUser`. They are affected through line 993 in the same way.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469",
+ "stderr": ""
+}

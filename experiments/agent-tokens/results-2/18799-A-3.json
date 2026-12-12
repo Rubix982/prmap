@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "A",
+ "rep": "3",
+ "turns": 8,
+ "cost": 0.0964464,
+ "wall_s": 35,
+ "input": 18,
+ "cache_write": 19301,
+ "cache_read": 83679,
+ "output": 3979,
+ "prompt_chars": 765,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 106977,
+ "answer": "The PR changes two things: how a workflow copy remaps DEPENDENT self-references, and how `taskDependentMsg` behaves when `taskCode == 0`. I traced callers by reading the code and did not run anything.\n\n**Endpoint reasoning**\n- **Copy:** `POST /batch-copy` calls `batchCopyWorkflowDefinition`, which calls `copyWorkflowDefinitions`. That method now calls the new `replaceSelfReferencesForDependentTaskParams`.\n- **Delete:** the workflow-level delete check calls `taskDependentMsg(..., 0)`, which is the changed branch. `DELETE /{code}` and `POST /batch-delete` reach it. `batch-delete` calls `deleteWorkflowDefinitionByCode` (`WorkflowDefinitionServiceImpl.java:918`), which calls `workflowDefinitionUsedInOtherTaskValid` and then `taskDependentMsg` (`WorkflowDefinitionServiceImpl.java:948`).\n- **Verify-delete:** `POST /tasks/verify-delete` calls `taskDependentMsg` with a caller-supplied `taskCode`. The changed branch only runs when that value is 0.\n- **Update (excluded):** `PUT /{code}` reaches `taskDependentMsg` through `taskUsedInOtherTaskValid` (`WorkflowDefinitionServiceImpl.java:765`). That call passes a real post-task code, so the `taskCode == 0` branch doesn't run and behavior is unchanged. I left it out of ENDPOINTS.\n- **Python gateway (excluded):** `PythonGateway.java:261` calls `updateWorkflowDefinition`, which isn't a Spring endpoint. It's also the update path, so it is unaffected anyway.\n\n**At-risk reasoning**\n- **`WorkflowDefinitionServiceImpl.java:948`:** the delete check calls `taskDependentMsg(..., 0)`. It now looks up dependents across all projects, because `queryProjectCode` becomes `DEFAULT_PROJECT_CODE`. It also skips lineage rows where the workflow depends on itself. A workflow with a self-dependency can now be deleted, and a cross-project dependent now blocks deletion, which it didn't before. It also now throws `WORKFLOW_DEFINITION_NOT_EXIST` or `PROJECT_WORKFLOW_NOT_MATCH` when the workflow is missing or belongs to a different project.\n- **`WorkflowLineageController.java:137`:** `verify-delete` passes the request's `taskCode` straight through. With `taskCode=0` it gets the same new existence check, project-match check, cross-project scope and self-skip.\n- **`WorkflowDefinitionServiceImpl.java:765`** is not at risk: it passes a real post-task code, so it takes the unchanged path.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137",
+ "stderr": ""
+}

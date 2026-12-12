@@ -1,9 +1,9 @@
 """Summarise the runs: tokens, cost, turns and time per PR and arm, and the endpoints each answer names against
 key.json (for each PR, the endpoints that reach changed code, each checked by reading the code).
 
-    python experiments/agent-tokens/grade.py
+    python experiments/agent-tokens/grade.py [results-2]
 """
-import json, re, statistics
+import json, re, statistics, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -22,7 +22,8 @@ def endpoints(answer: str) -> set[str]:
 
 def main():
     key = {k: v for k, v in json.loads((HERE / "key.json").read_text()).items() if not k.startswith("_")}
-    runs = [json.loads(p.read_text()) for p in sorted((HERE / "results").glob("*.json"))]
+    folder = sys.argv[1] if len(sys.argv) > 1 else "results"
+    runs = [json.loads(p.read_text()) for p in sorted((HERE / folder).glob("*.json"))]
     by = {}
     for r in runs:
         by.setdefault((r["pr"], r["arm"]), []).append(r)
@@ -43,7 +44,9 @@ def main():
               + (f"   {found}/{len(truth) * len(rs)} found, {wrong} wrong" if truth else ""))
     for arm, toks in totals.items():
         if toks:
-            print(f"arm {arm}: {len(toks)} runs, {sum(toks):,} tokens in all, median {statistics.median(toks):,.0f}")
+            rs = [r for r in runs if r["arm"] == arm]
+            print(f"arm {arm}: {len(toks)} runs, {sum(toks):,} tokens in all, median {statistics.median(toks):,.0f},"
+                  f" ${sum(r['cost'] for r in rs):.2f}, {sum(r['turns'] for r in rs)} turns, {sum(r['wall_s'] for r in rs)}s")
     print(f"cost of all runs: ${sum(r['cost'] for r in runs):.2f}")
 
 

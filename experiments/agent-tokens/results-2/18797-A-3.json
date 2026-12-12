@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "A",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.0377475,
+ "wall_s": 19,
+ "input": 10,
+ "cache_write": 6662,
+ "cache_read": 25125,
+ "output": 1856,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 33653,
+ "answer": "Two controller calls reach the changed token-generation code from outside the diff, and two other lines are worth a look. Neither question turns up a caller that fails to compile or fails at runtime. I read the diff and grepped the repo for other callers, but I didn't build the project or run the tests.\n\n**What changed:**\n- `AccessTokenService.generateToken(User, int, String)` is now `generateToken()`.\n- Tokens are 16 bytes from a static `SecureRandom`, hex-encoded. That is still 32 lowercase hex characters, the same shape as the old MD5 output.\n- `createToken` and `updateToken` in `AccessTokenServiceImpl` now call `generateToken()` instead of `EncryptionUtils.getMd5(...)` when the supplied token is blank.\n- `POST /access-tokens/generate` no longer takes `loginUser`, `userId` or `expireTime`. The UI no longer sends them.\n\n**Question 1: endpoints**\n- `POST /access-tokens/generate` calls `generateToken()` directly.\n- `POST /access-tokens` calls `AccessTokenServiceImpl.createToken`, which now uses `generateToken()` when no token is supplied.\n- `PUT /access-tokens/{id}` calls `AccessTokenServiceImpl.updateToken`, which now uses `generateToken()` when no token is supplied.\n\nThe other `/access-tokens` endpoints (the two GETs and the DELETE) don't touch the changed code.\n\n**Question 2: calls outside the changed code**\n- `AccessTokenController.java:91` calls `accessTokenService.createToken(...)`. When `token` is blank, the stored token is now random. It used to be derived from `userId + expireTime + currentTimeMillis`. The signature is unchanged, so nothing breaks.\n- `AccessTokenController.java:204` calls `accessTokenService.updateToken(...)`. It has the same behaviour change when `token` is blank.\n- The only other callers of `generateToken` are inside the PR's own files: the controller, the service and its tests, and the UI (`use-modal.ts` and `token/index.ts`). Nothing outside the diff calls the old three-argument signature.\n- `EncryptionUtils.getMd5` is still used by `UsersServiceImpl.java:158`, `:251` and `:375`, for password hashing. Those lines don't call the changed code and aren't affected.\n- External API clients that still send `userId` and `expireTime` to `/generate` are not broken, because Spring ignores the extra parameters. The new `testGenerateTokenWithLegacyParameters` test covers this.\n\nENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:91\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:204",
+ "stderr": ""
+}

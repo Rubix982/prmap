@@ -1,0 +1,73 @@
+PR apache/dolphinscheduler#18799: [Fix-18798][API] Remap DEPENDENT self-references when copying workflows
+base c60c6f9226, head 13746394c3
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+
+CHANGED WorkflowDefinitionServiceImpl.copyWorkflowDefinitions  copyWorkflowDefinitions(User loginUser, long targetProjectCode, List<WorkflowDefinition> sourceWorkflowDefinitions, List<String> failedWorkflowList): List<WorkflowDefinitionCopyVO>  WorkflowDefinitionServiceImpl.java:1418-1523  (+9 -2)
+  <- WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionServiceImpl.java:1375
+  reached from E3 (2 methods on the way, 8 tests not followed)
+  -> now calls TaskTypeUtils.isDependentTask TaskTypeUtils.java:48
+  -> now calls WorkflowDefinitionServiceImpl.replaceSelfReferencesForDependentTaskParams WorkflowDefinitionServiceImpl.java:1613
+
+NEW WorkflowDefinitionServiceImpl.replaceSelfReferencesForDependentTaskParams  replaceSelfReferencesForDependentTaskParams(TaskDefinitionLog taskDefLog, long sourceProjectCode, long sourceWorkflowDefinitionCode, long targetWorkflowDefinitionCode, Map<Long, Long> taskCodeMap): void  WorkflowDefinitionServiceImpl.java:1613-1635  (+23 -0)
+  <- WorkflowDefinitionServiceImpl.copyWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1458  [in this PR]
+  reached from E3 (3 methods on the way, 8 tests not followed)
+
+CHANGED WorkflowLineageServiceImpl.taskDependentMsg  taskDependentMsg(User loginUser, long projectCode, long workflowDefinitionCode, long taskCode): Optional<String>  WorkflowLineageServiceImpl.java:188-261  (+15 -1)
+  <- WorkflowLineageController.verifyTaskCanDelete WorkflowLineageController.java:137
+  <- WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:765
+  <- WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:948
+  tests calling it: 7, in WorkflowTaskLineageServiceTest.java (4), WorkflowDefinitionServiceTest.java (2), WorkflowCopyLineageTest.java
+  reached from E1, E2, E4, E5, E6 (11 methods on the way, 15 tests not followed)
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 DELETE /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:616
+  -> WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:627
+    -> WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:970
+      -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:948  [CHANGED]
+
+E2 POST /projects/{projectCode}/lineages/tasks/verify-delete: WorkflowLineageController.verifyTaskCanDelete WorkflowLineageController.java:122
+  -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowLineageController.java:137  [CHANGED]
+
+E3 POST /projects/{projectCode}/workflow-definition/batch-copy: WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:148
+  -> WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionController.java:162
+    -> WorkflowDefinitionServiceImpl.copyWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1375  [CHANGED]
+      -> WorkflowDefinitionServiceImpl.replaceSelfReferencesForDependentTaskParams WorkflowDefinitionServiceImpl.java:1458  [NEW]
+
+E4 POST /projects/{projectCode}/workflow-definition/batch-delete: WorkflowDefinitionController.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionController.java:639
+  -> WorkflowDefinitionServiceImpl.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionController.java:650
+    -> WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionServiceImpl.java:918
+      -> WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:970
+        -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:948  [CHANGED]
+
+E5 PUT /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.updateWorkflowDefinition WorkflowDefinitionController.java:205
+  -> WorkflowDefinitionServiceImpl.updateWorkflowDefinition WorkflowDefinitionController.java:230
+    -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:742
+      -> WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:845
+        -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:765  [CHANGED]
+
+E6 nothing in the repo calls: PythonGateway.createOrUpdateWorkflow PythonGateway.java:229
+  -> WorkflowDefinitionServiceImpl.updateWorkflowDefinition PythonGateway.java:261
+    -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:742
+      -> WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:845
+        -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:765  [CHANGED]
+
+TESTS touched: 9
+  WorkflowCopyLineageTest.java: new createSourceWorkflow, savedExternalDependencyBlocksDeletingCopy, dependentTask, relation
+  WorkflowDefinitionServiceTest.java: new testBatchCopyWorkflowDefinitionRemapsSelfDependencies, testBatchCopyRejectsMovedWorkflowWithPersistedForeignTaskBeforeSaving
+  WorkflowTaskLineageServiceTest.java: changed testTaskDependentMsgWithEmptyListAfterFilteringOrphanedRecords; new testTaskDependentMsgKeepsSelfLineageForTaskDeletion
+  DependentExecuteTest.java: new testFirstRunWithPreviousDayDependencies
+
+Files named above:
+  DependentExecuteTest.java = dolphinscheduler-master/src/test/java/org/apache/dolphinscheduler/server/master/utils/DependentExecuteTest.java
+  PythonGateway.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java
+  TaskTypeUtils.java = dolphinscheduler-task-plugin/dolphinscheduler-task-api/src/main/java/org/apache/dolphinscheduler/plugin/task/api/utils/TaskTypeUtils.java
+  WorkflowCopyLineageTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowCopyLineageTest.java
+  WorkflowDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java
+  WorkflowDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java
+  WorkflowDefinitionServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java
+  WorkflowLineageController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java
+  WorkflowLineageServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowLineageServiceImpl.java
+  WorkflowTaskLineageServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowTaskLineageServiceTest.java

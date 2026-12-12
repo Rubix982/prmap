@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "A",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.026592400000000002,
+ "wall_s": 17,
+ "input": 10,
+ "cache_write": 2902,
+ "cache_read": 24274,
+ "output": 1689,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 28875,
+ "answer": "The PR replaces the token generator, which was an MD5 of userId, expireTime and the current time, with 16 random bytes from `SecureRandom`, hex-encoded. It also drops the `generateToken` parameters. Three endpoints reach the changed code, and two call sites outside the diff change behaviour.\n\n**Endpoints**\n- `POST /access-tokens/generate` calls the changed `generateToken()` directly. It no longer takes `userId` or `expireTime`, and it no longer takes the `loginUser` attribute. Clients that still send those parameters are ignored, as the new `testGenerateTokenWithLegacyParameters` test checks.\n- `POST /access-tokens` reaches the change through `createToken(...)`. When the `token` argument is blank, `createToken(...)` now calls the new `generateToken()`.\n- `PUT /access-tokens/{id}` reaches it the same way, through `updateToken(...)`. A blank token now gets the new random value.\n\nThe other `/access-tokens` endpoints (`GET /access-tokens`, `GET /access-tokens/user/{userId}`, `DELETE /access-tokens/{id}`) do not touch the changed code.\n\n**At risk**\n- `AccessTokenController.java:91` calls `accessTokenService.createToken(...)`. When no token is supplied, the stored token is now random, not derived from `userId`, `expireTime` and the clock. The token is still a 32-character hex string, so the format is unchanged.\n- `AccessTokenController.java:204` calls `accessTokenService.updateToken(...)` and behaves the same way for a blank token.\n\nI found no other callers of the service's `generateToken` anywhere. I didn't list `ApiExceptionHandlerTest.java:40`, because it only looks up the controller's `createToken` by reflection and that signature is unchanged. The UI's only call is in `use-modal.ts`, which the PR already updated.\n\nENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:91\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:204",
+ "stderr": ""
+}

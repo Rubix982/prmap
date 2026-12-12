@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "B",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.026345800000000003,
+ "wall_s": 15,
+ "input": 10,
+ "cache_write": 4552,
+ "cache_read": 15358,
+ "output": 1341,
+ "prompt_chars": 3371,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 21261,
+ "answer": "The PR changes one condition in `UsersServiceImpl.updateUser`, the 10-argument overload. `UsersServiceImpl.java` now skips the username format check and the duplicate-name lookup when the submitted `userName` equals the stored one. I checked the code by reading it and did not run the tests.\n\n- **Endpoints:** `UsersController.updateUser` is mapped as `@PostMapping(\"/update\")` under `@RequestMapping(\"/users\")`. That gives `POST /users/update`, and it is the only HTTP route to the changed code.\n- **Python gateway:** `PythonGateway.createUser` (line 456) and `PythonGateway.updateUser` (line 469) call `createUserIfNotExists`. That method calls the changed `updateUser` at line 993 when the user already exists. These are gateway methods, not HTTP routes, so they are not endpoints.\n- **Not affected:** `OidcAuthenticator.java:150` calls `updateUser(User)`, a different overload that the PR does not touch.\n\nCallers that can behave differently:\n\n- **`UsersController.java:148`** is the web update call. An unchanged username used to be re-validated with `checkUserName` and a duplicate lookup. It now passes without either check, so a user whose stored name fails today's format rules can be updated. A changed username is still fully checked.\n- **`UsersServiceImpl.java:993`** is the Python gateway path. It always passes the existing user's own name, so it now always skips both checks. An existing user with a legacy or invalid name that used to throw `REQUEST_PARAMS_NOT_VALID_ERROR` now succeeds.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:148\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993",
+ "stderr": ""
+}

@@ -1,9 +1,12 @@
 # Does prmap's text save an AI agent tokens?
 
 Claude Code was given the same review question about a pull request, three times each with and without
-prmap's text in the prompt. With the text, Claude found the same endpoints and spent 12% fewer tokens, 23%
-less money and 31% fewer turns over the 30 runs. The saving depended on the PR: 59% fewer tokens on one,
-none on another, and 13% more on the largest.
+prmap's text in the prompt, on five pull requests. In the first run, the text saved 12% of the tokens over
+the 30 runs. It cost 13% more on the largest PR, whose 43 KB text Claude re-read on every turn. prmap's text
+was then shortened (each entry point written once) and calls through an interface with one implementation
+were made sure links. In a second run of the same 30 jobs, the text saved 49% of the tokens, 37% of the
+money and 41% of the turns, and every PR saved tokens, the largest 51%. In both runs Claude found the same
+endpoints with and without the text.
 
 ## What was run
 
@@ -13,23 +16,24 @@ none on another, and 13% more on the largest.
   service layer. They are #18845, #18797, #18824, #18799 and #18734 (`make_maps.py`).
 - **The question** (`run.py`): which HTTP endpoints reach code the PR changes, and which calls outside the
   PR might break, ending with an ENDPOINTS list and an AT RISK list.
-- **Two arms:** A gets the question only. B gets the question followed by prmap's text for that PR
-  (`maps/<pr>.txt`, 2.6 KB to 43 KB). Everything else is the same.
+- **Two arms:** A gets the question only. B gets the question followed by prmap's text for that PR.
+  Everything else is the same.
 - **The agent:** Claude Code 2.1.341 in bare mode (no CLAUDE.md, memory, plugins or MCP servers), model
   Sonnet 5.5, run headless in a checkout of the PR's head with read-only tools (Read, and git, grep, ls,
   cat, head, tail, sed -n, wc, sort, uniq, cut), each run capped at $3.
-- **Runs:** three per PR and arm, 30 in all. The first pair on #18797 was a pilot with the same setup; its
-  answers were lost with a wiped scratch folder, so its file keeps only the measurements and the two final
-  lists (`results/18797-*-1.json`).
+- **Runs:** three per PR and arm, 30 in each run.
 - **Measured:** tokens, cost, turns and time, as Claude Code reports them in its JSON result.
 - **Graded:** the endpoints each answer names, against `key.json`. The key holds every endpoint prmap or any
-  answer named, each checked by reading the code at the PR's head.
+  answer named, each checked by reading the code at the PR's head; `key.json` says why the three endpoints
+  counted wrong are wrong.
 
-## Results
+## First run: the text as it was (2026-12-10 and 12)
 
-`python grade.py` prints this table from `results/`:
+The text the agents got is in `maps/` (2.7 KB to 43 KB), their answers in `results/`. The first pair on
+#18797 was a pilot with the same setup; its answers were lost with a wiped scratch folder, so its file keeps
+only the measurements and the two final lists.
 
-| PR | Map text | Tokens, A → B | Cost, A → B | Turns, A → B | Endpoints found, A / B | Wrong, A / B |
+| PR | Text | Tokens, A → B | Cost, A → B | Turns, A → B | Endpoints found, A / B | Wrong, A / B |
 |---|---|---|---|---|---|---|
 | #18824 | 2.7 KB | 27,580 → 19,289 (−30%) | $0.036 → $0.023 | 4.3 → 3.7 | 3/3, 3/3 | 0, 0 |
 | #18734 | 3.3 KB | 42,096 → 26,759 (−36%) | $0.044 → $0.035 | 5.7 → 5.0 | 3/3, 3/3 | 0, 0 |
@@ -41,43 +45,67 @@ none on another, and 13% more on the largest.
 Tokens, cost and turns are means over the three runs; endpoints are summed over them. Time went from 575 s
 to 409 s in all.
 
-Both arms answered the endpoint question about equally well. Without the map, Claude missed one endpoint in
-one run of #18799. With it, one run of #18845 named an endpoint that reaches none of the changed code.
+The saving was largest where the plain agent had the most searching to do (#18799: 12 turns down to 6). On
+#18845 the text was about 11,000 tokens, re-read on every turn: B took six fewer turns but used 13% more
+tokens in all. In that text every changed method carried its own chains back to the routes, so a route that
+reached ten changed methods was written ten times.
 
-The token saving was largest where the plain agent had the most searching to do (#18799: 12 turns down to
-6). On the smallest PRs the plain agent answered in four turns anyway, so the map had little to save. On
-#18845 the map is 43 KB, about 11,000 tokens, and it is re-read on every turn. B took six fewer turns but
-used 13% more tokens in all, though 14% less money, because re-reading a cached prompt is cheap.
+## Second run: the shorter text (2026-12-12)
+
+Before this run, prmap's text was changed to write each entry point once, with the calls from it down to
+every changed method it reaches, to name files by their last part, and to group tests by file. A call
+through an interface or abstract method with exactly one implementation outside the tests became a sure
+link. On these five PRs the text became 35% shorter in all, and the links marked "probably" fell from 38
+callers and 100 chain steps to 2 callers and none. Everything else was as in the first run, both arms
+included. The text is in `maps-2/`, the answers in `results-2/`.
+
+| PR | Text | Tokens, A → B | Cost, A → B | Turns, A → B | Endpoints found, A / B | Wrong, A / B |
+|---|---|---|---|---|---|---|
+| #18824 | 2.3 KB | 33,854 → 19,431 (−43%) | $0.038 → $0.027 | 5.0 → 3.7 | 3/3, 3/3 | 0, 0 |
+| #18734 | 2.4 KB | 54,066 → 41,184 (−24%) | $0.052 → $0.039 | 6.0 → 6.0 | 3/3, 3/3 | 0, 0 |
+| #18797 | 5.3 KB | 31,721 → 29,822 (−6%) | $0.037 → $0.034 | 4.7 → 3.7 | 9/9, 9/9 | 0, 0 |
+| #18799 | 7.3 KB | 149,537 → 52,454 (−65%) | $0.119 → $0.057 | 9.7 → 5.0 | 14/15, 14/15 | 0, 0 |
+| #18845 | 25 KB | 469,844 → 231,601 (−51%) | $0.246 → $0.153 | 18.3 → 7.3 | 30/30, 30/30 | 0, 2 |
+| **All 30 runs** | | **2,217,067 → 1,123,474 (−49%)** | **$1.48 → $0.93** | **131 → 77** | **59/60, 59/60** | **0, 2** |
+
+Time went from 553 s to 361 s in all.
+
+Arm A did not change between the runs: 2,165,232 tokens and 130 turns in the first, 2,217,067 and 131 in
+the second. So the larger saving comes from the new text, not from the agent behaving differently that day.
+
+On #18845, where the old text cost tokens, the new one saved half of them, and the agent needed 7 turns
+instead of 18. Every PR saved tokens this time, from 6% on #18797 to 65% on #18799.
+
+The endpoints were found as before. The one route missed on #18799, once in each arm (and once without the
+text in the first run), is `PUT /workflow-definition/{code}`, which prmap's text lists. The agents left it
+out because, by their reading, it passes a value that never reaches the changed lines. The question asked
+which endpoints reach changed code, so it counts as missed. Both wrong endpoints came from one with-text run
+on #18845. That run argued that a database column's meaning had changed, so two lineage reads behave
+differently, but neither reaches code the PR changes.
 
 ## What this does not show
 
 - **One question, the one prmap is built for.** Endpoints reached by a change is exactly what the text
   lists. A general review question would likely show a smaller difference.
-- **One repo, one language, one model, three runs each.** On #18797 one A run used 28k tokens and one B run
-  40k, so a single pair can point either way. The 30 runs give a direction, not a precise size.
-- **The key can only be as complete as what was found.** An endpoint that neither prmap nor any of the 30
+- **One repo, one language, one model, three runs each.** Single runs vary: in the second run #18734's runs
+  with the text ranged from 22,000 to 63,000 tokens. The 30 runs give a direction and a rough size.
+- **The key can only be as complete as what was found.** An endpoint that neither prmap nor any of the 60
   answers named would be missing from it.
-- **prmap missed one endpoint every answer found.** #18845 changes SQL in a MyBatis mapper file
+- **prmap missed one endpoint that every answer found.** #18845 changes SQL in a MyBatis mapper file
   (`WorkflowTaskLineageMapper.xml`), and `GET /lineages/list` reaches that query. prmap reads code in its six
-  languages, not SQL in XML, so its text did not list it. The B agents found it anyway, from the diff.
-- **Most tokens are cache reads**: 85% of A's and 87% of B's. They cost a tenth as much as fresh input, which is why
-  cost fell more than tokens did.
-
-## Since this test
-
-prmap's text has changed since these runs (2026-12-12). Each entry point is now written once, with the calls
-from it down to every changed method it reaches, instead of a full chain under each method; files are named
-by their last part. A call through an interface with one implementation is now a sure link. On these five
-PRs the text is 35% shorter in all (#18845: 43,191 to 24,553 characters), and the links marked "probably"
-fell from 38 callers and 100 chain steps to 2 callers and none. `maps/` keeps the text the agents were given.
-The test has not been run again with the new text, so whether the agent now saves more is not known.
+  languages, not SQL in XML, so its text did not list it. The agents found it from the diff.
+- **Most tokens are cache reads**: 85% of A's and 80% of B's in the second run. They cost a tenth as much as
+  fresh input, so the saving in money is smaller than the saving in tokens.
+- **The second run's design was not fixed in advance the way the first was.** The text was changed because
+  the first run showed where it cost tokens, and then measured on the same five PRs. A fresh set of PRs
+  would show whether the shorter text helps as much on PRs it was not shaped by.
 
 ## Running it again
 
 ```bash
-python experiments/agent-tokens/make_maps.py /some/scratch/dir      # writes maps/<pr>.txt
+python experiments/agent-tokens/make_maps.py /some/scratch/dir maps-2       # writes maps-2/<pr>.txt
 R=~/.cache/prmap/apache/dolphinscheduler
 for n in 18845 18797 18824 18799 18734; do git -C $R worktree add --detach /some/dir/ds-$n refs/prmap/pr-$n/head; done
-python experiments/agent-tokens/run.py /some/dir 18799:A:4 18799:B:4  # bills your ANTHROPIC_API_KEY
-python experiments/agent-tokens/grade.py
+PRMAP_RUN=2 python experiments/agent-tokens/run.py /some/dir 18799:A:4 18799:B:4   # bills your ANTHROPIC_API_KEY
+python experiments/agent-tokens/grade.py results-2
 ```

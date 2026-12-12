@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "A",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.0401655,
+ "wall_s": 21,
+ "input": 12,
+ "cache_write": 5770,
+ "cache_read": 32765,
+ "output": 2244,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 40791,
+ "answer": "The PR changes one method, `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion`, and only one controller method calls it.\n\n**What changed**\n- The method now reads the target version's task relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion`. Before, it read them through `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode`.\n- If the version has no task codes, it no longer calls `taskDefinitionLogMapper.queryByTaskDefinitions` and uses an empty list instead.\n\n**Endpoint**\n- The only caller of the service method is `WorkflowDefinitionController.switchWorkflowDefinitionVersion` (line 326).\n- The controller is mapped at `projects/{projectCode}/workflow-definition`, and the method is `@GetMapping(\"/{code}/versions/{version}\")`.\n- `TaskDefinitionController`'s switchVersion goes to `TaskDefinitionService.switchVersion`, a different method, so it is not affected.\n\n**At risk**\nThe task definition list now comes from the target version's relation log, so it can differ from what the old DAO query returned. Everything below consumes that list or runs after it in the same transactional method.\n- `WorkflowDefinitionServiceImpl.java:1702` calls `getTaskCodeVersionDtos`. It now gets log-derived relations and may get an empty list.\n- `WorkflowDefinitionServiceImpl.java:1712` calls `taskDatasourcePermissionChecker.checkPermission`. It now checks the target version's tasks, and an empty list is now possible.\n- `WorkflowDefinitionServiceImpl.java:1713` calls `taskSubWorkflowPermissionChecker.checkPermission`. It has the same input change as line 1712.\n- `WorkflowDefinitionServiceImpl.java:1715` calls `processService.switchVersion`. The permission checks before it now cover a different task set. When the version has no relations, the code no longer fails earlier and reaches this call.\n- `WorkflowDefinitionServiceImpl.java:1724` calls `saveWorkflowLineage`. It now gets a task list built from the target version's relation log.\n- `WorkflowDefinitionController.java:326` calls the service method. Callers can now get different permission outcomes for the same request, and a version with no relations is handled differently.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:326\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1702\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1712\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1713\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1715\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1724",
+ "stderr": ""
+}

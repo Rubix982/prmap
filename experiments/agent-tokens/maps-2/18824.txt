@@ -1,0 +1,34 @@
+PR apache/dolphinscheduler#18824: [Fix-18823][API] Allow user updates with an unchanged username
+base 28c39ed599, head 557fb144e2
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+
+CHANGED UsersServiceImpl.updateUser #2  updateUser(User loginUser, Integer userId, String userName, String userPassword, String email, Integer tenantId, String phone, String queue, int state, String timeZone): User  UsersServiceImpl.java:326-411  (+1 -1)
+  <- UsersController.updateUser UsersController.java:148
+  <- UsersServiceImpl.createUserIfNotExists UsersServiceImpl.java:993
+  tests calling it: 1, in UsersServiceTest.java
+  reached from E1, E2, E3 (4 methods on the way, 2 tests not followed)
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 POST /users/update: UsersController.updateUser UsersController.java:123
+  -> UsersServiceImpl.updateUser #2 UsersController.java:148  [CHANGED]
+
+E2 nothing in the repo calls: PythonGateway.createUser PythonGateway.java:449
+  -> UsersServiceImpl.createUserIfNotExists PythonGateway.java:456
+    -> UsersServiceImpl.updateUser #2 UsersServiceImpl.java:993  [CHANGED]
+
+E3 nothing in the repo calls: PythonGateway.updateUser PythonGateway.java:467
+  -> UsersServiceImpl.createUserIfNotExists PythonGateway.java:469
+    -> UsersServiceImpl.updateUser #2 UsersServiceImpl.java:993  [CHANGED]
+
+TESTS touched: 3
+  UsersControllerTest.java: new testUpdateTenantWithUnchangedEmailUsername, testUpdateUserRejectsChangedEmailUsername, userUpdateParams
+
+Files named above:
+  PythonGateway.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java
+  UsersController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java
+  UsersControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java
+  UsersServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java
+  UsersServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java

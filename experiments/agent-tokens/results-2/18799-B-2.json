@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "B",
+ "rep": "2",
+ "turns": 6,
+ "cost": 0.0525892,
+ "wall_s": 27,
+ "input": 14,
+ "cache_write": 9537,
+ "cache_read": 54287,
+ "output": 2329,
+ "prompt_chars": 8286,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 66167,
+ "answer": "Two endpoints reach `copyWorkflowDefinitions`, and the rest reach `taskDependentMsg`. I read the diff and grepped for callers; I didn't run any tests.\n\n**Reachability**\n- `copyWorkflowDefinitions` and the new `replaceSelfReferencesForDependentTaskParams` are reached only from `batch-copy`. The only caller is `batchCopyWorkflowDefinition` (`WorkflowDefinitionServiceImpl.java:1375`).\n- `taskDependentMsg` has three callers in main code: `WorkflowLineageController.java:137`, `WorkflowDefinitionServiceImpl.java:765` and `WorkflowDefinitionServiceImpl.java:948`.\n- Line 765 is in `taskUsedInOtherTaskValid`, which is called from `updateDagDefine` (line 845 in the same class). Both `updateWorkflowDefinition` (the PUT endpoint and the Python gateway) reach it.\n- Line 948 is in `workflowDefinitionUsedInOtherTaskValid`, which is called from `deleteWorkflowDefinitionByCode` (line 970). Both the single-delete and batch-delete endpoints reach it.\n\n**Changed behaviour**\n- `taskDependentMsg` now behaves differently when `taskCode == 0`. It looks up the workflow, throws `WORKFLOW_DEFINITION_NOT_EXIST` if it is missing, and throws `PROJECT_WORKFLOW_NOT_MATCH` if it belongs to another project. It also queries dependents across all projects and skips self-lineage entries.\n- Only the caller at line 948 passes `taskCode` 0. Deleting a workflow (single or batch) can therefore now fail with those new errors. It is also now blocked by dependents in other projects, and no longer by its own self-dependency.\n- The callers at line 765 and in the controller pass a real task code, so their behaviour shouldn't change. The controller is the exception if a client sends `taskCode=0`, which would now take the workflow-level path.\n- Batch-delete calls `deleteWorkflowDefinitionByCode` per workflow (line 918), so it picks up the same new failures.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPUT /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:765\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:918",
+ "stderr": ""
+}

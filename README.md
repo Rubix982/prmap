@@ -229,12 +229,11 @@ into a prompt.
 
 In a test on five Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet
 5.5) answered "which endpoints reach this change, and what might break?" three
-times with and three times without the text. With it, it found the same
-endpoints and used 12% fewer tokens, 23% less money and 31% fewer turns over
-the 30 runs. On one PR it used 59% fewer tokens. On the largest PR, whose text
-was 43 KB, it used 13% more, because the text is re-read on every turn. The
-text has since been made shorter (25 KB for that PR, 35% less over the five),
-which has not yet been measured with the agent. The
+times with and three times without the text, 30 runs in all. With the current
+text it found the same endpoints and used 49% fewer tokens, 37% less money and
+41% fewer turns. Every PR saved tokens, from 6% to 65%. An earlier, longer text
+saved only 12%, and cost 13% more on the largest PR, because the text is re-read
+on every turn. That result is why each entry point is now written once. The
 setup, every answer and what the test does not show are in
 [experiments/agent-tokens](experiments/agent-tokens/README.md).
 

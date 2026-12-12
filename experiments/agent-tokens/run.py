@@ -7,15 +7,17 @@ text after it; three runs per PR and arm. Measured from Claude Code's own JSON r
 and time. Graded afterwards, by reading the code: the endpoints each answer names.
 
     python experiments/agent-tokens/run.py CHECKOUTS_DIR 18797:A:2 18797:B:2 ...
+    PRMAP_RUN=2 python experiments/agent-tokens/run.py ...   # second run: text from maps-2, answers to results-2
 
 CHECKOUTS_DIR holds ds-<pr>, a checkout of each PR's head (refs/prmap/pr-<pr>/head) sharing the objects of
 prmap's cached clone, so the PR's base commit is there too.
 """
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RESULTS = HERE / "results"
+SUFFIX = "" if os.environ.get("PRMAP_RUN", "1") == "1" else "-" + os.environ["PRMAP_RUN"]
+MAPS, RESULTS = HERE / f"maps{SUFFIX}", HERE / f"results{SUFFIX}"
 
 QUESTION = """You are reviewing pull request apache/dolphinscheduler#{n}: "{title}".
 The repository is checked out at the PR's head in the current directory. The PR's changes are `git diff {base} HEAD`.
@@ -39,7 +41,7 @@ TOOLS = ["Read", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bas
 
 
 def prompt_for(n: str, arm: str, checkout: Path) -> str:
-    text = (HERE / "maps" / f"{n}.txt").read_text()
+    text = (MAPS / f"{n}.txt").read_text()
     title = text.split("\n", 1)[0].split(": ", 1)[1]
     base = subprocess.run(["git", "merge-base", f"refs/prmap/pr-{n}/base", "HEAD"], cwd=checkout,
                           capture_output=True, text=True, check=True).stdout.strip()

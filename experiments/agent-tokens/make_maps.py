@@ -1,7 +1,7 @@
 """Map the experiment's five PRs with this checkout of prmap: the text each agent in arm B was given goes to
 maps/<pr>.txt; the full analysis goes to the scratch folder given (it carries whole files, so it stays out of git).
 
-    python experiments/agent-tokens/make_maps.py SCRATCH_DIR
+    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR]   # MAPS_DIR: maps (first run), maps-2
 """
 import contextlib, io, json, subprocess, sys, time
 from pathlib import Path
@@ -20,6 +20,8 @@ PRS = [18845, 18797, 18824, 18799, 18734]
 if __name__ == "__main__":
     scratch = Path(sys.argv[1])
     scratch.mkdir(parents=True, exist_ok=True)
+    maps = HERE / (sys.argv[2] if len(sys.argv) > 2 else "maps")
+    maps.mkdir(exist_ok=True)
     for n in PRS:
         repo, base, head = refs(SLUG, n)
         title = json.loads(subprocess.run(["gh", "pr", "view", str(n), "-R", SLUG, "--json", "title"],
@@ -29,5 +31,5 @@ if __name__ == "__main__":
             m = analyze(repo, base, head, {"title": title, "pr": n, "slug": SLUG, "repo_name": SLUG})
         (scratch / f"{n}.json").write_text(json.dumps(m))
         text = as_text(m)
-        (HERE / "maps" / f"{n}.txt").write_text(text)
+        (maps / f"{n}.txt").write_text(text)
         print(f"#{n}: {time.time() - t:.0f}s, text {len(text):,} B", file=sys.stderr)
