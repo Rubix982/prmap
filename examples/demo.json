@@ -8,10 +8,10 @@
   "base_label": "main",
   "head_label": "rate-limit-checkout",
   "repo_name": "demo-shop",
-  "base_sha": "03a3dd2f52de7a9b740d2a3285a0001751881a1d",
-  "head_sha": "acf38c12ec0026915c9a19080675b30d50624c22",
+  "base_sha": "09a0b354ca46e64412b87d291932d1528af6827a",
+  "head_sha": "c288510f2b341807af539eda95bf48743c192ef5",
   "blob_base": null,
-  "generated": "2026-12-10 23:21"
+  "generated": "2026-12-12 21:07"
  },
  "summary": {
   "added": 6,
@@ -521,13 +521,18 @@
    "reach": {
     "ends": [],
     "entry": "POST /checkout",
+    "entry_evidence": [
+     "@app.post(\"/checkout\")"
+    ],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 0,
     "methods": 0,
     "tests": 0,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b1",
@@ -673,17 +678,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/cart/items\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 1,
     "methods": 1,
     "tests": 0,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b2",
@@ -1078,6 +1089,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/admin/carts/import\")"
       ]
      },
      {
@@ -1092,17 +1106,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 2,
     "methods": 2,
     "tests": 2,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b3",
@@ -1310,6 +1330,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/admin/carts/import\")"
       ]
      },
      {
@@ -1332,17 +1355,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 2,
     "methods": 3,
     "tests": 2,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b4",
@@ -1557,6 +1586,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/admin/carts/import\")"
       ]
      },
      {
@@ -1579,17 +1611,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 2,
     "methods": 3,
     "tests": 2,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b5",
@@ -1722,13 +1760,16 @@
    "reach": {
     "ends": [],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 0,
     "methods": 0,
     "tests": 0,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b6",
@@ -1962,17 +2003,21 @@
         "sure": true,
         "via": null
        }
-      ]
+      ],
+      "evidence": []
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 0,
     "methods": 2,
     "tests": 0,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b7",
@@ -2070,6 +2115,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/admin/carts/import\")"
       ]
      },
      {
@@ -2100,6 +2148,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      },
      {
@@ -2122,17 +2173,21 @@
         "sure": true,
         "via": null
        }
-      ]
+      ],
+      "evidence": []
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 2,
     "methods": 6,
     "tests": 2,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b8",
@@ -2276,6 +2331,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/admin/carts/import\")"
       ]
      },
      {
@@ -2298,17 +2356,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 2,
     "methods": 3,
     "tests": 2,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b9",
@@ -2419,17 +2483,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 1,
     "methods": 1,
     "tests": 0,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b10",
@@ -2538,6 +2608,9 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/admin/carts/import\")"
       ]
      },
      {
@@ -2560,17 +2633,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 2,
     "methods": 3,
     "tests": 2,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b11",
@@ -2716,17 +2795,21 @@
         "sure": true,
         "via": null
        }
-      ]
+      ],
+      "evidence": []
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 0,
     "methods": 1,
     "tests": 1,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b12",
@@ -2932,17 +3015,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 1,
     "methods": 1,
     "tests": 1,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b13",
@@ -3110,17 +3199,23 @@
         "sure": true,
         "via": null
        }
+      ],
+      "evidence": [
+       "@app.post(\"/checkout\")"
       ]
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 1,
     "methods": 2,
     "tests": 1,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b14",
@@ -3290,7 +3385,9 @@
    ],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b15",
@@ -3432,7 +3529,9 @@
    ],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b16",
@@ -3559,17 +3658,21 @@
         "sure": true,
         "via": null
        }
-      ]
+      ],
+      "evidence": []
      }
     ],
     "entry": null,
+    "entry_evidence": [],
     "more_entries": 0,
     "more_roots": 0,
     "entries": 0,
     "methods": 1,
     "tests": 0,
     "deeper": false
-   }
+   },
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b17",
@@ -3689,7 +3792,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": true,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b18",
@@ -3719,7 +3824,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b19",
@@ -3749,7 +3856,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b20",
@@ -3779,7 +3888,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b21",
@@ -3809,7 +3920,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b22",
@@ -3839,7 +3952,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   },
   {
    "id": "b23",
@@ -3869,7 +3984,9 @@
    "callees": [],
    "lost_calls": [],
    "base_side": false,
-   "reach": null
+   "reach": null,
+   "was_entry": null,
+   "was_entry_evidence": []
   }
  ],
  "edges": [
@@ -6103,6 +6220,106 @@
    "reason": "not a supported source file"
   }
  ],
+ "other_changes": [
+  {
+   "path": "config/limits.yaml",
+   "parsed": false,
+   "status": "added",
+   "hunks": [
+    {
+     "old": 1,
+     "new": 1,
+     "lines": [
+      "+checkout:",
+      "+  per_minute: 10",
+      "+  burst: 3"
+     ]
+    }
+   ],
+   "more": 0
+  },
+  {
+   "path": "shop/api/routes.py",
+   "parsed": true,
+   "status": "modified",
+   "hunks": [
+    {
+     "old": 3,
+     "new": 3,
+     "lines": [
+      "+from shop.services.limits import RateLimiter"
+     ]
+    },
+    {
+     "old": 4,
+     "new": 5,
+     "lines": [
+      "+LIMITER = RateLimiter(per_minute=10, burst=3)"
+     ]
+    }
+   ],
+   "more": 0
+  },
+  {
+   "path": "shop/services/limits.py",
+   "parsed": true,
+   "status": "added",
+   "hunks": [
+    {
+     "old": 1,
+     "new": 1,
+     "lines": [
+      "+import time",
+      "+class RateLimiter:",
+      "+    \"\"\"Token bucket per client key.\"\"\""
+     ]
+    }
+   ],
+   "more": 0
+  },
+  {
+   "path": "shop/services/orders.py",
+   "parsed": true,
+   "status": "modified",
+   "hunks": [
+    {
+     "old": 2,
+     "new": 2,
+     "lines": [
+      "-from shop.db.queries import find_order",
+      "-from shop.services.pricing import apply_discount, compute_tax",
+      "-from shop.utils.money import round_cents",
+      "+from shop.db.queries import find_order, find_by_idempotency_key",
+      "+from shop.services.pricing import apply_discount, tax_for, round_cents"
+     ]
+    }
+   ],
+   "more": 0
+  },
+  {
+   "path": "shop/utils/money.py",
+   "parsed": true,
+   "status": "modified",
+   "hunks": [
+    {
+     "old": 1,
+     "new": 1,
+     "lines": [
+      "+from shop.services.pricing import round_cents"
+     ]
+    }
+   ],
+   "more": 0
+  }
+ ],
+ "registrations": [],
+ "coverage": {
+  "files": 14,
+  "by_family": {
+   "python": 12,
+   "js": 2
+  }
+ },
  "partly_read": {
   "changed": [],
   "total": 0
