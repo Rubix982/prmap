@@ -20,7 +20,8 @@ project was kept from the top, skipping PRs that touch only tests or CI. In thes
 lines name the method they call (a name check, not a full review), and each number in the drafts below was
 checked against its map. Each page loads nothing from the network.
 
-The maps are in the scratch folder for now; they go on a public page only once you say where.
+Maps 1–5 are public at https://rubix982.github.io/prmap-maps/ (repo `Rubix982/prmap-maps`, published
+2026-12-12 with your go-ahead; commits use your GitHub no-reply address). Maps 6–8 are not published.
 
 | # | PR | Who to write to | What the map shows that the diff doesn't |
 |---|---|---|---|
@@ -38,38 +39,37 @@ the map is of the commit it was made from.
 
 ## Comments to post (edit freely; post as yourself, once, no follow-up if ignored)
 
-Each is a reply on the PR, so it reaches the author and reviewers where they already are. Put the page link
-where it says LINK.
+Each is a reply on the PR, so it reaches the author and reviewers where they already are.
 
 **1. httpx#3927**
 > Hi @mauroasilva, I'm building a small tool that maps a PR's changed methods and what calls them, and ran it
-> on this one since it touches 68 methods: LINK. Among other things it shows that `decode` changed signature on
+> on this one since it touches 68 methods: https://rubix982.github.io/prmap-maps/httpx-3927.html. Among other things it shows that `decode` changed signature on
 > all seven content decoders, and that `Response.read`/`aread` are called from 9 places outside this PR. It's one
 > static page that loads nothing from the network. If it showed you or a reviewer anything the diff didn't, a
 > one-line reply would help me a lot. Ignoring this is completely fine.
 
 **2. jackson-databind#6075**
 > Hi @cowtowncoder @JooHyukKim, I'm building a small tool that maps a PR's changed methods and what calls
-> them: LINK. For this PR it shows that `BeanDeserializer.deserialize`, changed here, is called from 64 places in
+> them: https://rubix982.github.io/prmap-maps/jackson-databind-6075.html. For this PR it shows that `BeanDeserializer.deserialize`, changed here, is called from 64 places in
 > 39 files outside the PR. It's one static page that loads nothing from the network. If it showed you anything
 > the diff didn't, a one-line reply would help me a lot. Ignoring this is completely fine.
 
 **3. axum#4016**
-> Hi @mladedav, I'm building a small tool that maps a PR's changed methods and what calls them: LINK. For this
+> Hi @mladedav, I'm building a small tool that maps a PR's changed methods and what calls them: https://rubix982.github.io/prmap-maps/axum-4016.html. For this
 > PR it shows that `Router.nest`, changed here, is called from 35 places in 7 files, and that `PathRouter.nest`
 > changed its signature. It's one static page that loads nothing from the network. If it showed you anything
 > the diff didn't, a one-line reply would help me a lot. Ignoring this is completely fine.
 
 **4. dolphinscheduler#18793**
 > Hi @ruanwenjun @SbloodyS, I'm building a small tool that maps a PR's changed methods, what calls them, and
-> which API routes they reach: LINK. For this PR it traces `TaskDefinitionLogDaoImpl.queryTaskDefineLogList`,
+> which API routes they reach: https://rubix982.github.io/prmap-maps/dolphinscheduler-18793.html. For this PR it traces `TaskDefinitionLogDaoImpl.queryTaskDefineLogList`,
 > changed here, back to 30 entry points, such as `DELETE /projects/{projectCode}/workflow-definition/{code}`,
 > with the calls down to it. It's one static page
 > that loads nothing from the network. If it showed you anything the diff didn't, a one-line reply would help
 > me a lot. Ignoring this is completely fine.
 
 **5. gson#3206**
-> Hi @Marcono1234, I'm building a small tool that maps a PR's changed methods and what calls them: LINK. For
+> Hi @Marcono1234, I'm building a small tool that maps a PR's changed methods and what calls them: https://rubix982.github.io/prmap-maps/gson-3206.html. For
 > this PR it shows that `Gson.getAdapter`, changed here, is called from 21 places in 13 files outside the PR.
 > It's one static page that loads nothing from the network. If it showed you anything the diff didn't, a
 > one-line reply would help me a lot. Ignoring this is completely fine.
