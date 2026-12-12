@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zvJEa6IA05FPHmufeBnND1mdTQlF3R9x5O70jcwPEB4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/Z7/km3gBzczR+WJkLt/LGeUIywHKUOewASeWYLzC1A='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#6075 Fix #4889: Support single-Map `@JsonAnySetter` methods</title>
 <style>
 :root {
@@ -301,7 +301,8 @@ h1 {
 .col { position: relative; z-index: 1; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
 .wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .wires.base { z-index: 0; }
-.wires.top { z-index: 3; }
+.wires.over { z-index: 3; }  /* not "top": that is the page header's class, and its padding and
+                               display:none (when embedded) landed on this layer */
 
 .comp {
   background: var(--sheet);
@@ -1065,7 +1066,7 @@ const folds = [];          // { row, body, ids, kind: "file" | "callers", label 
 const foldsOf = new Map(); // box id -> the folds it sits in, outermost first
 const LONG_CARD = 15;      // boxes in a card past which callers fold and signatures drop
 const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
-const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires top");
+const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires over");
 const markerPaths = {};
 function paintMarkers() {
   const css = getComputedStyle(document.documentElement);
