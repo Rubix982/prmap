@@ -1,0 +1,31 @@
+{
+ "pr": "18664",
+ "arm": "B",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.0290148,
+ "wall_s": 13,
+ "input": 6,
+ "cache_write": 6178,
+ "cache_read": 3678,
+ "output": 1319,
+ "prompt_chars": 5253,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 11181,
+ "answer": "The only HTTP endpoints affected are the schedule-create and schedule-online routes. I checked the diff and grepped the non-test sources for every caller.\n\n**What changed**\n- `insertSchedule` no longer requires the workflow to be online. It now throws `WORKFLOW_DEFINITION_NOT_EXIST` if the workflow is missing or belongs to another project. This also removes a possible NPE on a missing workflow.\n- `doOnlineScheduler` now also throws `SUB_WORKFLOW_DEFINITION_NOT_RELEASE` if a sub-workflow isn't online.\n\n**Endpoints**\n- `POST /projects/{projectCode}/schedules` calls `insertSchedule` at `SchedulerController.java:120`.\n- `POST /projects/{projectCode}/schedules/{id}/online` reaches `doOnlineScheduler` through `onlineScheduler` (`SchedulerController.java:193`).\n- `PythonGateway.createOrUpdateWorkflow` also reaches the changed code, but it is not an HTTP route.\n- `onlineSchedulerByWorkflowCode` calls `doOnlineScheduler` (line 465), but nothing in the non-test sources calls it, so no endpoint reaches it that way.\n\n**At risk**\n- `SchedulerController.java:120` now accepts an offline workflow when creating a schedule. It used to be rejected.\n- `SchedulerController.java:193` can now fail with a sub-workflow-not-released error when bringing a schedule online.\n- `PythonGateway.java:334` no longer fails on an offline workflow when it creates a schedule.\n- `PythonGateway.java:349` can now fail at online time because of an offline sub-workflow.\n- `SchedulerServiceImpl.java:465` (`onlineSchedulerByWorkflowCode`) can now throw the sub-workflow-not-released error.\n\nThe existing tests that call `insertSchedule` in `SchedulerServiceTest` and `SchedulerControllerTest` could also change behavior. I didn't check them individually.\n\nENDPOINTS\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/online\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:120\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java:465",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff cf4be28b700317cfcfa9caf4360acbd7912b6cf6 HEAD -- '*/main/*'; grep -rn \"onlineScheduler\\|doOnlineScheduler\\|insertSchedule\\|checkSubWorkflowDefinitionValid\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 5163,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

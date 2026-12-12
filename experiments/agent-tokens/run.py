@@ -8,6 +8,7 @@ and time. Graded afterwards, by reading the code: the endpoints each answer name
 
     python experiments/agent-tokens/run.py CHECKOUTS_DIR 18797:A:2 18797:B:2 ...
     PRMAP_RUN=2 python experiments/agent-tokens/run.py ...   # second run: text from maps-2, answers to results-2
+    PRMAP_RUN=3 python experiments/agent-tokens/run.py ...   # third run: fresh PRs, every tool call logged
 
 CHECKOUTS_DIR holds ds-<pr>, a checkout of each PR's head (refs/prmap/pr-<pr>/head) sharing the objects of
 prmap's cached clone, so the PR's base commit is there too.
@@ -52,12 +53,42 @@ def prompt_for(n: str, arm: str, checkout: Path) -> str:
 def run(checkouts: Path, n: str, arm: str, rep: str) -> dict:
     checkout = checkouts / f"ds-{n}"
     prompt = prompt_for(n, arm, checkout)
+    # Runs 1 and 2 kept only Claude Code's final JSON. From run 3 every message is streamed, so each tool call
+    # the agent makes is kept, with the size of what it got back: what it still looked up is what the text lacks.
+    fmt = ["--output-format", "json"] if SUFFIX in ("", "-2") else ["--output-format", "stream-json", "--verbose"]
     cmd = ["claude", "-p", "--bare", "--strict-mcp-config", "--no-session-persistence", "--model", "sonnet",
-           "--max-budget-usd", "3", "--output-format", "json", "--disallowedTools", "Edit", "Write", "NotebookEdit",
+           "--max-budget-usd", "3", *fmt, "--disallowedTools", "Edit", "Write", "NotebookEdit",
            "--allowedTools", *TOOLS, "--", prompt]
     t = time.time()
     proc = subprocess.run(cmd, cwd=checkout, capture_output=True, text=True, timeout=1800)
-    d = json.loads(proc.stdout)
+    tools = []
+    if fmt[1] == "json":
+        d = json.loads(proc.stdout)
+    else:
+        d, sizes = {}, {}
+        for line in proc.stdout.splitlines():
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            body = msg.get("message")
+            content = body.get("content") if isinstance(body, dict) else None  # some messages carry a plain string
+            if msg.get("type") == "assistant" and isinstance(content, list):
+                tools += [{"id": c.get("id"), "name": c.get("name"), "input": c.get("input")}
+                          for c in content if c.get("type") == "tool_use"]
+            elif msg.get("type") == "user" and isinstance(content, list):
+                for c in content:
+                    if c.get("type") == "tool_result":
+                        body = c.get("content")
+                        text = body if isinstance(body, str) else "".join(
+                            x.get("text", "") for x in (body or []) if isinstance(x, dict))
+                        sizes[c.get("tool_use_id")] = (len(text), bool(c.get("is_error")))
+            elif msg.get("type") == "result":
+                d = msg
+        for tc in tools:
+            tc["result_chars"], tc["error"] = sizes.get(tc.pop("id"), (None, None))
     u = d.get("usage", {})
     row = {"pr": n, "arm": arm, "rep": rep, "turns": d.get("num_turns"), "cost": d.get("total_cost_usd"),
            "wall_s": round(time.time() - t), "input": u.get("input_tokens", 0),
@@ -67,7 +98,8 @@ def run(checkouts: Path, n: str, arm: str, rep: str) -> dict:
     row["total_tokens"] = row["input"] + row["cache_write"] + row["cache_read"] + row["output"]
     RESULTS.mkdir(exist_ok=True)
     (RESULTS / f"{n}-{arm}-{rep}.json").write_text(json.dumps({**row, "answer": d.get("result") or "",
-                                                               "stderr": proc.stderr.strip()[:2000]}, indent=1))
+                                                               "tools": tools, "stderr": proc.stderr.strip()[:2000]},
+                                                              indent=1))
     return row
 
 

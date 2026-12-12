@@ -1,0 +1,47 @@
+{
+ "pr": "18658",
+ "arm": "B",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.047136500000000005,
+ "wall_s": 17,
+ "input": 8,
+ "cache_write": 11891,
+ "cache_read": 18730,
+ "output": 1552,
+ "prompt_chars": 10027,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 32181,
+ "answer": "Only one endpoint reaches the changed code, and I found no calls outside the PR's changes that break.\n\n**Endpoint.** `WorkflowDefinitionController` is mapped at `projects/{projectCode}/workflow-definition`, and `queryWorkflowDefinitionListPaging` is its `@GetMapping()`. The chain from there is:\n- Controller (`WorkflowDefinitionController.java:503`) calls `WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListPaging`.\n- The service calls `workflowDefinitionDao.listingWorkflowDefinition` (`WorkflowDefinitionServiceImpl.java:517`).\n- The DAO calls `WorkflowDefinitionMapper.queryDefineListPaging` (`WorkflowDefinitionDaoImpl.java:59`). prmap marked this link \"(probably)\", but the code confirms it.\n- The mapper's SQL is in `WorkflowDefinitionMapper.xml`, which prmap listed as not mapped. Its `queryDefineListPaging` select is the one with the new `order by`.\n\n**Callers.** I grepped all of `src/main` and `src/test` for `queryDefineListPaging`, `listingWorkflowDefinition` and `queryWorkflowDefinitionListPaging`. Every caller is in the chain above or in a test file this PR also changes:\n- `WorkflowDefinitionControllerTest.java:312`, `:316`\n- `WorkflowDefinitionServiceTest.java:339`, `:362`, `:390`\n- `WorkflowDefinitionMapperTest.java:291`\n\n**Behaviour change.** The new `sortField` and `sortOrder` request parameters are optional. With no sort given, the SQL still orders by `update_time desc, id asc`, so the endpoint behaves as before for existing clients. The new `order by` uses a fixed whitelist (`name`, `createTime`, `updateTime`) in MyBatis `<choose>` blocks. An unrecognised field falls back to `update_time desc`, and `id asc` is always appended.\n\n**UI.** The UI changes (`index.tsx`, `use-table.ts`, `types.ts`) are in the PR itself, and I found no other UI callers.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition\n\nAT RISK",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 93cb9a26b70f7fec4bc20232d93a6647708358f8 HEAD -- '*.xml' '*.java' ':!*Test.java' | head -250; grep -rnE \"queryDefineListPaging|listingWorkflowDefinition|queryWorkflowDefinitionListPaging\" --include=*.java --include=*.xml --include=*.ts --include=*.tsx . | grep -v \"/test/\""
+   },
+   "result_chars": 14706,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryDefineListPaging|listingWorkflowDefinition|queryWorkflowDefinitionListPaging\" --include=*.java . | grep \"/test/\"; grep -n \"RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java | head -3"
+   },
+   "result_chars": 1575,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 93cb9a26b7 HEAD --stat | cat"
+   },
+   "result_chars": 866,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

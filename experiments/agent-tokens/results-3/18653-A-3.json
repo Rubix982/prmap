@@ -1,0 +1,87 @@
+{
+ "pr": "18653",
+ "arm": "A",
+ "rep": "3",
+ "turns": 9,
+ "cost": 0.07751450000000001,
+ "wall_s": 34,
+ "input": 20,
+ "cache_write": 13475,
+ "cache_read": 105570,
+ "output": 3323,
+ "prompt_chars": 758,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 122388,
+ "answer": "Nothing else references the removed `Constants.SESSION_TIME_OUT`. Only `SessionServiceImpl.isSessionExpire` changed behavior. Its callers are:\n- `SessionServiceImpl.createSessionIfAbsent` (line 74)\n- `AbstractAuthenticator.getAuthUser` (line 126)\n\n**Endpoints.**\n- `createSessionIfAbsent` is called from `AbstractAuthenticator.authenticate` (line 94), which `POST /login` reaches. It is also called from `LoginController` at line 297 (`GET /redirect/login/oauth2`) and line 361 (`GET /login/oauth2/code/{providerId}`).\n- `getAuthUser` is called from `LoginHandlerInterceptor.preHandle` (line 71). `AppConfiguration` registers that interceptor on `/**/*` for every request without a `token` header.\n- The excluded paths are `/login/**`, `/users/register`, swagger and docs, `/ui/**`, `/error`, `/oauth2-provider`, `/redirect/login/oauth2`, `/cookies`, `/oidc-providers`, `/oauth2/authorization/**` and `/login/oauth2/code/**`. `POST /signOut` is intercepted, for example.\n- So in practice nearly every controller endpoint reaches the changed code through the session check. That is too many to list, so I've named the login-related ones explicitly.\n\n**At risk.**\n- Session expiry is now configurable and defaults to 2h, the same as the old constant of 7200s, so default behavior is unchanged. Deployments that set `api.session-timeout` will see different expiry in the interceptor check and in `createSessionIfAbsent`.\n- A non-positive value fails validation, which should stop startup.\n- `createSessionIfAbsent` has an existing quirk. An expired session is reused and refreshed, and a non-expired one is deleted and recreated. The timeout value now drives that branch too (`SessionServiceImpl.java:74`).\n- `SessionServiceImpl` now needs an `ApiConfig` bean. Any test that builds it without one would hit a null pointer. I found no such test outside the PR's own `SessionServiceTest`, which adds a spy.\n\nENDPOINTS\nPOST /login\nGET /redirect/login/oauth2\nGET /login/oauth2/code/{providerId}\nPOST /signOut\nAll other endpoints behind LoginHandlerInterceptor (`/**/*` minus the excluded paths above) when the request has no `token` header\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:126\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SessionServiceImpl.java:74\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptor.java:71\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:94\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/LoginController.java:297\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/LoginController.java:361",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff e683256a28821398fd00c09ffd840b274ab13bbe HEAD"
+   },
+   "result_chars": 12795,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"SESSION_TIME_OUT\\|isSessionExpire\\|sessionService\\.\\|SessionService\\b\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/test\" | grep -v import; grep -rn \"SESSION_TIME_OUT\" . --include=* -I 2>/dev/null | head"
+   },
+   "result_chars": 8523,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 55,100p service/impl/SessionServiceImpl.java; sed -n 85,140p security/impl/AbstractAuthenticator.java; grep -rn \"authenticate(\\|getAuthUser(\\|\\.getSession(\\|createSessionIfAbsent\" --include=*.java . | grep -v \"^./service/impl/SessionServiceImpl\"; sed -n 60,80p ../../../../../../../../../dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/AbstractControllerTest.java"
+   },
+   "result_chars": 278,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 55,100p service/impl/SessionServiceImpl.java; sed -n 85,140p security/impl/AbstractAuthenticator.java; grep -rn \"authenticate(\\|getAuthUser(\\|\\.getSession(\\|createSessionIfAbsent\" --include=*.java . "
+   },
+   "result_chars": 5807,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"Mapping\\|public \\|createSessionIfAbsent\" controller/LoginController.java; grep -n -B3 -A12 \"addInterceptors\" configuration/ApiConfiguration.java; sed -n 55,100p interceptor/LoginHandlerInterceptor.java; grep -rn \"ApiConfig\\b\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653 -l"
+   },
+   "result_chars": 5909,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n -A25 \"addInterceptors\" configuration/AppConfiguration.java; sed -n 120,162p controller/LoginController.java; sed -n 165,182p controller/LoginController.java"
+   },
+   "result_chars": 4224,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"PATTERN =\" configuration/AppConfiguration.java; sed -n 245,300p controller/LoginController.java | grep -n \"Authenticat\\|authent\"; grep -rn \"AbstractAuthenticator\\|getAuthUser\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653 -l"
+   },
+   "result_chars": 2100,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653; grep -rn \"SessionServiceImpl\\|Constants.SESSION_TIME_OUT\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SessionServiceImpl\"; grep -n \"isSessionExpire\\|Session\" dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptorTest.java | head"
+   },
+   "result_chars": 513,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

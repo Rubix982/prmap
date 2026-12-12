@@ -1,0 +1,55 @@
+{
+ "pr": "18676",
+ "arm": "B",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.060891,
+ "wall_s": 34,
+ "input": 10,
+ "cache_write": 9696,
+ "cache_read": 33710,
+ "output": 3326,
+ "prompt_chars": 7743,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 46742,
+ "answer": "Two things differ from the PR title and from the prmap. The PR doesn't return `TASK_DEFINE_NOT_EXIST`. It adds a new status, `WORKFLOW_DAG_IS_INVALID` (50082), and it changes the existing `TASK_DEFINE_NOT_EXIST` throw in `generateTaskRelationList` (line ~442) to use it. Also, the prmap's list of changed callers is correct, but `updateWorkflowDefinition` has a second call site, `PythonGateway.java:261`, which the map doesn't show.\n\nI confirmed each call site below by grepping the repo (excluding tests) for the changed methods and their callers.\n\n**Question 1: endpoints.** The only callers of the changed code are these controller methods and `PythonGateway`. The controllers map to these paths:\n- Create: `WorkflowDefinitionController.java:133` reaches `generateTaskRelationList`, and through it `transformTask`.\n- Update: `WorkflowDefinitionController.java:254` reaches the same two methods.\n- View tree: `WorkflowDefinitionController.java:535` reaches `genDagGraph`, and through it `transformTask`.\n- Update instance: `WorkflowInstanceController.java:201` reaches `checkWorkflowNodeList`, and through it `transformTask`.\n- View gantt: `WorkflowInstanceController.java:373` reaches `genDagGraph`, and through it `transformTask`.\n\nI did not open the create method's annotation. I took it to be a class-level `@PostMapping` with no extra path, as the prmap shows.\n\n**Question 2: calls outside the changed code that may break or behave differently.**\n- **`ProcessServiceImpl.java:642` (`genDagGraph`)** calls `transformTask`. A relation whose pre-task has no definition now throws the service-module `ServiceException` instead of an NPE. A null `taskType` also now throws it. Nothing in `genDagGraph` or its callers catches it, so it escapes as a different exception type and message.\n- **`WorkflowDefinitionServiceImpl.java:1188` (`viewTree`)** calls `genDagGraph`, so it gets the new exception from the line above. It is not translated into an API `Status`, so it is not mapped to a clean error code.\n- **`WorkflowInstanceServiceImpl.java:702` (`viewGantt`)** calls `genDagGraph` and has the same problem.\n- **`WorkflowInstanceServiceImpl.java:467` (`updateWorkflowInstance`)** calls `checkWorkflowNodeList`, which now catches the service-module `ServiceException` and rethrows it as an API `ServiceException` with `WORKFLOW_DAG_IS_INVALID`. Callers and tests that expected an NPE or another status will see a different one.\n- **`WorkflowDefinitionServiceImpl.java:266` (`createWorkflowDefinition`)** calls `generateTaskRelationList`. A missing pre or post task code now fails early with `WORKFLOW_DAG_IS_INVALID`. The old missing-post-task error was `TASK_DEFINE_NOT_EXIST`, so clients that match on that code will see a different one.\n- **`WorkflowDefinitionServiceImpl.java:666` (`updateWorkflowDefinition`)** calls `generateTaskRelationList` and has the same status change.\n- **`PythonGateway.java:266` (`createWorkflowDefinition`)** reaches the same changed code, so the Python gateway sees the new error type.\n- **`PythonGateway.java:261` (`updateWorkflowDefinition`)** reaches the same changed code, so the Python gateway sees the new error type here too.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition\nPUT /projects/{projectCode}/workflow-definition/{code}\nGET /projects/{projectCode}/workflow-definition/{code}/view-tree\nPUT /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/workflow-instances/{id}/view-gantt\n\nAT RISK\ndolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessServiceImpl.java:642\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java:702\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java:467\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:666\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 79d364cdb1c3f4a7b0fef9cc8aa140128c4befd5 HEAD -- '*.java' ':!*Test.java' | head -200; grep -rn \"genDagGraph\\|transformTask(\\|checkWorkflowNodeList(\\|generateTaskRelationList(\" --include=*.java . | grep -v \"/test/\""
+   },
+   "result_chars": 11931,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -rn \"\\.createWorkflowDefinition(\\|\\.updateWorkflowDefinition(\\|\\.viewTree(\\|\\.viewGantt(\\|\\.updateWorkflowInstance(\" . ; grep -rn \"Mapping\" controller/WorkflowDefinitionController.java | sed -n 1,3p; sed -n 636,700p /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18676/dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessServiceImpl.java"
+   },
+   "result_chars": 4587,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"Mapping\" controller/WorkflowDefinitionController.java controller/WorkflowInstanceController.java | grep -i \"view\\|{code}\\\"\\|{id}\\\"\\|^.*RequestMapping\""
+   },
+   "result_chars": 1421,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"\\.(createWorkflowDefinition|updateWorkflowDefinition|viewTree|viewGantt|updateWorkflowInstance|genDagGraph|transformTask)\\(\" --include=*.java . | grep -v /test/; grep -n \"PostMapping\\|ResponseStatus\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java | head -5"
+   },
+   "result_chars": 1809,
+   "error": false
+  }
+ ],
+ "stderr": "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer."
+}

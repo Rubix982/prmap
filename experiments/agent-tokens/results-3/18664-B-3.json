@@ -1,0 +1,31 @@
+{
+ "pr": "18664",
+ "arm": "B",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0164276,
+ "wall_s": 12,
+ "input": 6,
+ "cache_write": 2500,
+ "cache_read": 7356,
+ "output": 943,
+ "prompt_chars": 5253,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 10805,
+ "answer": "The PR makes two behaviour changes, and I checked them against every non-test caller in the repo.\n\n- **`insertSchedule`:** it now only checks that the workflow exists and belongs to the project. It no longer requires the workflow to be online, so a schedule can be created for an offline workflow. A workflow in a different project now throws `WORKFLOW_DEFINITION_NOT_EXIST`. Before, a missing workflow caused a NullPointerException.\n- **`doOnlineScheduler`:** it now also calls `checkSubWorkflowDefinitionValid` and throws `SUB_WORKFLOW_DEFINITION_NOT_RELEASE` if a sub-workflow is offline. This affects any path that brings a schedule online.\n\n`onlineSchedulerByWorkflowCode` reaches the changed code, but nothing in the repo calls it. It is therefore not listed as at risk.\n\nENDPOINTS\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/online\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:120\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff cf4be28b700317cfcfa9caf4360acbd7912b6cf6 HEAD -- '*/main/*'; grep -rn \"onlineScheduler\\|doOnlineScheduler\\|insertSchedule\\|checkSubWorkflowDefinitionValid\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 5163,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

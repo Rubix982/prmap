@@ -1,5 +1,5 @@
 {
- "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too.",
+ "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one.",
  "18845": [
   "DELETE /projects/{projectCode}/workflow-definition/{code}",
   "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
@@ -29,5 +29,29 @@
  ],
  "18734": [
   "GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}"
+ ],
+ "18729": [
+  "POST /projects/{projectCode}/workflow-definition/batch-copy",
+  "POST /projects/{projectCode}/workflow-definition/batch-move"
+ ],
+ "18676": [
+  "GET /projects/{projectCode}/workflow-definition/{code}/view-tree",
+  "GET /projects/{projectCode}/workflow-instances/{id}/view-gantt",
+  "POST /projects/{projectCode}/workflow-definition",
+  "PUT /projects/{projectCode}/workflow-definition/{code}",
+  "PUT /projects/{projectCode}/workflow-instances/{id}"
+ ],
+ "18658": [
+  "GET /projects/{projectCode}/workflow-definition"
+ ],
+ "18664": [
+  "POST /projects/{projectCode}/schedules",
+  "POST /projects/{projectCode}/schedules/{id}/online"
+ ],
+ "18653": [
+  "GET /login/oauth2/code/{providerId}",
+  "GET /redirect/login/oauth2",
+  "POST /login",
+  "POST /signOut"
  ]
 }

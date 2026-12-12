@@ -1,0 +1,31 @@
+{
+ "pr": "18664",
+ "arm": "B",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.014597599999999999,
+ "wall_s": 16,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 9856,
+ "output": 1360,
+ "prompt_chars": 5253,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 11222,
+ "answer": "Two HTTP endpoints reach the changed code. I read the diff and grepped the non-test code for callers. I did not open the controller to check the route annotations, so the paths below come from the prmap.\n\n- **`insertSchedule`:** It no longer requires the workflow to be online. It now throws `WORKFLOW_DEFINITION_NOT_EXIST` if the workflow is missing or belongs to another project. That also removes the old null-pointer risk on `workflowDefinition.getVersion()`.\n- **`doOnlineScheduler`:** It now also calls `checkSubWorkflowDefinitionValid` and throws `SUB_WORKFLOW_DEFINITION_NOT_RELEASE` if a sub-workflow is offline. This runs when a schedule is brought online.\n- **Not endpoints:** `PythonGateway.createOrUpdateSchedule` is reached through py4j, not HTTP. `onlineSchedulerByWorkflowCode` has no callers outside its own definition and tests.\n\n**AT RISK**\n- `SchedulerController.java:120` calls `insertSchedule`. Creating a schedule for an offline workflow now succeeds. A workflow from another project, or a missing one, now fails with a different error.\n- `SchedulerController.java:193` calls `onlineScheduler`. It can now fail with `SUB_WORKFLOW_DEFINITION_NOT_RELEASE` when a sub-workflow is offline.\n- `PythonGateway.java:334` calls `insertSchedule`. It now accepts an offline workflow and returns a different error for a missing workflow or one in another project.\n- `PythonGateway.java:349` calls `onlineScheduler`. It can now throw the sub-workflow-not-released error.\n- `SchedulerServiceImpl.java:465` is in `onlineSchedulerByWorkflowCode`, which calls `doOnlineScheduler`. It can now throw the sub-workflow error, but I found no callers of it.\n\nENDPOINTS\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/online\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:120\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java:465",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff cf4be28b700317cfcfa9caf4360acbd7912b6cf6 HEAD -- '*/main/*'; grep -rn \"onlineScheduler\\|doOnlineScheduler\\|insertSchedule\\|checkSubWorkflowDefinitionValid\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 5163,
+   "error": false
+  }
+ ],
+ "stderr": "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer."
+}

@@ -1,12 +1,14 @@
 # Does prmap's text save an AI agent tokens?
 
 Claude Code was given the same review question about a pull request, three times each with and without
-prmap's text in the prompt, on five pull requests. In the first run, the text saved 12% of the tokens over
-the 30 runs. It cost 13% more on the largest PR, whose 43 KB text Claude re-read on every turn. prmap's text
-was then shortened (each entry point written once) and calls through an interface with one implementation
-were made sure links. In a second run of the same 30 jobs, the text saved 49% of the tokens, 37% of the
-money and 41% of the turns, and every PR saved tokens, the largest 51%. In both runs Claude found the same
-endpoints with and without the text.
+prmap's text in the prompt. In the first run, the text saved 12% of the tokens over 30 runs, and cost 13%
+more on the largest PR, whose 43 KB text Claude re-read on every turn. prmap's text was then shortened
+(each entry point written once) and calls through an interface with one implementation became sure links.
+On the same five PRs the text then saved 49% of the tokens. Those five PRs had shaped the change, so a third
+run used five fresh PRs picked by the same rule: there the text saved 33% of the tokens, 20% of the money and
+24% of the turns, and saved tokens on four PRs of five. In all three runs Claude found the same endpoints
+with and without the text. The third run also logged every tool call, which shows what the agents still
+had to look up.
 
 ## What was run
 
@@ -83,22 +85,57 @@ which endpoints reach changed code, so it counts as missed. Both wrong endpoints
 on #18845. That run argued that a database column's meaning had changed, so two lineage reads behave
 differently, but neither reaches code the PR changes.
 
+## Third run: five fresh PRs, every tool call logged (2026-12-12)
+
+The five PRs that shaped the shorter text could flatter it, so this run used the next five PRs the same rule
+picks: #18729, #18676, #18658, #18664 and #18653. The text was the second run's (plus one header line saying
+where the full file paths are). Every message was streamed, so each tool call the agent made is kept in
+`results-3/`, with the size of what came back. Text in `maps-3/`. A parsing bug in the runner lost the
+records of two runs, which were billed and run again; the 30 kept runs are complete.
+
+| PR | Text | Tokens, A → B | Cost, A → B | Turns, A → B | Endpoints found, A / B | Wrong, A / B |
+|---|---|---|---|---|---|---|
+| #18664 | 4.2 KB | 30,240 → 11,069 (−63%) | $0.040 → $0.020 | 4.0 → 2.0 | 6/6, 6/6 | 0, 0 |
+| #18676 | 6.7 KB | 121,840 → 64,030 (−47%) | $0.095 → $0.065 | 8.0 → 6.0 | 15/15, 15/15 | 0, 0 |
+| #18653 | 4.7 KB | 107,992 → 74,801 (−31%) | $0.083 → $0.060 | 8.7 → 7.0 | 12/12, 12/12 | 0, 0 |
+| #18729 | 7.9 KB | 88,706 → 68,107 (−23%) | $0.065 → $0.058 | 7.7 → 5.7 | 6/6, 6/6 | 0, 0 |
+| #18658 | 9.0 KB | 31,532 → 37,998 (+21%) | $0.031 → $0.047 | 4.0 → 4.0 | 3/3, 3/3 | 0, 0 |
+| **All 30 runs** | | **1,140,931 → 768,015 (−33%)** | **$0.94 → $0.75** | **97 → 74** | **42/42, 42/42** | **0, 0** |
+
+On PRs that did not shape it, the text saved a third of the tokens rather than half. Every endpoint was found
+in every run, in both arms. #18658 is a small PR the plain agent answered in four turns; the text added
+9 KB without saving a turn, as the smallest PRs did in the first run.
+
+`python tools.py results-3 CHECKOUTS_DIR` sorts the logged calls. With the text, the agents made 59 calls
+and got 289,217 characters back; without it, 82 calls and 507,698 characters. What the agents with the text
+still looked up:
+
+- **The diff.** `git diff` brought back 192,165 of the 289,217 characters, two thirds. The text has no changed
+  lines, so every agent read the diff itself.
+- **Where an interceptor applies.** All three runs on #18653 searched for how `LoginHandlerInterceptor` is
+  registered and which paths it leaves out. The text showed the interceptor reaching the change, as an entry
+  point nothing in the repo calls, but not that Spring runs it before nearly every request.
+- **The route annotations.** Runs on #18676 and #18658 grepped controllers for `@…Mapping` to confirm routes
+  the text had already given.
+- **Callers again.** Runs on #18676 searched the repo for calls to the changed methods that the text had
+  listed. The text does not say which files prmap read, so an agent cannot tell whether its list is complete.
+
 ## What this does not show
 
 - **One question, the one prmap is built for.** Endpoints reached by a change is exactly what the text
   lists. A general review question would likely show a smaller difference.
 - **One repo, one language, one model, three runs each.** Single runs vary: in the second run #18734's runs
   with the text ranged from 22,000 to 63,000 tokens. The 30 runs give a direction and a rough size.
-- **The key can only be as complete as what was found.** An endpoint that neither prmap nor any of the 60
-  answers named would be missing from it.
+- **The key can only be as complete as what was found.** An endpoint that neither prmap nor any of the 90
+  answers named would be missing from it. On #18653 nearly every endpoint reaches the change through the
+  login interceptor; the key holds the one such endpoint the answers named, POST /signOut.
 - **prmap missed one endpoint that every answer found.** #18845 changes SQL in a MyBatis mapper file
   (`WorkflowTaskLineageMapper.xml`), and `GET /lineages/list` reaches that query. prmap reads code in its six
   languages, not SQL in XML, so its text did not list it. The agents found it from the diff.
 - **Most tokens are cache reads**: 85% of A's and 80% of B's in the second run. They cost a tenth as much as
   fresh input, so the saving in money is smaller than the saving in tokens.
-- **The second run's design was not fixed in advance the way the first was.** The text was changed because
-  the first run showed where it cost tokens, and then measured on the same five PRs. A fresh set of PRs
-  would show whether the shorter text helps as much on PRs it was not shaped by.
+- **The second run's text was shaped by the first run on the same PRs.** The third run checks it on five PRs
+  that played no part, and the saving there (33%) is smaller than on the PRs that shaped it (49%).
 
 ## Running it again
 
@@ -108,4 +145,5 @@ R=~/.cache/prmap/apache/dolphinscheduler
 for n in 18845 18797 18824 18799 18734; do git -C $R worktree add --detach /some/dir/ds-$n refs/prmap/pr-$n/head; done
 PRMAP_RUN=2 python experiments/agent-tokens/run.py /some/dir 18799:A:4 18799:B:4   # bills your ANTHROPIC_API_KEY
 python experiments/agent-tokens/grade.py results-2
+# third run: python make_maps.py DIR maps-3 18729 18676 18658 18664 18653, then PRMAP_RUN=3 run.py ..., tools.py
 ```

@@ -1,0 +1,95 @@
+{
+ "pr": "18653",
+ "arm": "A",
+ "rep": "2",
+ "turns": 10,
+ "cost": 0.0936472,
+ "wall_s": 42,
+ "input": 20,
+ "cache_write": 16511,
+ "cache_read": 114797,
+ "output": 4085,
+ "prompt_chars": 758,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 135413,
+ "answer": "The PR replaces the hard-coded 7200-second session timeout with a configurable `api.session-timeout` (default 2h). The check lives in `SessionServiceImpl.isSessionExpire`. I read the code and did not run any tests.\n\n**Changed code that matters at runtime**\n- `SessionServiceImpl.isSessionExpire` now compares against `apiConfig.getSessionTimeout().toMillis()`.\n- `ApiConfig` gains `sessionTimeout` and a check that it is positive. A zero or negative value fails validation at startup.\n- The `Constants.SESSION_TIME_OUT` constant is removed. I found no remaining references to it outside the PR's own changes.\n\n**How the changed code is reached**\n- `isSessionExpire` is called from `AbstractAuthenticator.getAuthUser` (line 126), which `LoginHandlerInterceptor.preHandle` (line 71) calls.\n- That interceptor covers `/**/*`. It skips `/login/**`, `/users/register`, swagger and docs paths, `/ui/**`, `/error`, `/oauth2-provider`, `/redirect/login/oauth2`, `/cookies`, `/oidc-providers`, `/oauth2/authorization/**` and `/login/oauth2/code/**`. It also skips any request carrying a `token` header, because those use access-token auth instead.\n- `isSessionExpire` is also called from `SessionServiceImpl.createSessionIfAbsent` (line 74). That method is called by `AbstractAuthenticator.authenticate` (line 94) and by `LoginController` at lines 297 and 361.\n- `UsersServiceImpl` lines 376 and 448 only call `expireSession`, which the PR doesn't touch, so those endpoints are not affected.\n\n**Endpoints**\n- The three login endpoints reach `createSessionIfAbsent`, and from there `isSessionExpire`.\n- Every other endpoint is reached via `LoginHandlerInterceptor`. That is every controller endpoint that is not in the skip list above and is called with a session cookie or header rather than a `token` header. `POST /signOut` is one of them. I did not list each of these individually.\n- `GET /login/sso` and `GET /oauth2/authorization/{providerId}` don't touch session code, so they are not included.\n\n**At risk**\n- Any session-authenticated request now expires on the configured timeout, so any deployment that sets `session-timeout` will see sessions end earlier or later than the old fixed two hours. This also applies to the one real call site, `LoginHandlerInterceptor.java:71`.\n- Re-login reuses or replaces the existing session row depending on `isSessionExpire` (`SessionServiceImpl.java:74`), so that path follows the new timeout too. The callers are `AbstractAuthenticator.java:94`, `LoginController.java:297` and `LoginController.java:361`.\n- `ApiConfig` now rejects a zero or negative timeout at startup, which would stop a deployment that sets one.\n- `SessionServiceImpl` now needs an `ApiConfig` bean (`@Autowired`). Any test that builds `SessionServiceImpl` without one gets a `NullPointerException` in `isSessionExpire`. The only such test I found is `SessionServiceTest`, and the PR already adds a `@Spy ApiConfig` there.\n\nENDPOINTS\nPOST /login\nGET /redirect/login/oauth2\nGET /login/oauth2/code/{providerId}\nPOST /signOut\nAll other session-authenticated controller endpoints behind LoginHandlerInterceptor (every path except its skip list)\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptor.java:71\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:126\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:94\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/LoginController.java:297\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/LoginController.java:361",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff e683256a28821398fd00c09ffd840b274ab13bbe HEAD"
+   },
+   "result_chars": 12795,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"SESSION_TIME_OUT\\|isSessionExpire\\|sessionService\\.\\|SessionService\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/SessionServiceTest\"; grep -rn \"new ApiConfig\\|ApiConfig\" --include=*.java -l ."
+   },
+   "result_chars": 12153,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 55,100p service/impl/SessionServiceImpl.java; sed -n 85,140p security/impl/AbstractAuthenticator.java; grep -rn \"getAuthUser\\|\\.authenticate(\" . ; grep -n \"Mapping\\|sessionService\\|authenticator\\|Authenticator\" controller/LoginController.java; grep -rn \"validate\\|ApiConfig\" ../../../../../../test/java/org/apache/dolphinscheduler/api/configuration/ApiConfigTest.java | head -20"
+   },
+   "result_chars": 531,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "B=dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 55,100p $B/service/impl/SessionServiceImpl.java; sed -n 85,140p $B/security/impl/AbstractAuthenticator.java; grep -rn \"getAuthUser\\|\\.authenticate(\" $B ; grep -n \"Mapping\\|sessionService\\|authenticator\\|Authenticator\" $B/controller/LoginController.java"
+   },
+   "result_chars": 62,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cat dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/configuration/ApiConfigTest.java | sed -n 18,80p"
+   },
+   "result_chars": 1297,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 55,100p service/impl/SessionServiceImpl.java; sed -n 85,140p security/impl/AbstractAuthenticator.java; grep -rn \"getAuthUser\\|\\.authenticate(\" . ; grep -n \"Mapping\\|sessionService\\|authenticator\\|Authenticator\" controller/LoginController.java"
+   },
+   "result_chars": 6242,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"Interceptor\\|Path\" -A8 configuration/AppConfiguration.java | sed -n 1,80p; sed -n 55,100p interceptor/LoginHandlerInterceptor.java; sed -n 120,162p controller/LoginController.java; sed -n 250,300p controller/LoginController.java; grep -n \"Mapping\" controller/LoginController.java | sed -n 1,3p; grep -rn \"OidcAuthenticator\\|sessionService\" security/impl/oidc/OidcAuthenticator.java | head"
+   },
+   "result_chars": 10102,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"PATTERN =\" -A2 configuration/AppConfiguration.java; grep -rn \"ApiConfig\\|apiConfig\" security/impl/oidc/OidcAuthenticator.java | head -5; grep -rln \"Constants.SESSION_TIME_OUT\\|SESSION_TIME_OUT\" /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653 2>/dev/null | head; grep -n \"sessionService\\|SessionService\" ../../../../../../../../dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java; sed -n 365,380p service/impl/UsersServiceImpl.java; sed -n 440,450p service/impl/UsersServiceImpl.java"
+   },
+   "result_chars": 2340,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"getAuthUser\\|createSessionIfAbsent\\|isSessionExpire\" interceptor/LoginHandlerInterceptor.java security/impl/AbstractAuthenticator.java controller/LoginController.java service/impl/SessionServiceImpl.java"
+   },
+   "result_chars": 1014,
+   "error": false
+  }
+ ],
+ "stderr": "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer."
+}

@@ -1,0 +1,47 @@
+{
+ "pr": "18664",
+ "arm": "A",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.032258499999999996,
+ "wall_s": 21,
+ "input": 10,
+ "cache_write": 4387,
+ "cache_read": 22510,
+ "output": 1902,
+ "prompt_chars": 808,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 28809,
+ "answer": "The PR changes `insertSchedule` and `doOnlineScheduler` in `SchedulerServiceImpl`. I traced their callers by grep and read the code. I did not run any tests.\n\n**What changed**\n- **`insertSchedule`:** it no longer calls `executorService.checkWorkflowDefinitionValid`, so an offline workflow can now get a schedule.\n  - It now throws `WORKFLOW_DEFINITION_NOT_EXIST` if the workflow is missing or belongs to another project. Before, a missing workflow caused a NullPointerException on `workflowDefinition.getVersion()`.\n- **`doOnlineScheduler`:** it now also calls `executorService.checkSubWorkflowDefinitionValid` and throws `SUB_WORKFLOW_DEFINITION_NOT_RELEASE` if a sub-workflow is offline.\n  - `doOnlineScheduler` is reached from `onlineScheduler` and from `onlineSchedulerByWorkflowCode`.\n  - Nothing in main code calls `onlineSchedulerByWorkflowCode`, so it adds no endpoint.\n\n**Endpoints**\n- `SchedulerController` is mapped at `/projects/{projectCode}/schedules`.\n- `POST /projects/{projectCode}/schedules` (line 105) calls `insertSchedule` at line 120.\n- `POST /projects/{projectCode}/schedules/{id}/online` (line 187) calls `onlineScheduler` at line 193, which reaches `doOnlineScheduler`.\n\n**At risk**\n- **`SchedulerController.java:120`:** the create-schedule endpoint now accepts offline workflows, where before it rejected them. A missing workflow or one from another project now returns `WORKFLOW_DEFINITION_NOT_EXIST` instead of a NullPointerException.\n- **`SchedulerController.java:193`:** the online-schedule endpoint can now fail with `SUB_WORKFLOW_DEFINITION_NOT_RELEASE`.\n- **`PythonGateway.java:334`:** `insertSchedule` in `createOrUpdateSchedule` previously relied on the workflow being online. `onlineWorkflowDefinition` is called just before it. The new project and existence checks apply here too.\n- **`PythonGateway.java:349`:** `onlineScheduler` here can now throw the sub-workflow error. The workflow is put online on the line before, but that call may not fully validate sub-workflows.\n\nENDPOINTS\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/online\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:120\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff cf4be28b700317cfcfa9caf4360acbd7912b6cf6 HEAD"
+   },
+   "result_chars": 9560,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"insertSchedule\\(|onlineScheduler\\(|\\.onlineScheduler|checkSubWorkflowDefinitionValid\" --include=*.java . | grep -v \"/test/\"; sed -n 100,135p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java; sed -n 440,500p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java"
+   },
+   "result_chars": 6835,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -rn \"onlineSchedulerByWorkflowCode\" /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18664 --include=*.java | grep -v /test/; grep -n \"Mapping\" controller/SchedulerController.java; sed -n 320,355p python/PythonGateway.java"
+   },
+   "result_chars": 3203,
+   "error": false
+  }
+ ],
+ "stderr": "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer."
+}

@@ -1,0 +1,87 @@
+{
+ "pr": "18676",
+ "arm": "B",
+ "rep": "3",
+ "turns": 9,
+ "cost": 0.0800579,
+ "wall_s": 41,
+ "input": 18,
+ "cache_write": 13968,
+ "cache_read": 84219,
+ "output": 3668,
+ "prompt_chars": 7743,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 101873,
+ "answer": "Two things matter here. The list of endpoints is complete and matches the prmap. Several callers now get a different exception than before.\n\n**1. Endpoints**\n- The prmap's entry points hold up against the controllers.\n- `PythonGateway` is not an HTTP route. It also calls `updateWorkflowDefinition` at `PythonGateway.java:261`, which the prmap doesn't list.\n- `genDagGraph` has only two callers, `viewTree` and `viewGantt`. Nothing else in the repo calls `transformTask`, `checkWorkflowNodeList` or `generateTaskRelationList` outside tests.\n\n**2. Callers that may behave differently**\n- **`ProcessServiceImpl.java:642`** (`genDagGraph` \u2192 `transformTask`) is the biggest risk. It passes an empty `taskDefinitionLogs` list.\n  - A relation whose pre-task is missing now throws the service-module `ServiceException`, where it used to throw an NPE.\n  - A null `taskType` now throws it too.\n  - This is not the API module's `ServiceException`, and the PR adds no pre-check on this path, so `view-tree` and `view-gantt` get the new exception.\n  - I did not read the imports in `ApiExceptionHandler`, so I'm assuming its handler is for the API exception, not the service one. If it is, the service exception won't get the nice error mapping.\n  - The two callers are `WorkflowDefinitionServiceImpl.java:1188` (`viewTree`) and `WorkflowInstanceServiceImpl.java:702` (`viewGantt`).\n- **`WorkflowInstanceServiceImpl.java:467`** (`checkWorkflowNodeList`, from `PUT /workflow-instances/{id}`) now reports `WORKFLOW_DAG_IS_INVALID` for a missing pre-task. It used to throw an NPE.\n- **`WorkflowDefinitionServiceImpl.java:266` and `:666`** (`generateTaskRelationList`, from create and update) now throw `WORKFLOW_DAG_IS_INVALID`. The PR also changes the existing missing-code error from `TASK_DEFINE_NOT_EXIST` to `WORKFLOW_DAG_IS_INVALID`, which contradicts the PR title.\n  - A null `taskType` still throws the unwrapped service `ServiceException` here, because `generateTaskRelationList` doesn't catch it.\n- **`PythonGateway.java:261` and `:266`** (update and create) now see the new error codes for the same reasons.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition\nPUT /projects/{projectCode}/workflow-definition/{code}\nGET /projects/{projectCode}/workflow-definition/{code}/view-tree\nPUT /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/workflow-instances/{id}/view-gantt\n\nAT RISK\ndolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessServiceImpl.java:642\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java:702\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java:467\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:666\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 79d364cdb1c3f4a7b0fef9cc8aa140128c4befd5 HEAD -- '*main*' | head -200; grep -rn \"transformTask(\\|genDagGraph(\\|checkWorkflowNodeList(\\|generateTaskRelationList(\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 11931,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"\\.(createWorkflowDefinition|updateWorkflowDefinition|updateWorkflowInstance|viewTree|viewGantt)\\(\" --include=*.java . | grep -v /test/; sed -n 640,646p dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessServiceImpl.java; sed -n 1180,1195p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java"
+   },
+   "result_chars": 2867,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"Mapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java | head -5; grep -n \"Mapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java | head -3"
+   },
+   "result_chars": 507,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller; grep -n \"RequestMapping(\\\"\" WorkflowDefinitionController.java WorkflowInstanceController.java; sed -n 105,111p WorkflowDefinitionController.java; sed -n 222,229p WorkflowDefinitionController.java; sed -n 518,523p WorkflowDefinitionController.java; sed -n 170,176p WorkflowInstanceController.java; sed -n 358,363p WorkflowInstanceController.java"
+   },
+   "result_chars": 1687,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller; sed -n 111,118p WorkflowDefinitionController.java|grep Mapping; sed -n 229,236p WorkflowDefinitionController.java|grep -n Mapping; grep -n -B8 \"public Result viewTree\" WorkflowDefinitionController.java | grep Mapping; grep -n \"Mapping(\" WorkflowInstanceController.java | sed -n 1,20p"
+   },
+   "result_chars": 700,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n -A12 \"UPDATE_WORKFLOW_DEFINITION_NOTES\\|VIEW_TREE_NOTES\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java | grep Mapping"
+   },
+   "result_chars": 154,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"Mapping(.*\\(view-tree\\|{code}\\\")\\)\" /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18676/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java"
+   },
+   "result_chars": 168,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18676; grep -rn \"ServiceException\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/exceptions/ApiExceptionHandler.java; sed -n 25,45p dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/exceptions/ServiceException.java"
+   },
+   "result_chars": 1024,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

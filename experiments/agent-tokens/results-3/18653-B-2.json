@@ -1,0 +1,63 @@
+{
+ "pr": "18653",
+ "arm": "B",
+ "rep": "2",
+ "turns": 6,
+ "cost": 0.05233839999999999,
+ "wall_s": 29,
+ "input": 12,
+ "cache_write": 9737,
+ "cache_read": 37619,
+ "output": 2421,
+ "prompt_chars": 5694,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 49789,
+ "answer": "The three login routes reach the change directly. The session check also runs in an interceptor, so it affects every endpoint that authenticates by session. I checked the call chains in the repo; I didn't run the tests.\n\n- **Corrections to the prmap:**\n  - E6 is wrong. `CloudServiceImpl.java:60` calls Azure's `DataFactoryManager.authenticate`, not `AbstractAuthenticator.authenticate`, so it is a static initializer unrelated to this PR.\n  - E4 (`ApiConfig.validate`) is invoked by Spring when it binds the config, not by an HTTP endpoint.\n- **Interceptor scope:** `LoginHandlerInterceptor` is registered on `/**/*`. It excludes `/login/**`, `/users/register`, the swagger and ui paths, `/oauth2-provider`, `/redirect/login/oauth2`, `/cookies`, `/oidc-providers`, `/oauth2/authorization/**` and `/login/oauth2/code/**`. A request with no `token` header gets its user from `AbstractAuthenticator.getAuthUser`, which calls `isSessionExpire`.\n  - Every other controller endpoint is therefore affected when it is called with a session ID instead of a token. `POST /signOut` is one example.\n  - I list only the three login routes in ENDPOINTS because the rest are too many to enumerate.\n- **Constant removal:** nothing else in the repo references `Constants.SESSION_TIME_OUT`, which the PR deletes.\n\nENDPOINTS\nPOST /login\nGET /redirect/login/oauth2\nGET /login/oauth2/code/{providerId}\nAll other endpoints covered by `LoginHandlerInterceptor` when called without a `token` header (for example POST /signOut)\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:126 (the session-expiry check now uses the configured timeout instead of the fixed 7200 seconds)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptor.java:71 (the per-request session check goes through `getAuthUser`, so it follows the new timeout)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SessionServiceImpl.java:74 (`createSessionIfAbsent` decides whether to reuse or recreate a session using the new timeout; it is reached from `AbstractAuthenticator.java:94`, `LoginController.java:297` and `LoginController.java:361`)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff e683256a28821398fd00c09ffd840b274ab13bbe HEAD -- '*.java' | head -300; grep -rn \"SESSION_TIMEOUT\\|isSessionExpire\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/test\""
+   },
+   "result_chars": 9207,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"SESSION_TIME_OUT\" . | head; grep -n \"Interceptor\\|addPathPatterns\\|excludePath\" -A8 dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/configuration/AppConfiguration.java | head -50; grep -n \"Mapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/LoginController.java; sed -n 50,65p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/CloudServiceImpl.java"
+   },
+   "result_chars": 3451,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 96,125p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/configuration/AppConfiguration.java; sed -n 60,90p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptor.java; sed -n 180,195p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/LoginController.java; grep -rn \"getAuthUser\\|isSessionExpire\\|createSessionIfAbsent\" --include=*.java dolphinscheduler-*/src/main | grep -v \"^dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SessionServiceImpl\""
+   },
+   "result_chars": 3545,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"PATTERN =\" configuration/AppConfiguration.java; sed -n 85,135p security/impl/AbstractAuthenticator.java; grep -rn \"createSessionIfAbsent\\|\\.authenticate(\" . | grep -v \"^./service/impl/SessionServiceImpl\"; sed -n 160,180p controller/LoginController.java"
+   },
+   "result_chars": 3887,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653; grep -rn \"SESSION_TIME_OUT\" --include=* . 2>/dev/null | head"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer."
+}

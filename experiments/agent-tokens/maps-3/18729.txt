@@ -1,0 +1,75 @@
+PR apache/dolphinscheduler#18729: [Improvement-18728][API] Return target workflow codes from batch copy API
+base c563854192, head d8af9f5937
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+
+CHANGED WorkflowDefinitionController.copyWorkflowDefinition  copyWorkflowDefinition(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "codes", required = true) String codes, @RequestParam(value = "targetProjectCode", required = true) long targetProjectCode): Result<List<WorkflowDefinitionCopyVO>>  WorkflowDefinitionController.java:149-165  (+7 -6)
+  was copyWorkflowDefinition(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "codes", required = true) String codes, @RequestParam(value = "targetProjectCode", required = true) long targetProjectCode): Result<Void>
+  tests calling it: 1, in WorkflowDefinitionControllerTest.java
+  is itself an entry point: POST /projects/{projectCode}/workflow-definition/batch-copy
+
+CHANGED WorkflowDefinitionService.batchCopyWorkflowDefinition  batchCopyWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): List<WorkflowDefinitionCopyVO>  WorkflowDefinitionService.java:104-107  (+4 -4)
+  was batchCopyWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): void
+  <- WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:163  [in this PR]
+  reached from E1 (1 method on the way)
+
+CHANGED WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition  batchCopyWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): List<WorkflowDefinitionCopyVO>  WorkflowDefinitionServiceImpl.java:1337-1351  (+9 -5)
+  was batchCopyWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): void
+  <- WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:163  [in this PR]
+  tests calling it: 4, in WorkflowDefinitionServiceTest.java (3), WorkflowDefinitionControllerTest.java
+  reached from E1 (1 method on the way, 4 tests not followed)
+  -> now calls WorkflowDefinitionServiceImpl.querySourceWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1407
+  -> now calls WorkflowDefinitionServiceImpl.copyWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1424
+  no longer calls: doBatchOperateWorkflowDefinition
+
+CHANGED WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition  batchMoveWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): void  WorkflowDefinitionServiceImpl.java:1362-1379  (+3 -1)
+  <- WorkflowDefinitionController.moveWorkflowDefinition WorkflowDefinitionController.java:188
+  tests calling it: 3, in WorkflowDefinitionServiceTest.java (2), WorkflowDefinitionControllerTest.java
+  reached from E2 (1 method on the way, 3 tests not followed)
+  -> now calls WorkflowDefinitionServiceImpl.querySourceWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1407
+  -> now calls WorkflowDefinitionServiceImpl.moveWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1515
+  no longer calls: doBatchOperateWorkflowDefinition
+
+NEW WorkflowDefinitionServiceImpl.querySourceWorkflowDefinitions  querySourceWorkflowDefinitions(long sourceProjectCode, String workflowDefinitionCodes, List<String> failedWorkflowList): List<WorkflowDefinition>  WorkflowDefinitionServiceImpl.java:1407-1422  (+16 -0)
+  <- WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionServiceImpl.java:1345  [in this PR]
+  <- WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionServiceImpl.java:1375  [in this PR]
+  reached from E1, E2 (4 methods on the way, 7 tests not followed)
+
+CHANGED WorkflowDefinitionServiceImpl.copyWorkflowDefinitions  copyWorkflowDefinitions(User loginUser, long targetProjectCode, List<WorkflowDefinition> sourceWorkflowDefinitions, List<String> failedWorkflowList): List<WorkflowDefinitionCopyVO>  WorkflowDefinitionServiceImpl.java:1424-1513  (+78 -98)
+  was doBatchOperateWorkflowDefinition(User loginUser, long sourceProjectCode, long targetProjectCode, List<String> failedWorkflowList, String workflowDefinitionCodes, boolean isCopy): void
+  Renamed from WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition
+  <- WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionServiceImpl.java:1347  [in this PR]
+  reached from E1 (2 methods on the way, 4 tests not followed)
+  no longer calls: contains, filter, getProjectCode, newArrayList, queryByCodes, split, toSet, updateDagDefine
+
+NEW WorkflowDefinitionServiceImpl.moveWorkflowDefinitions  moveWorkflowDefinitions(User loginUser, long targetProjectCode, List<WorkflowDefinition> sourceWorkflowDefinitions, List<String> failedWorkflowList): void  WorkflowDefinitionServiceImpl.java:1515-1534  (+20 -0)
+  <- WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionServiceImpl.java:1377  [in this PR]
+  reached from E2 (2 methods on the way, 3 tests not followed)
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 POST /projects/{projectCode}/workflow-definition/batch-copy: WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:149  [CHANGED]
+  -> WorkflowDefinitionService.batchCopyWorkflowDefinition WorkflowDefinitionController.java:163  [CHANGED]
+  -> WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionController.java:163  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.querySourceWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1345  [NEW]
+    -> WorkflowDefinitionServiceImpl.copyWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1347  [CHANGED]
+
+E2 POST /projects/{projectCode}/workflow-definition/batch-move: WorkflowDefinitionController.moveWorkflowDefinition WorkflowDefinitionController.java:176
+  -> WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionController.java:188  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.querySourceWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1375  [NEW]
+    -> WorkflowDefinitionServiceImpl.moveWorkflowDefinitions WorkflowDefinitionServiceImpl.java:1377  [NEW]
+
+TESTS touched: 2
+  WorkflowDefinitionControllerTest.java: changed testBatchCopyWorkflowDefinition
+  WorkflowDefinitionServiceTest.java: changed testBatchCopyWorkflowDefinition
+
+Files changed but not mapped: dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/vo/WorkflowDefinitionCopyVO.java
+
+Files named above:
+  WorkflowDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java
+  WorkflowDefinitionControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionControllerTest.java
+  WorkflowDefinitionService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionService.java
+  WorkflowDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java
+  WorkflowDefinitionServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java

@@ -16,7 +16,8 @@ def endpoints(answer: str) -> set[str]:
     for line in (m.group(1) if m else "").splitlines():
         hit = re.search(r"\b(GET|POST|PUT|DELETE|PATCH)\s+`?(/?[\w{][^\s`]*)", line)  # some omit the leading /
         if hit:
-            out.add(f"{hit.group(1)} /{hit.group(2).strip('/')}".replace("//", "/"))
+            path = hit.group(2).rstrip(").,;:")  # "POST /signOut)." in a sentence
+            out.add(f"{hit.group(1)} /{path.strip('/')}".replace("//", "/"))
     return out
 
 

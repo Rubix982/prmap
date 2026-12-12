@@ -1,0 +1,79 @@
+{
+ "pr": "18653",
+ "arm": "B",
+ "rep": "1",
+ "turns": 8,
+ "cost": 0.08986140000000001,
+ "wall_s": 35,
+ "input": 18,
+ "cache_write": 19302,
+ "cache_read": 96804,
+ "output": 3189,
+ "prompt_chars": 5694,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 119313,
+ "answer": "Those tests mock `SessionService`, so they aren't affected. CloudServiceImpl's `authenticate` is the Azure SDK's `DataFactoryManager.authenticate`, not the project's `AbstractAuthenticator`, so prmap's E6 chain is wrong.\n\n**Q1. Endpoints**\n\n- The changed code is `SessionServiceImpl.isSessionExpire`, plus `ApiConfig` validation and printing at startup. `ApiConfig` is called by Spring at startup, not by any endpoint.\n- `isSessionExpire` is reached from three login endpoints through `createSessionIfAbsent` (`SessionServiceImpl.java:74`):\n  - `POST /login` goes through `LoginController.login` and `authenticate` (`AbstractAuthenticator.java:94`).\n  - `GET /redirect/login/oauth2` calls it at `LoginController.java:297`.\n  - `GET /login/oauth2/code/{providerId}` calls it at `LoginController.java:361`.\n- It is also reached on every request that goes through `LoginHandlerInterceptor`, through `getAuthUser`.\n  - The interceptor is registered on `/**/*` in `AppConfiguration.java:104`.\n  - It only calls `getAuthUser` when the request has no `token` header (`LoginHandlerInterceptor.java:71`).\n  - The exclusions are `/login/**`, `/users/register`, swagger and docs paths, `/ui/**`, `/error`, `/oauth2-provider`, `/redirect/login/oauth2`, `/cookies`, `/oidc-providers`, `/oauth2/authorization/**` and `/login/oauth2/code/**`.\n  - So every other controller endpoint is affected for session-authenticated callers. For example, `POST /signOut` is affected, and `LoginControllerTest` exercises it. I haven't listed all of them.\n- `GET /login/sso`, `GET /oauth2/authorization/{providerId}`, `GET /oidc-providers` and `GET /oauth2-provider` don't reach the changed code.\n\n**Q2. At risk**\n\n- `AbstractAuthenticator.java:126`: `getAuthUser` now uses the configured timeout.\n  - A session older than the configured value is expired and deleted, and the user gets a 401.\n  - Anyone who sets a short `sessionTimeout` gets logged out sooner.\n  - The default is 2h, the same as the old 7200s, so default behaviour doesn't change.\n- `SessionServiceImpl.java:74`: `createSessionIfAbsent` calls `isSessionExpire`, so the configured timeout also affects re-login.\n  - The logic here looks inverted. It reuses the existing session when `isSessionExpire` returns true, and deletes it and creates a new one when it returns false.\n  - That was already the case before this PR, but the timeout value now drives it.\n- `Constants.SESSION_TIME_OUT` was removed. I found no remaining references in the repo, so nothing else breaks at compile time.\n\nENDPOINTS\nPOST /login\nGET /redirect/login/oauth2\nGET /login/oauth2/code/{providerId}\nPOST /signOut\nAll other endpoints covered by LoginHandlerInterceptor (`/**/*` minus the exclusions above), for requests without a `token` header\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:126\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SessionServiceImpl.java:74\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptor.java:71",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff e683256a28821398fd00c09ffd840b274ab13bbe HEAD -- '*.java' | head -250; grep -rn \"SESSION_TIMEOUT\\|isSessionExpire\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/test\""
+   },
+   "result_chars": 9207,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"SESSION_TIME_OUT\" . --include=*.java; sed -n 50,75p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/CloudServiceImpl.java; grep -rn -B3 -A12 \"LoginHandlerInterceptor\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/configuration/AppConfiguration.java; grep -rn \"authenticate(\\|getAuthUser(\" dolphinscheduler-api/src/main | head -20"
+   },
+   "result_chars": 7432,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n -A12 \"addInterceptors\" configuration/AppConfiguration.java; sed -n 60,80p interceptor/LoginHandlerInterceptor.java; sed -n 60,135p security/impl/AbstractAuthenticator.java; grep -n \"Mapping\\|createSession\\|Session\" controller/LoginController.java | head -60; grep -rn \"createSessionIfAbsent\\|sessionService\\.\\|SessionService\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653/dolphinscheduler-api/src/main | grep -v \"^.*SessionServiceImpl.java\""
+   },
+   "result_chars": 10180,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 40,60p configuration/AppConfiguration.java; sed -n 108,115p configuration/AppConfiguration.java; grep -n \"LOGIN_PATH_PATTERN\\|REGISTER_PATH\\|INTERCEPTOR_PATH\" -r . | head; sed -n 66,96p service/impl/SessionServiceImpl.java; sed -n 160,182p controller/LoginController.java"
+   },
+   "result_chars": 3784,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rln \"SessionServiceImpl\\|AbstractAuthenticator\\|PasswordAuthenticator\" --include=*.java . | grep -v \"src/main\""
+   },
+   "result_chars": 237,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653; grep -rln \"SessionServiceImpl\\|PasswordAuthenticator\\|LdapAuthenticator\" --include=*.java . | grep \"src/test\""
+   },
+   "result_chars": 537,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api; grep -n \"ession\" security/impl/pwd/PasswordAuthenticatorTest.java security/impl/ldap/LdapAuthenticatorTest.java controller/LoginControllerOidcTest.java | head -30"
+   },
+   "result_chars": 3296,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

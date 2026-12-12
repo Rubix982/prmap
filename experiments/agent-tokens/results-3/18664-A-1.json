@@ -1,0 +1,47 @@
+{
+ "pr": "18664",
+ "arm": "A",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.05065,
+ "wall_s": 22,
+ "input": 10,
+ "cache_write": 10669,
+ "cache_read": 18475,
+ "output": 2211,
+ "prompt_chars": 808,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 31365,
+ "answer": "The PR changes two places in `SchedulerServiceImpl`. `insertSchedule` no longer requires the workflow to be online, and `doOnlineScheduler` (a private method) gains a sub-workflow check. I found the callers by grepping the whole repo and reading the controller and `PythonGateway`. I didn't run the tests.\n\n**What changed**\n- **`insertSchedule`:** it no longer calls `executorService.checkWorkflowDefinitionValid`, so offline workflows and workflows with offline sub-workflows can now get a schedule. A missing workflow, or one in a different project, throws `WORKFLOW_DEFINITION_NOT_EXIST`. That replaces the old null-pointer risk on `workflowDefinition.getVersion()`.\n- **`doOnlineScheduler`:** it now also throws `SUB_WORKFLOW_DEFINITION_NOT_RELEASE` when `executorService.checkSubWorkflowDefinitionValid` returns false. This moves the sub-workflow check from insert time to online time.\n\n**Who reaches the changed code**\n- `SchedulerController.java:120` calls `insertSchedule`. It is the handler for `@PostMapping()` under `@RequestMapping(\"/projects/{projectCode}/schedules\")`.\n- `SchedulerController.java:193` calls `onlineScheduler`, which calls `doOnlineScheduler`. It is the handler for `@PostMapping(\"/{id}/online\")`.\n- `onlineSchedulerByWorkflowCode` also calls `doOnlineScheduler`, but nothing in the repo calls it. No endpoint reaches it.\n- `updateSchedule` and `PUT /{id}` are not changed.\n\n**Calls that may behave differently**\n- `PythonGateway.java:334` (`schedulerService.insertSchedule`) no longer fails on an offline workflow or one with an offline sub-workflow. A workflow from another project, or a missing one, now throws a `ServiceException` with `WORKFLOW_DEFINITION_NOT_EXIST`. The line above it onlines the workflow first, so the offline case was already covered here.\n- `PythonGateway.java:349` (`schedulerService.onlineScheduler`) can now throw `SUB_WORKFLOW_DEFINITION_NOT_RELEASE`. Before this PR, `insertSchedule` was where the sub-workflow check happened. Line 348 calls `onlineWorkflowDefinition`, which may not check sub-workflows, so this call is the one that can now fail.\n- `SchedulerController.java:120` is the endpoint call. It now accepts offline workflows, and the new schedule is saved offline.\n- `SchedulerController.java:193` is the endpoint call. It can now return the sub-workflow-not-released error.\n\nENDPOINTS\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/online\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:120\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff cf4be28b700317cfcfa9caf4360acbd7912b6cf6 HEAD"
+   },
+   "result_chars": 9560,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -rn \"insertSchedule\\|onlineScheduler\\|checkSubWorkflowDefinitionValid\" /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18664 --include=*.java | grep -v \"/test/\"; sed -n 100,135p service/impl/SchedulerServiceImpl.java; sed -n 440,500p service/impl/SchedulerServiceImpl.java"
+   },
+   "result_chars": 8074,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"Mapping\" controller/SchedulerController.java; sed -n 325,352p python/PythonGateway.java; sed -n 170,215p service/impl/ExecutorServiceImpl.java; grep -rn \"doOnlineScheduler\" . ; grep -rn \"onlineSchedulerByWorkflowCode\" /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18664 --include=*.java | grep -v \"SchedulerService\""
+   },
+   "result_chars": 5031,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

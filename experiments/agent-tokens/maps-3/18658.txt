@@ -1,0 +1,79 @@
+PR apache/dolphinscheduler#18658: [Improvement-18666] Support field sorting on workflow definition list
+base 93cb9a26b7, head 13658ee585
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+
+CHANGED WorkflowDefinitionController.queryWorkflowDefinitionListPaging  queryWorkflowDefinitionListPaging(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "searchVal", required = false) String searchVal, @RequestParam(value = "otherParamsJson", required = false) String otherParamsJson, @RequestParam(value = "userId", required = false, defaultValue = "0") Integer userId, @RequestParam("pageNo") Integer pageNo, @RequestParam("pageSize") Integer pageSize, @RequestParam(value = "sortField", required = false) String sortField, @RequestParam(value = "sortOrder", required = false) String sortOrder): Result<PageInfo<WorkflowDefinition>>  WorkflowDefinitionController.java:476-512  (+7 -3)
+  was queryWorkflowDefinitionListPaging(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "searchVal", required = false) String searchVal, @RequestParam(value = "otherParamsJson", required = false) String otherParamsJson, @RequestParam(value = "userId", required = false, defaultValue = "0") Integer userId, @RequestParam("pageNo") Integer pageNo, @RequestParam("pageSize") Integer pageSize): Result<PageInfo<WorkflowDefinition>>
+  tests calling it: 1, in WorkflowDefinitionControllerTest.java
+  is itself an entry point: GET /projects/{projectCode}/workflow-definition
+
+CHANGED WorkflowDefinitionService.queryWorkflowDefinitionListPaging  queryWorkflowDefinitionListPaging(User loginUser, long projectCode, String searchVal, String otherParamsJson, Integer userId, Integer pageNo, Integer pageSize, String sortField, String sortOrder): PageInfo<WorkflowDefinition>  WorkflowDefinitionService.java:71-79  (+3 -1)
+  was queryWorkflowDefinitionListPaging(User loginUser, long projectCode, String searchVal, String otherParamsJson, Integer userId, Integer pageNo, Integer pageSize): PageInfo<WorkflowDefinition>
+  <- WorkflowDefinitionController.queryWorkflowDefinitionListPaging WorkflowDefinitionController.java:503  [in this PR]
+  reached from E1 (1 method on the way)
+
+CHANGED WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListPaging  queryWorkflowDefinitionListPaging(@NonNull User loginUser, long projectCode, String searchVal, String otherParamsJson, Integer userId, Integer pageNo, Integer pageSize, String sortField, String sortOrder): PageInfo<WorkflowDefinition>  WorkflowDefinitionServiceImpl.java:502-547  (+4 -2)
+  was queryWorkflowDefinitionListPaging(@NonNull User loginUser, long projectCode, String searchVal, String otherParamsJson, Integer userId, Integer pageNo, Integer pageSize): PageInfo<WorkflowDefinition>
+  <- WorkflowDefinitionController.queryWorkflowDefinitionListPaging WorkflowDefinitionController.java:503  [in this PR]
+  tests calling it: 2, in WorkflowDefinitionControllerTest.java, WorkflowDefinitionServiceTest.java
+  reached from E1 (1 method on the way, 2 tests not followed)
+
+CHANGED WorkflowDefinitionMapper.queryDefineListPaging  queryDefineListPaging(IPage<WorkflowDefinition> page, @Param("searchVal") String searchVal, @Param("userId") int userId, @Param("projectCode") long projectCode, @Param("sortField") String sortField, @Param("sortOrder") String sortOrder): IPage<WorkflowDefinition>  WorkflowDefinitionMapper.java:101-106  (+3 -1)
+  was queryDefineListPaging(IPage<WorkflowDefinition> page, @Param("searchVal") String searchVal, @Param("userId") int userId, @Param("projectCode") long projectCode): IPage<WorkflowDefinition>
+  <- WorkflowDefinitionDaoImpl.listingWorkflowDefinition WorkflowDefinitionDaoImpl.java:59 (probably)  [in this PR]
+  tests calling it: 1, in WorkflowDefinitionMapperTest.java
+  reached from E1 (3 methods on the way, 3 tests not followed)
+
+CHANGED WorkflowDefinitionDao.listingWorkflowDefinition  listingWorkflowDefinition(int pageNumber, int pageSize, @Nullable String searchVal, int userId, long projectCode, @Nullable String sortField, @Nullable String sortOrder): PageListingResult<WorkflowDefinition>  WorkflowDefinitionDao.java:40-47  (+3 -1)
+  was listingWorkflowDefinition(int pageNumber, int pageSize, @Nullable String searchVal, int userId, long projectCode): PageListingResult<WorkflowDefinition>
+  <- WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListPaging WorkflowDefinitionServiceImpl.java:517  [in this PR]
+  tests calling it: 1, in WorkflowDefinitionServiceTest.java
+  reached from E1 (2 methods on the way, 2 tests not followed)
+
+CHANGED WorkflowDefinitionDaoImpl.listingWorkflowDefinition  listingWorkflowDefinition(int pageNumber, int pageSize, String searchVal, int userId, long projectCode, String sortField, String sortOrder): PageListingResult<WorkflowDefinition>  WorkflowDefinitionDaoImpl.java:52-67  (+3 -2)
+  was listingWorkflowDefinition(int pageNumber, int pageSize, String searchVal, int userId, long projectCode): PageListingResult<WorkflowDefinition>
+  <- WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListPaging WorkflowDefinitionServiceImpl.java:517  [in this PR]
+  tests calling it: 1, in WorkflowDefinitionServiceTest.java
+  reached from E1 (2 methods on the way, 2 tests not followed)
+
+NEW handleSorterChange  handleSorterChange(sorter: any)  index.tsx:73-77  (+5 -0)
+  nothing in the repo calls it
+
+CHANGED useTable  useTable()  use-table.ts:51-558  (+14 -1)
+  <- (top level) index.tsx:63
+  reached from E2 (1 method on the way)
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /projects/{projectCode}/workflow-definition: WorkflowDefinitionController.queryWorkflowDefinitionListPaging WorkflowDefinitionController.java:476  [CHANGED]
+  -> WorkflowDefinitionService.queryWorkflowDefinitionListPaging WorkflowDefinitionController.java:503  [CHANGED]
+  -> WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListPaging WorkflowDefinitionController.java:503  [CHANGED]
+    -> WorkflowDefinitionDao.listingWorkflowDefinition WorkflowDefinitionServiceImpl.java:517  [CHANGED]
+    -> WorkflowDefinitionDaoImpl.listingWorkflowDefinition WorkflowDefinitionServiceImpl.java:517  [CHANGED]
+      -> WorkflowDefinitionMapper.queryDefineListPaging WorkflowDefinitionDaoImpl.java:59 (probably)  [CHANGED]
+
+E2 top-level code in index.tsx
+  -> useTable index.tsx:63  [CHANGED]
+
+TESTS touched: 6
+  WorkflowDefinitionControllerTest.java: changed testQueryWorkflowDefinitionListPaging
+  WorkflowDefinitionServiceTest.java: changed testQueryWorkflowDefinitionListPaging
+  WorkflowDefinitionMapperTest.java: changed testQueryDefineListPaging; new queryPaging, definitionNames, insertWithTimes
+
+Files changed but not mapped: dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/WorkflowDefinitionMapper.xml, dolphinscheduler-ui/src/service/modules/workflow-definition/types.ts
+
+Files named above:
+  WorkflowDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java
+  WorkflowDefinitionControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionControllerTest.java
+  WorkflowDefinitionDao.java = dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/WorkflowDefinitionDao.java
+  WorkflowDefinitionDaoImpl.java = dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/impl/WorkflowDefinitionDaoImpl.java
+  WorkflowDefinitionMapper.java = dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/mapper/WorkflowDefinitionMapper.java
+  WorkflowDefinitionMapperTest.java = dolphinscheduler-dao/src/test/java/org/apache/dolphinscheduler/dao/mapper/WorkflowDefinitionMapperTest.java
+  WorkflowDefinitionService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionService.java
+  WorkflowDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java
+  WorkflowDefinitionServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java
+  index.tsx = dolphinscheduler-ui/src/views/projects/workflow/definition/index.tsx
+  use-table.ts = dolphinscheduler-ui/src/views/projects/workflow/definition/use-table.ts

@@ -1,0 +1,71 @@
+{
+ "pr": "18653",
+ "arm": "B",
+ "rep": "3",
+ "turns": 7,
+ "cost": 0.0371294,
+ "wall_s": 27,
+ "input": 14,
+ "cache_write": 3346,
+ "cache_read": 49564,
+ "output": 2378,
+ "prompt_chars": 5694,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 55302,
+ "answer": "The changed code is reachable from three login endpoints directly, and from nearly every other API endpoint through the login interceptor. I did not list those other endpoints one by one.\n\n- **Session expiry check:** `SessionServiceImpl.isSessionExpire` now reads `apiConfig.getSessionTimeout()` instead of the removed constant `Constants.SESSION_TIME_OUT` (7200 seconds).\n  - `LoginController.login` reaches it through `authenticate`, then `createSessionIfAbsent`, then `isSessionExpire`.\n  - `LoginController.loginByAuth2` and `LoginController.handleOidcCallback` reach it through `createSessionIfAbsent`.\n  - `LoginHandlerInterceptor.preHandle` reaches it through `AbstractAuthenticator.getAuthUser`, but only when the request has no `token` header.\n- **Interceptor scope:** `AppConfiguration.java:104-110` registers the interceptor on `LOGIN_INTERCEPTOR_PATH_PATTERN`. It excludes login, register, swagger, `/ui/**`, `/redirect/login/oauth2`, `/login/oauth2/code/**` and a few similar paths. I did not check the value of `LOGIN_INTERCEPTOR_PATH_PATTERN`.\n- **`ApiConfig`:** `validate` and `printConfig` run only at startup, so no endpoint reaches them.\n- **prmap's E6 is wrong.** The `authenticate` call at `CloudServiceImpl.java:60` is `DataFactoryManager.authenticate(...)`, an Azure SDK static method. It has nothing to do with `AbstractAuthenticator`.\n- **No leftover users of the removed constant.** I found no remaining references to `Constants.SESSION_TIME_OUT` in main code. The only other call sites of `isSessionExpire` are the two below and the tests.\n\nENDPOINTS\nPOST /login\nGET /redirect/login/oauth2\nGET /login/oauth2/code/{providerId}\nAll endpoints covered by `LoginHandlerInterceptor` (`AppConfiguration.java:104-110`) when the request has no `token` header, via `preHandle` and `getAuthUser`. This is nearly every authenticated API endpoint, for example `POST /signOut`.\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java:126 (`getAuthUser` calls `isSessionExpire`, so expiry now follows the configurable `sessionTimeout`. A zero or negative value is rejected only by `ApiConfig.validate`.)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SessionServiceImpl.java:74 (`createSessionIfAbsent` calls `isSessionExpire`, so whether a session is reused or recreated at login now depends on the configured timeout.)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/interceptor/LoginHandlerInterceptor.java:71 (every token-less request goes through `getAuthUser` and so through the new timeout.)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff e683256a28821398fd00c09ffd840b274ab13bbe HEAD -- '*.java' | head -250; grep -rn \"SESSION_TIMEOUT\\|isSessionExpire\" --include=*.java . | grep -v \"^./dolphinscheduler-api/src/test\""
+   },
+   "result_chars": 9207,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"Interceptor\\|PathPatterns\" -A3 configuration/ApiWebConfiguration.java | head -40; grep -rn \"getAuthUser\\|SESSION_TIME_OUT\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653 | grep -v \"/test/\""
+   },
+   "result_chars": 754,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 55,80p interceptor/LoginHandlerInterceptor.java; grep -n \"authenticate\\|createSession\" -B3 service/impl/CloudServiceImpl.java | head"
+   },
+   "result_chars": 1387,
+   "error": false
+  },
+  {
+   "name": "bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653; grep -rn \"addPathPatterns\\|excludePathPatterns\" -B3 -A12 --include=*.java dolphinscheduler-api/src/main | head -50"
+   },
+   "result_chars": 119,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"addPathPatterns\\|excludePathPatterns\" -B3 -A12 --include=*.java dolphinscheduler-api/src/main | head -50; sed -n 105,135p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/security/impl/AbstractAuthenticator.java"
+   },
+   "result_chars": 224,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/tok/ds-18653; grep -rn \"addPathPatterns\\|excludePathPatterns\" -B3 -A12 --include=*.java dolphinscheduler-api/src/main | head -50"
+   },
+   "result_chars": 2961,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

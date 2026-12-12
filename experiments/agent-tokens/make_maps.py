@@ -1,7 +1,7 @@
 """Map the experiment's five PRs with this checkout of prmap: the text each agent in arm B was given goes to
 maps/<pr>.txt; the full analysis goes to the scratch folder given (it carries whole files, so it stays out of git).
 
-    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR]   # MAPS_DIR: maps (first run), maps-2
+    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR [PR ...]]   # MAPS_DIR: maps, maps-2, maps-3
 """
 import contextlib, io, json, subprocess, sys, time
 from pathlib import Path
@@ -16,13 +16,15 @@ SLUG = "apache/dolphinscheduler"
 # Picked on 2026-12-10 by a rule fixed before looking at any map: the newest merged PRs changing 2-15 files and
 # 40-800 lines, with at least one changed Java file under dolphinscheduler-api/src/main/java/**/service/.
 PRS = [18845, 18797, 18824, 18799, 18734]
+# The third run's fresh PRs, picked on 2026-12-12 by the same rule with the five above left out.
+FRESH = [18729, 18676, 18658, 18664, 18653]
 
 if __name__ == "__main__":
     scratch = Path(sys.argv[1])
     scratch.mkdir(parents=True, exist_ok=True)
     maps = HERE / (sys.argv[2] if len(sys.argv) > 2 else "maps")
     maps.mkdir(exist_ok=True)
-    for n in PRS:
+    for n in [int(x) for x in sys.argv[3:]] or PRS:
         repo, base, head = refs(SLUG, n)
         title = json.loads(subprocess.run(["gh", "pr", "view", str(n), "-R", SLUG, "--json", "title"],
                                           capture_output=True, text=True, check=True).stdout)["title"]

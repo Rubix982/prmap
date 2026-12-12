@@ -1,0 +1,50 @@
+PR apache/dolphinscheduler#18664: [Improvement-18662][API]Aligns insertSchedule with updateSchedule (which already allows offline workflows to save)
+base cf4be28b70, head 54397c19b0
+<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+
+CHANGED SchedulerServiceImpl.insertSchedule  insertSchedule(User loginUser, long projectCode, long workflowDefinitionCode, String schedule, WarningType warningType, int warningGroupId, FailureStrategy failureStrategy, Priority workflowInstancePriority, String workerGroup, String tenantCode, Long environmentCode): Schedule  SchedulerServiceImpl.java:114-200  (+6 -4)
+  <- SchedulerController.createSchedule SchedulerController.java:120
+  <- PythonGateway.createOrUpdateSchedule PythonGateway.java:334
+  tests calling it: 8, in SchedulerServiceTest.java (7), SchedulerControllerTest.java
+  reached from E1, E3 (3 methods on the way, 8 tests not followed)
+  no longer calls: checkWorkflowDefinitionValid, getVersion, orElse
+
+CHANGED SchedulerServiceImpl.doOnlineScheduler  doOnlineScheduler(Schedule schedule): void  SchedulerServiceImpl.java:468-491  (+3 -0)
+  <- SchedulerServiceImpl.onlineScheduler SchedulerServiceImpl.java:458
+  <- SchedulerServiceImpl.onlineSchedulerByWorkflowCode SchedulerServiceImpl.java:465
+  reached from E2, E3, E4 (5 methods on the way, 6 tests not followed)
+  -> now calls ExecutorService.checkSubWorkflowDefinitionValid ExecutorService.java:82
+  -> now calls ExecutorServiceImpl.checkSubWorkflowDefinitionValid ExecutorServiceImpl.java:189
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 POST /projects/{projectCode}/schedules: SchedulerController.createSchedule SchedulerController.java:93
+  -> SchedulerServiceImpl.insertSchedule SchedulerController.java:120  [CHANGED]
+
+E2 POST /projects/{projectCode}/schedules/{id}/online: SchedulerController.publishScheduleOnline SchedulerController.java:183
+  -> SchedulerServiceImpl.onlineScheduler SchedulerController.java:193
+    -> SchedulerServiceImpl.doOnlineScheduler SchedulerServiceImpl.java:458  [CHANGED]
+
+E3 nothing in the repo calls: PythonGateway.createOrUpdateWorkflow PythonGateway.java:229
+  -> PythonGateway.createOrUpdateSchedule PythonGateway.java:275
+    -> SchedulerServiceImpl.insertSchedule PythonGateway.java:334  [CHANGED]
+    -> SchedulerServiceImpl.onlineScheduler PythonGateway.java:349
+      -> SchedulerServiceImpl.doOnlineScheduler SchedulerServiceImpl.java:458  [CHANGED]
+
+E4 nothing in the repo calls: SchedulerServiceImpl.onlineSchedulerByWorkflowCode SchedulerServiceImpl.java:461
+  -> SchedulerServiceImpl.doOnlineScheduler SchedulerServiceImpl.java:465  [CHANGED]
+
+TESTS touched: 6
+  SchedulerServiceTest.java: new testInsertScheduleWorkflowNotExists, testInsertScheduleWorkflowFromAnotherProject, testInsertScheduleOfflineWorkflow, testOnlineSchedulerRejectsOfflineWorkflow, testOnlineSchedulerRejectsOfflineSubWorkflow, testOnlineSchedulerSucceedsWhenSubWorkflowOnline
+
+Files named above:
+  ExecutorService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ExecutorService.java
+  ExecutorServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ExecutorServiceImpl.java
+  PythonGateway.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java
+  SchedulerController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java
+  SchedulerControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/SchedulerControllerTest.java
+  SchedulerServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java
+  SchedulerServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/SchedulerServiceTest.java
