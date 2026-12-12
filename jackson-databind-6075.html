@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uAEVjyYPEJ31nxdN2ZtlvTO6xn6okbvUSR3/k8JkVsU='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ixHlIr9fNZAqInSs0WvFhO8a3cUnSefCUBwe64g3iBk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#6075 Fix #4889: Support single-Map `@JsonAnySetter` methods</title>
 <style>
 :root {
@@ -282,6 +282,13 @@ h1 {
   background: var(--card); border: 1px solid var(--ink); border-radius: 18px; font-size: 13.5px;
 }
 .isolated code { font: 500 12.5px var(--mono); }
+.backbtn {
+  position: absolute; left: 16px; top: 12px; z-index: 6; height: 32px; padding: 0 14px;
+  background: var(--card); color: var(--ink); border: 1px solid var(--ink); border-radius: 16px;
+  font: 13.5px var(--sans); cursor: pointer;
+}
+.backbtn:hover { background: var(--focus-bg); }
+.backbtn:not([hidden]) ~ .isolated { left: 172px; max-width: calc(100% - 188px); }
 .isolated button { border: 0; background: var(--focus-bg); color: var(--focus); border-radius: 13px; height: 26px; padding: 0 11px; cursor: pointer; font-size: 13px; }
 .resizer {
   position: absolute; top: 0; bottom: 0; right: var(--panel-w); width: 10px; margin-right: -5px;
@@ -743,6 +750,7 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
     <section class="list" id="list" hidden aria-label="Every method, as a table"></section>
     <section class="components" id="components" hidden aria-label="Components and the calls between them"></section>
     <div class="minimap" id="minimap" hidden title="Click or drag to move around the map"></div>
+    <button class="backbtn" id="backbtn" type="button" hidden>← All components</button>
     <div class="isolated" id="isolated" hidden></div>
     <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
   </div>
@@ -998,6 +1006,8 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
 const board = document.getElementById("board");
 const mapEl = document.getElementById("map");
 const boxEl = new Map(), compEl = new Map(), colEls = [];
+const backBtn = document.getElementById("backbtn");  // see openComponent
+let fromComponents = false, compsScroll = { left: 0, top: 0 };
 // Folds keep a long card short: a file folds to its name, and in a long card each file's outside callers
 // fold to one row. A folded box keeps its lines, drawn from the row that stands for it.
 const folds = [];          // { row, body, ids, kind: "file" | "callers", label }
@@ -1640,6 +1650,12 @@ function renderList() {
 }
 function setView(view) {
   state.view = view;
+  if (view !== "map") fromComponents = false;
+  backBtn.hidden = !(view === "map" && fromComponents);
+  if (!history.state || history.state.view !== view) {
+    const st = history.state && history.state.from === "components" && view === "map" ? history.state : { view };
+    history.replaceState(st, "", location.href);
+  }
   const list = view === "list", comps = view === "components";
   listEl.hidden = !list;
   compsEl.hidden = !comps;
@@ -1719,14 +1735,37 @@ function drawComponents() {
     }
   });
 }
-function openComponent(id) {
+// Opening a component from the components view is a step a reader can take back: a button on the map, the
+// browser's Back, or Esc returns to the components view where it was left.
+function backToComponents() {
+  if (history.state && history.state.from === "components") history.back();
+  else showComponentsAgain();
+}
+function showComponentsAgain() {
+  setView("components");
+  compsEl.scrollTo(compsScroll.left, compsScroll.top);
+}
+backBtn.addEventListener("click", backToComponents);
+window.addEventListener("popstate", (ev) => {
+  const st = ev.state || {};
+  if (st.view === "map" && st.comp) openComponent(st.comp, false);
+  else if (st.view === "components") showComponentsAgain();
+  else if (st.view) setView(st.view);
+});
+function openComponent(id, push = true) {
+  if (push && state.view === "components") {
+    compsScroll = { left: compsEl.scrollLeft, top: compsEl.scrollTop };
+    history.pushState({ view: "map", comp: id, from: "components" }, "", location.href);
+  }
   setView("map");
+  fromComponents = true;
+  backBtn.hidden = false;
   const region = compEl.get(id);
   if (!region) return;
   requestAnimationFrame(() => {
     const r = region.getBoundingClientRect(), m = mapEl.getBoundingClientRect();
     mapEl.scrollLeft += r.left - m.left - 24;
-    mapEl.scrollTop += r.top - m.top - 24;
+    mapEl.scrollTop += r.top - m.top - 60;  // below the back button
     region.classList.add("flash");
     setTimeout(() => region.classList.remove("flash"), 1600);
   });
@@ -1986,7 +2025,7 @@ function renderOverview() {
   kids.push(el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
     key("C", "components"), key("0", "fit"), key("Esc", "back")));
   kids.push(el("p", { class: "foot", text:
-    `Calls are matched by imports, types and names; dashed ones can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+    `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
   panel.replaceChildren(...kids);
 }
 
@@ -2135,11 +2174,11 @@ function select(id, reveal) {
     }
     unfoldFor(id);
     renderDetail(b);
-    history.replaceState(null, "", "#" + id);
+    history.replaceState(history.state, "", "#" + id);
     if (reveal) boxEl.get(id).scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
   } else {
     renderOverview();
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   drawFocus();
 }
@@ -2150,6 +2189,7 @@ document.addEventListener("keydown", (ev) => {
     if (typing) { ev.target.blur(); return; }
     if (state.isolate) setIsolate(false);
     else if (state.sel) select(null);
+    else if (state.view === "map" && fromComponents) backToComponents();
     return;
   }
   if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
