@@ -408,3 +408,30 @@ def test_arrows_follow_a_card_that_changes_height(demo_model, tmp_path):
     assert "error" not in out, out
     assert out["before"] and all(d == 0 for d in out["before"])
     assert out["after"] == out["before"]  # redrawn: still ending at the middle of the box
+
+
+SHIFT_THEN_HOVER = """
+setTimeout(() => {
+  const out = {};
+  try {
+    const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
+    // Move everything in its card down without the page noticing (no resize): as an unknown browser cause might.
+    const card = box.closest(".comp");
+    card.style.paddingTop = "40px";
+    box.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    const board = document.getElementById("board").getBoundingClientRect(), r = box.getBoundingClientRect();
+    const cy = (r.top + r.bottom) / 2 - board.top;
+    out.offsets = [...document.querySelectorAll(".wires.top path.hot-in")].map(p => {
+      const n = p.getAttribute("d").match(/-?[\\d.]+/g).map(Number);
+      return Math.round(n[n.length - 1] - cy);
+    });
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_a_hovered_method_draws_its_lines_where_its_boxes_are_now(demo_model, tmp_path):
+    out = run_in_browser(render(demo_model), tmp_path, SHIFT_THEN_HOVER)
+    assert "error" not in out, out
+    assert out["offsets"] and all(d == 0 for d in out["offsets"])
