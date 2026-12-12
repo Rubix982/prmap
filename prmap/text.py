@@ -41,6 +41,7 @@ def as_text(model: dict) -> str:
            f"base {meta['base_sha'][:10]}, head {meta['head_sha'][:10]}",
            "<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.",
            "BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.",
+           "Files are named by their last part; the full path of each is under \"Files named above\" at the end.",
            ""]
     warnings = [h for h in model.get("hints", []) if h["level"] in ("danger", "warn")]
     out += [f"! {h['text']}" for h in warnings] + ([""] if warnings else [])
