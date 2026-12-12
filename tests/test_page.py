@@ -297,3 +297,40 @@ def test_a_long_card_starts_as_an_index_of_its_files(tmp_path):
     assert out["rows"] == ["▸core.py· 18 changed", "▸use.py· 18 callers"]
     assert out["shownFolded"] == 0 and out["wires"] == len(m["edges"])  # every line drawn, from the file rows
     assert out["shownAfterOpen"] == 18
+
+
+BACK = """
+setTimeout(() => {
+  const out = {}, view = () => document.querySelector('.viewtoggle [aria-pressed="true"]').textContent;
+  try {
+    document.querySelector('.viewtoggle button[data-view="components"]').click();
+    const card = [...document.querySelectorAll('#components [style*="grid-column"]')][1];
+    card.click();
+    out.afterOpen = view();
+    out.backShown = !document.getElementById('backbtn').hidden;
+    document.getElementById('backbtn').click();
+    setTimeout(() => {
+      out.afterBack = view();
+      out.backHidden = document.getElementById('backbtn').hidden;
+      card.isConnected ? null : null;
+      [...document.querySelectorAll('#components [style*="grid-column"]')][1].click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      setTimeout(() => {
+        out.afterEsc = view();
+        const pre = document.createElement('pre'); pre.id = 'smoke'; pre.textContent = JSON.stringify(out); document.body.append(pre);
+      }, 300);
+    }, 300);
+  } catch (e) {
+    out.error = String(e);
+    const pre = document.createElement('pre'); pre.id = 'smoke'; pre.textContent = JSON.stringify(out); document.body.append(pre);
+  }
+}, 1200);
+"""
+
+
+def test_a_component_opened_from_the_components_view_can_be_left_again(demo_model, tmp_path):
+    out = run_in_browser(render(demo_model), tmp_path, BACK)
+    assert "error" not in out, out
+    assert out["afterOpen"] == "Map" and out["backShown"]
+    assert out["afterBack"] == "Components" and out["backHidden"]
+    assert out["afterEsc"] == "Components"
