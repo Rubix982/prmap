@@ -1,7 +1,7 @@
 # Testing demand by hand
 
-Run prmap yourself on open PRs, send the page to the person who will review or wrote the PR, and count
-what they do with it. Nothing has been sent yet; whom to send to, and whether to, is your call.
+Run prmap yourself on open PRs, put the page where they can open it, reply on the PR with the link, and
+count what they do with it. Nothing has been sent yet; whom to send to, and whether to, is your call.
 
 ## Decide before sending
 
@@ -10,28 +10,69 @@ what they do with it. Nothing has been sent yet; whom to send to, and whether to
   least 3 say it showed them something, or 2 ask for it on another PR. Stop if one or fewer reply or use it.
 - **What counts as use:** they open it, comment on something it showed, or ask for it on another PR.
 
-## Maps made on 2026-12-09
+## Shortlist made on 2026-12-12
 
-Open PRs in the projects prmap was tested on, one per language where one was suitable, made with the
-current version. They are in `demand/` (ignored by git, because they hold other projects' code).
+How these were found: open PRs in the 18 projects prmap's accuracy was checked on, plus DolphinScheduler; kept
+if not a draft, updated in the last month, not yet approved, and changing source files (213 PRs). The four
+largest per project were mapped (62 maps), and each was scored on what it shows beyond the diff: callers
+outside the PR, changed signatures with outside callers, breaks, routes reached, chain depth. One map per
+project was kept from the top, skipping PRs that touch only tests or CI. In these eight maps all 1,101 caller
+lines name the method they call (a name check, not a full review), and each number in the drafts below was
+checked against its map. Each page loads nothing from the network.
 
-| PR | What the map shows |
-|---|---|
-| [pallets/flask#5918](https://github.com/pallets/flask/pull/5918) "automatic options as separate route" | 2 new and 4 changed methods, 109 outside callers, 6 components |
-| [spf13/cobra#2597](https://github.com/spf13/cobra/pull/2597) "stop command traversal at `--`" | 1 changed method, 7 outside callers |
-| [tokio-rs/axum#4025](https://github.com/tokio-rs/axum/pull/4025) "route the Sec-WebSocket-Accept hash through OpenSSL" | 2 new and 1 changed method |
-| [honojs/hono#5709](https://github.com/honojs/hono/pull/5709) "take only a function returned by a ref callback" | 1 changed method, 2 outside callers |
-| [google/gson#3139](https://github.com/google/gson/pull/3139) "Locale.US for java.sql.Date and Time" | test changes only: not worth sending |
+The maps are in the scratch folder for now; they go on a public page only once you say where.
 
-Maps of PRs in your own team's repos will say more than these: the reviewer knows the code and can tell
-whether the page is right.
+| # | PR | Who to write to | What the map shows that the diff doesn't |
+|---|---|---|---|
+| 1 | [encode/httpx#3927](https://github.com/encode/httpx/pull/3927) "Harden decompression bounds…" (from a fork, opened 12-11, no review yet) | the author `mauroasilva`, and whoever picks up the review | 68 methods touched; `decode` changed signature on all seven content decoders; `Response.read`/`aread` are called from 9 places outside the PR |
+| 2 | [FasterXML/jackson-databind#6075](https://github.com/FasterXML/jackson-databind/pull/6075) "Support single-Map `@JsonAnySetter` methods" (fork) | reviewers `cowtowncoder`, `JooHyukKim` | `BeanDeserializer.deserialize`, changed here, is called from 64 places in 39 files outside the PR |
+| 3 | [tokio-rs/axum#4016](https://github.com/tokio-rs/axum/pull/4016) "invoke nested router fallback on missing root/slash path" (fork) | reviewer `mladedav` | `Router.nest`, changed here, is called from 35 places in 7 files; `PathRouter.nest` changed its signature |
+| 4 | [apache/dolphinscheduler#18793](https://github.com/apache/dolphinscheduler/pull/18793) "Preserve workflow and task ownership in lineage migration" (fork) | reviewers `ruanwenjun`, `SbloodyS`, `caishunfeng` | `TaskDefinitionLogDaoImpl.queryTaskDefineLogList`, changed here, is reached from 30 entry points (12 listed with the calls down to it, 18 more counted), such as `DELETE /projects/{projectCode}/workflow-definition/{code}` |
+| 5 | [google/gson#3206](https://github.com/google/gson/pull/3206) "Avoid creating the discarded reflective adapter…" (fork) | reviewer `Marcono1234` | `Gson.getAdapter`, changed here, is called from 21 places in 13 files outside the PR |
+| 6 | [clap-rs/clap#6597](https://github.com/clap-rs/clap/pull/6597) "Append inherited global arguments after deferred children" (fork, no review yet) | the author `clubby789` | `Command._build_self` is called from 13 places in 4 files outside the PR |
+| 7 | [apache/dolphinscheduler#18736](https://github.com/apache/dolphinscheduler/pull/18736) "Release completed executors without waiting…" (fork) | reviewers `SbloodyS`, `ruanwenjun` | two reporters' constructors and `onWorkflowInstanceHostChanged` changed signature; the lifecycle reporter is called from 7 places |
+| 8 | [trpc/trpc#8242](https://github.com/trpc/trpc/pull/8242) "check transformers in `createTRPCClient`" | (skip) | the maintainer's own PR, and an AI review bot already comments on it |
 
-## A message to send (edit freely)
+Start with 1–5. Keep 6–7 in reserve. Before linking a map, open it and make it again if the PR has moved on:
+the map is of the commit it was made from.
 
-> I've been building a small tool that maps a PR's changed methods and who calls them, and checks whether
-> untouched callers still fit a changed signature. Here's the map for your PR #N (one HTML file, opens in
-> a browser, nothing uploaded). Would you look at it while reviewing, and tell me in one line whether it
-> showed you anything the diff didn't? Ignoring it is a fine answer too.
+## Comments to post (edit freely; post as yourself, once, no follow-up if ignored)
+
+Each is a reply on the PR, so it reaches the author and reviewers where they already are. Put the page link
+where it says LINK.
+
+**1. httpx#3927**
+> Hi @mauroasilva, I'm building a small tool that maps a PR's changed methods and what calls them, and ran it
+> on this one since it touches 68 methods: LINK. Among other things it shows that `decode` changed signature on
+> all seven content decoders, and that `Response.read`/`aread` are called from 9 places outside this PR. It's one
+> static page that loads nothing from the network. If it showed you or a reviewer anything the diff didn't, a
+> one-line reply would help me a lot. Ignoring this is completely fine.
+
+**2. jackson-databind#6075**
+> Hi @cowtowncoder @JooHyukKim, I'm building a small tool that maps a PR's changed methods and what calls
+> them: LINK. For this PR it shows that `BeanDeserializer.deserialize`, changed here, is called from 64 places in
+> 39 files outside the PR. It's one static page that loads nothing from the network. If it showed you anything
+> the diff didn't, a one-line reply would help me a lot. Ignoring this is completely fine.
+
+**3. axum#4016**
+> Hi @mladedav, I'm building a small tool that maps a PR's changed methods and what calls them: LINK. For this
+> PR it shows that `Router.nest`, changed here, is called from 35 places in 7 files, and that `PathRouter.nest`
+> changed its signature. It's one static page that loads nothing from the network. If it showed you anything
+> the diff didn't, a one-line reply would help me a lot. Ignoring this is completely fine.
+
+**4. dolphinscheduler#18793**
+> Hi @ruanwenjun @SbloodyS, I'm building a small tool that maps a PR's changed methods, what calls them, and
+> which API routes they reach: LINK. For this PR it traces `TaskDefinitionLogDaoImpl.queryTaskDefineLogList`,
+> changed here, back to 30 entry points, such as `DELETE /projects/{projectCode}/workflow-definition/{code}`,
+> with the calls down to it. It's one static page
+> that loads nothing from the network. If it showed you anything the diff didn't, a one-line reply would help
+> me a lot. Ignoring this is completely fine.
+
+**5. gson#3206**
+> Hi @Marcono1234, I'm building a small tool that maps a PR's changed methods and what calls them: LINK. For
+> this PR it shows that `Gson.getAdapter`, changed here, is called from 21 places in 13 files outside the PR.
+> It's one static page that loads nothing from the network. If it showed you anything the diff didn't, a
+> one-line reply would help me a lot. Ignoring this is completely fine.
 
 ## Results
 
