@@ -683,6 +683,11 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .wire.hot-in, .wire.hot-out { stroke-width: 2.8; }
 .wire.lit { stroke: var(--focus); stroke-width: 2.8; opacity: 1; }
 .wires .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: help; }
+.wire.bundle { opacity: 0.55; stroke-linecap: round; }
+.wire.bundle.lit { opacity: 0.95; }
+.focusing .wires.base .wire.bundle { opacity: 0.1; }
+.bundle-n { font: 600 11px var(--sans); fill: var(--ink2); paint-order: stroke; stroke: var(--bg, #0f141b); stroke-width: 3px; }
+.focusing .wires.base .bundle-n { opacity: 0.2; }
 .box .sg { display: block; font: 11px/1.45 var(--mono); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .box .sg .pa.add { color: var(--new); font-weight: 600; }
 .box .sg .pa.gone { color: var(--del); text-decoration: line-through; }
@@ -1394,6 +1399,8 @@ function measure() {
     regions[k] = c.hidden ? [] : [...c.children].filter(x => !x.hidden)
       .map(x => rel(x.getBoundingClientRect(), o)).sort((a, b) => a.t - b.t);
   });
+  const cards = new Map();
+  for (const [cid, region] of compEl) if (!region.hidden) cards.set(cid, rel(region.getBoundingClientRect(), o));
   const pos = new Map();
   for (const [id, node] of boxEl) {
     if (node.hidden) continue;
@@ -1401,7 +1408,7 @@ function measure() {
     const r = rel((folded ? folded.row : node).getBoundingClientRect(), o);
     pos.set(id, { ...r, cy: (r.t + r.b) / 2, col: compOf.get(boxes.get(id).component).rank });
   }
-  return { cols, regions, pos, w: board.scrollWidth, h: board.scrollHeight };
+  return { cols, regions, cards, pos, w: board.scrollWidth, h: board.scrollHeight };
 }
 
 function elbow(p, radius = 9) {
@@ -1471,33 +1478,83 @@ function planRoutes() {
   const visibleEdges = M.edges.filter(e => geo.pos.has(e.from) && geo.pos.has(e.to));
   // Stable lane order: by target position, top to bottom.
   visibleEdges.sort((a, b) => geo.pos.get(a.to).t - geo.pos.get(b.to).t);
-  for (const e of visibleEdges) {
-    const A = geo.pos.get(e.from), B = geo.pos.get(e.to);
+  // A busy map rests with one line per pair of cards (see route); their lanes go first, nearest the cards.
+  bundles = visibleEdges.length > BUNDLE_AT ? bundleEdges(visibleEdges) : null;
+  for (const bd of bundles || []) bd.d = elbow(between(bd.A, bd.B, "bundle:" + bd.key, "bundle-from:" + bd.key));
+  for (const e of visibleEdges) paths.set(e, elbow(between(geo.pos.get(e.from), geo.pos.get(e.to), e.to, "from:" + e.from)));
+  return visibleEdges;
+
+  // The bent path from A to B: the column gap for neighbours, a corridor between columns for the rest.
+  function between(A, B, toKey, fromKey) {
     const between = [];
     for (let k = Math.min(A.col, B.col) + 1; k < Math.max(A.col, B.col); k++) if (geo.cols[k]) between.push(k);
     let pts;
     if (B.col === A.col) {
-      const x = R(B.col, e.to);
+      const x = R(B.col, toKey);
       pts = [[A.r, A.cy], [x, A.cy], [x, B.cy], [B.r, B.cy]];
     } else if (B.col > A.col && !between.length) {
-      const x = L(B.col, e.to);
+      const x = L(B.col, toKey);
       pts = [[A.r, A.cy], [x, A.cy], [x, B.cy], [B.l, B.cy]];
     } else if (B.col < A.col && !between.length) {
-      const x = R(B.col, e.to);
+      const x = R(B.col, toKey);
       pts = [[A.l, A.cy], [x, A.cy], [x, B.cy], [B.r, B.cy]];
     } else {
       const y = corridor(A.col, B.col, (A.cy + B.cy) / 2, corridors);
       if (B.col > A.col) {
-        const x1 = R(A.col, "from:" + e.from), x2 = L(B.col, e.to);
+        const x1 = R(A.col, fromKey), x2 = L(B.col, toKey);
         pts = [[A.r, A.cy], [x1, A.cy], [x1, y], [x2, y], [x2, B.cy], [B.l, B.cy]];
       } else {
-        const x1 = L(A.col, "from:" + e.from), x2 = R(B.col, e.to);
+        const x1 = L(A.col, fromKey), x2 = R(B.col, toKey);
         pts = [[A.l, A.cy], [x1, A.cy], [x1, y], [x2, y], [x2, B.cy], [B.r, B.cy]];
       }
     }
-    paths.set(e, elbow(pts));
+    return pts;
   }
-  return visibleEdges;
+}
+
+// ---------------------------------------------------------------- card-to-card lines
+// Past BUNDLE_AT lines a map is a comb: every call squeezes through the same column gap. At rest it shows one
+// line per pair of cards instead, as thick as the calls it carries, and no lines inside a card; pointing at or
+// selecting a method draws its exact lines on top, as before.
+const BUNDLE_AT = 30;
+let bundles = null;
+function bundleEdges(edges) {
+  const byPair = new Map();
+  for (const e of edges) {
+    const a = boxes.get(e.from).component, b = boxes.get(e.to).component;
+    if (a === b) continue;  // inside one card: shown when one of its methods is in focus
+    const key = a + "\u2192" + b;
+    if (!byPair.has(key)) byPair.set(key, { key, from: a, to: b, edges: [] });
+    byPair.get(key).edges.push(e);
+  }
+  const out = [];
+  for (const bd of byPair.values()) {
+    const ca = geo.cards.get(bd.from), cb = geo.cards.get(bd.to);
+    if (!ca || !cb) continue;
+    // Each end sits level with the middle of the boxes it joins, inside its card.
+    const mid = (ids, card) => {
+      const ys = [...new Set(ids)].map(id => geo.pos.get(id).cy);
+      return Math.min(card.b - 14, Math.max(card.t + 22, ys.reduce((x, y) => x + y, 0) / ys.length));
+    };
+    const col = (cid) => compOf.get(cid).rank;
+    bd.A = { l: ca.l, r: ca.r, cy: mid(bd.edges.map(e => e.from), ca), col: col(bd.from) };
+    bd.B = { l: cb.l, r: cb.r, cy: mid(bd.edges.map(e => e.to), cb), col: col(bd.to) };
+    bd.likely = bd.edges.every(e => e.confidence === "likely" || e.ref);
+    bd.dead = bd.edges.some(e => boxes.get(e.to).status === "deleted");
+    out.push(bd);
+  }
+  return out.sort((x, y) => x.B.cy - y.B.cy);
+}
+function bundleTip(bd) {
+  const n = bd.edges.length;
+  const rows = [el("div", { class: "tt" }, el("span", { text: compLabel(compOf.get(bd.from).name) }),
+    el("span", { class: "verb", text: ` calls ${plural(n, "time")} into ` }), el("span", { text: compLabel(compOf.get(bd.to).name) }))];
+  for (const e of bd.edges.slice(0, 4)) {
+    rows.push(el("div", { class: "where", text: `${boxes.get(e.from).qual} \u2192 ${boxes.get(e.to).qual}` }));
+  }
+  if (n > 4) rows.push(el("div", { class: "where", text: `and ${n - 4} more` }));
+  rows.push(el("div", { class: "meta", text: "Point at a method to see its own lines" }));
+  return rows;
 }
 
 function wire(svg, e, cls, marker, intro) {
@@ -1547,6 +1604,39 @@ function route() {
   const now = performance.now();
   if (fontsReady && introStart === null && !reduceMotion) introStart = now;
   const inIntro = introStart !== null && now - introStart < 1300;
+  if (bundles) {
+    bundles.forEach((bd, i) => {
+      const p = document.createElementNS(SVGNS, "path");
+      p.setAttribute("d", bd.d);
+      p.setAttribute("class", "wire bundle" + (bd.likely ? " likely" : "") + (bd.dead ? " dead" : "") + (inIntro ? " intro" : ""));
+      p.style.strokeWidth = `${Math.min(7, 1.6 + Math.log2(bd.edges.length) * 1.3).toFixed(1)}px`;
+      p.setAttribute("marker-end", `url(#arrow-${bd.dead ? "dead" : "base"})`);
+      if (inIntro) { p.setAttribute("pathLength", "1"); p.style.animationDelay = `${Math.min(i * 30, 500) - (now - introStart)}ms`; }
+      base.append(p);
+      if (bd.edges.length > 1) {
+        const t = document.createElementNS(SVGNS, "text");
+        const right = bd.B.col >= bd.A.col && bd.B.col !== bd.A.col;
+        t.setAttribute("x", (right ? bd.B.l - 16 : bd.B.r + 16).toFixed(1));
+        t.setAttribute("y", (bd.B.cy - 7).toFixed(1));
+        t.setAttribute("text-anchor", right ? "end" : "start");
+        t.setAttribute("class", "bundle-n");
+        t.textContent = bd.edges.length;
+        base.append(t);
+      }
+      const hit = document.createElementNS(SVGNS, "path");
+      hit.setAttribute("d", bd.d);
+      hit.setAttribute("class", "hit");
+      hit.addEventListener("mouseenter", (ev) => { p.classList.add("lit"); showTip(ev, () => bundleTip(bd)); });
+      hit.addEventListener("mousemove", trackTip);
+      hit.addEventListener("mouseleave", () => { p.classList.remove("lit"); hideTip(); });
+      base.append(hit);
+    });
+    if (inIntro) setTimeout(() => {
+      base.querySelectorAll(".intro").forEach(p => { p.classList.remove("intro"); p.removeAttribute("pathLength"); });
+    }, 1300 - (now - introStart) + 50);
+    drawFocus();
+    return;
+  }
   edges.forEach((e, i) => {
     const p = wire(base, e, "", "base", inIntro);
     if (inIntro) p.style.animationDelay = `${Math.min(i * 12, 500) - (now - introStart)}ms`;

@@ -238,6 +238,11 @@ What the boxes and lines mean:
   this can be wrong.
 - Hover or select a box: blue lines are its callers (faint blue, their callers),
   dark lines are what it calls.
+- On a busy map (more than 30 lines on screen) the lines rest as one per pair
+  of cards, as thick as the calls it carries, with the count at its end, and
+  calls within a card are not drawn. Point at a method, or select it, and its
+  own lines appear, those inside its card included. Point at a card-to-card
+  line to see which calls it carries.
 - The chips at the top filter by kind. Tests are hidden at first when there are
   more than 12 of them.
 - `Esc` goes back to the overview. A selected box's link (`…html#b12`) reopens it.

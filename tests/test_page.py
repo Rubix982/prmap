@@ -334,3 +334,37 @@ def test_a_component_opened_from_the_components_view_can_be_left_again(demo_mode
     assert out["afterOpen"] == "Map" and out["backShown"]
     assert out["afterBack"] == "Components" and out["backHidden"]
     assert out["afterEsc"] == "Components"
+
+
+BUNDLES = """
+setTimeout(() => {
+  const out = {};
+  try {
+    document.querySelector('.viewtoggle button[data-view="map"]').click();
+    out.bundles = document.querySelectorAll('.wires.base path.wire.bundle').length;
+    out.exact = document.querySelectorAll('.wires.base path.wire:not(.bundle)').length;
+    out.labels = [...document.querySelectorAll('.bundle-n')].map(t => t.textContent);
+    const open = [...document.querySelectorAll('.file-name, .comp-name.file-fold')].find(n => n.getAttribute('aria-expanded') === 'false' && n.textContent.includes('core'));
+    if (open) open.click();
+    [...document.querySelectorAll('.box')].find(b => b.querySelector('.n')?.textContent === 'f3').click();
+    out.focusLines = document.querySelectorAll('.wires.top path.wire').length;
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement('pre'); pre.id = 'smoke'; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_a_busy_map_rests_with_one_line_per_pair_of_cards(tmp_path):
+    # 35 changed functions in a/core.py, each called from its own function in b/use.py: 35 lines between two
+    # cards. At rest they are one line carrying the count; a selected method draws its own lines.
+    n = 35
+    core = "".join(f"def f{i}(x):\n    return x + {i}\n\n\n" for i in range(n))
+    use = "from a.core import " + ", ".join(f"f{i}" for i in range(n)) + "\n\n\n" + "".join(
+        f"def g{i}(x):\n    return f{i}(x)\n\n\n" for i in range(n))
+    m = run(make_repo(tmp_path / "r", {"a/core.py": core, "b/use.py": use},
+                      {"a/core.py": core.replace("return x + ", "return x * "), "b/use.py": use}))
+    assert len(m["edges"]) == n
+    out = run_in_browser(render(m), tmp_path, BUNDLES)
+    assert "error" not in out, out
+    assert (out["bundles"], out["exact"], out["labels"]) == (1, 0, [str(n)])
+    assert out["focusLines"] == 1  # g3 -> f3
