@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8GxUZNZ5hksrwHN/BLtVIO4V63H/6c+3pz2x65NT6m8='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ycp4XFMXudW4kd0onsX3GOLVsaw9LqIfiOvNbgqrDEo='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#3206 Avoid creating the discarded reflective adapter for the runtime type</title>
 <style>
 :root {
@@ -2417,8 +2417,16 @@ const settle = () => { if (!fontsReady) { fontsReady = true; route(); } };
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
 setTimeout(settle, 1200);
 let raf = 0;
-new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(board);
-new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(mapEl);
+// Lines are drawn from where the boxes are, so they are drawn again whenever any of that moves: the map, the
+// board, or any one card (a card in a short column can change height without the board changing size, and its
+// arrows then landed beside the boxes they meant).
+const relayout = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (state.view === "map") route(); }); };
+const watch = new ResizeObserver(relayout);
+watch.observe(board);
+watch.observe(mapEl);
+for (const region of compEl.values()) watch.observe(region);
+addEventListener("pageshow", relayout);  // a page brought back from the browser's cache
+document.addEventListener("visibilitychange", () => { if (!document.hidden) relayout(); });
 })();
 </script>
 </body>
