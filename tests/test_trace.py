@@ -262,3 +262,27 @@ def test_an_interceptor_entry_shows_where_it_is_registered(tmp_path):
     assert "interceptor: runs before each request it is registered for: LoginInterceptor.preHandle" in text
     assert ('registered in AppConfiguration.addInterceptors AppConfiguration.java:2:\n'
             '    registry.addInterceptor(new LoginInterceptor()).addPathPatterns("/**").excludePathPatterns("/login");') in text
+
+
+def test_a_removed_route_is_named_in_the_map_and_the_text(tmp_path):
+    controller = """
+        @RestController
+        @RequestMapping("cluster")
+        public class ClusterController {
+            @GetMapping(value = "/list")
+            public String list() { return "all"; }
+            @GetMapping(value = "/query-by-code")
+            public String queryByCode(long code) { return "one"; }
+        }
+    """
+    after = controller.replace('''            @GetMapping(value = "/query-by-code")
+            public String queryByCode(long code) { return "one"; }
+''', "")
+    m = run(make_repo(tmp_path / "c", {"src/main/java/ClusterController.java": controller},
+                      {"src/main/java/ClusterController.java": after}))
+    gone = box(m, "ClusterController.queryByCode", "deleted")
+    assert gone["was_entry"] == "GET /cluster/query-by-code"
+    assert gone["was_entry_evidence"] == ['@RequestMapping("cluster")', '@GetMapping(value = "/query-by-code")']
+    text = as_text(m)
+    assert ('was an entry point, gone with it: GET /cluster/query-by-code  '
+            '(@RequestMapping("cluster") @GetMapping(value = "/query-by-code"))') in text

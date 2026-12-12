@@ -19,6 +19,7 @@ from .model import Def
 from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty,
                       sole_implementation)
 from .syntax import fit
+from .entry import entry_of, evidence
 from .trace import reach
 from .typer import Typer
 
@@ -796,6 +797,10 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "reach": (reach(d, [(c["def"], c["confidence"], c["line"], c.get("via"))
                                 for c in callers_of.get(b.id, {}).values()], up)
                       if b.status in ("added", "modified") and not is_test_path(d.path) and d.kind != "test" else None),
+            # A removed method a framework called: the route or job goes away with it.
+            "was_entry": (entry_of(d) if b.status == "deleted" and not is_test_path(d.path) else None),
+            "was_entry_evidence": (evidence(d) if b.status == "deleted" and not is_test_path(d.path)
+                                   and entry_of(d) else []),
         })
 
     by_id = {b["id"]: b for b in out_boxes}

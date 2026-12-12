@@ -86,6 +86,9 @@ def as_text(model: dict) -> str:
             out.append(f"  is itself an entry point: {r['entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
         elif not b["callers"] and b["status"] != "deleted":
             out.append("  nothing in the repo calls it")
+        if b.get("was_entry"):
+            ev = b.get("was_entry_evidence") or []
+            out.append(f"  was an entry point, gone with it: {b['was_entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
         if r and r["ends"]:
             ids = sorted({entry_id[_key(e["steps"][0])] for e in r["ends"]}, key=lambda s: int(s[1:]))
             notes = [_plural(r["methods"], "method") + " on the way"]

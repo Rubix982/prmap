@@ -1926,6 +1926,7 @@ function renderDetail(b) {
   }
   const r = b.reach;
   if (r && r.entry) kids.push(el("p", { class: "note", text: `Itself an entry point: ${r.entry}` }));
+  if (b.was_entry) kids.push(el("p", { class: "note danger", text: `Was an entry point, gone with it: ${b.was_entry}` }));
   if (r && r.ends.length) {
     const total = r.ends.length + r.more_entries + r.more_roots;
     kids.push(el("h2", null, "Reached from", el("span", { class: "ct", text: total })));

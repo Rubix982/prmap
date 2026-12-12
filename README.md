@@ -181,7 +181,8 @@ a test (`tests/test_hostile_input.py`).
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
 - **What breaks**: a removed method lists every line that still calls it,
-  right above its removed code. A changed signature checks each caller
+  right above its removed code, and if a framework called it, the route or job
+  that goes away with it ("Was an entry point, gone with it: GET /cluster/query-by-code"). A changed signature checks each caller
   against the new parameters: "fits the new signature", or why not
   ("doesn't fit: leaves out price").
 - **Components view** (`C`, or Components in the bar): one card per component,
