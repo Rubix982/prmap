@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Maps of open pull requests</title>
+<style>
+  :root { color-scheme: light dark; --ink: #1d2433; --ink2: #5b6476; --line: #dde2ea; --link: #1f5fbf; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e6e9ef; --ink2: #a3abba; --line: #333a46; --link: #7fb0ff; } }
+  body { margin: 0; font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
+  main { max-width: 42rem; margin: 0 auto; padding: 3.5rem 1.25rem 4rem; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 1rem; }
+  p { margin: 0 0 1rem; color: var(--ink2); }
+  ul { list-style: none; padding: 0; margin: 2rem 0; border-top: 1px solid var(--line); }
+  li { padding: 0.9rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.15rem; }
+  li > a { font: 600 0.95rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  li span { color: var(--ink); }
+  small { color: var(--ink2); font-size: 0.85rem; }
+  a { color: var(--link); }
+  footer { font-size: 0.9rem; color: var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+<h1>Maps of open pull requests</h1>
+<p>Each page maps one open pull request: the methods it adds, changes or removes, everything in the repository that calls them, and the routes they are reached from.</p>
+<p>They were made with prmap, a tool I'm building, to ask the people reviewing these pull requests whether a map shows them anything the diff doesn't. Each page is a single static file and loads nothing from the network.</p>
+<ul>
+<li><a href="httpx-3927.html">encode/httpx #3927</a><span>Harden decompression bounds, Content-Encoding depth, URL/header parsin</span><small>made from commit be05123a6d, 12 December 2026 &middot; <a href="https://github.com/encode/httpx/pull/3927">the pull request</a></small></li>
+<li><a href="jackson-databind-6075.html">FasterXML/jackson-databind #6075</a><span>Fix #4889: Support single-Map `@JsonAnySetter` methods</span><small>made from commit a1d01511bd, 12 December 2026 &middot; <a href="https://github.com/FasterXML/jackson-databind/pull/6075">the pull request</a></small></li>
+<li><a href="axum-4016.html">tokio-rs/axum #4016</a><span>axum: invoke nested router fallback on missing root/slash path</span><small>made from commit b0134444b1, 12 December 2026 &middot; <a href="https://github.com/tokio-rs/axum/pull/4016">the pull request</a></small></li>
+<li><a href="dolphinscheduler-18793.html">apache/dolphinscheduler #18793</a><span>[Fix-18792][Tools] Preserve workflow and task ownership in lineage mig</span><small>made from commit 3fb054fcce, 12 December 2026 &middot; <a href="https://github.com/apache/dolphinscheduler/pull/18793">the pull request</a></small></li>
+<li><a href="gson-3206.html">google/gson #3206</a><span>Avoid creating the discarded reflective adapter for the runtime type</span><small>made from commit b622df8b22, 12 December 2026 &middot; <a href="https://github.com/google/gson/pull/3206">the pull request</a></small></li>
+</ul>
+<footer>Each page contains code from the pull request it maps, which belongs to its authors under that project's licence. For a question or a correction, open an issue in <a href="https://github.com/Rubix982/prmap-maps">this repository</a>.</footer>
+</main>
+</body>
+</html>

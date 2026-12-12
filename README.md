@@ -1,0 +1,17 @@
+# Maps of open pull requests
+
+Each page maps one open pull request: the methods it adds, changes or removes, everything in the repository
+that calls them, and the routes they are reached from. They were made with prmap, a tool I'm building, to ask
+the people reviewing these pull requests whether a map shows them anything the diff doesn't.
+
+Open them at https://rubix982.github.io/prmap-maps/. Each page is a single static file and loads nothing from
+the network.
+
+- [encode/httpx #3927](httpx-3927.html): Harden decompression bounds, Content-Encoding depth, URL/header parsin ([the pull request](https://github.com/encode/httpx/pull/3927), commit be05123a6d)
+- [FasterXML/jackson-databind #6075](jackson-databind-6075.html): Fix #4889: Support single-Map `@JsonAnySetter` methods ([the pull request](https://github.com/FasterXML/jackson-databind/pull/6075), commit a1d01511bd)
+- [tokio-rs/axum #4016](axum-4016.html): axum: invoke nested router fallback on missing root/slash path ([the pull request](https://github.com/tokio-rs/axum/pull/4016), commit b0134444b1)
+- [apache/dolphinscheduler #18793](dolphinscheduler-18793.html): [Fix-18792][Tools] Preserve workflow and task ownership in lineage mig ([the pull request](https://github.com/apache/dolphinscheduler/pull/18793), commit 3fb054fcce)
+- [google/gson #3206](gson-3206.html): Avoid creating the discarded reflective adapter for the runtime type ([the pull request](https://github.com/google/gson/pull/3206), commit b622df8b22)
+
+Each page contains code from the pull request it maps, which belongs to its authors under that project's
+licence. For a question or a correction, open an issue here.
