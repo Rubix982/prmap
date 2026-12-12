@@ -182,6 +182,16 @@ a test (`tests/test_hostile_input.py`).
 - **Select a box** to see who calls it, with the calling line itself
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
+- **Behaviour**: for a changed method, what it now does differently, read from
+  its old and new code: what it can return and what it raises or throws, each
+  with the condition it sits under, and the fields it writes, before in red and
+  now in green (`+ raise DecodingError("Decompressed content exceeds maximum
+  allowed size.") when len(drained) + len(tail) > MAX_DECOMPRESSED_SIZE`). Nothing
+  runs, so it is what the code says it can do, not values seen at run time, and
+  a return that only renames a variable counts as a change. A changed method
+  that now raises is also listed under "Worth a look", with how many callers
+  outside the PR may meet it. Python, Java, C#, JavaScript/TypeScript, Go and
+  Rust.
 - **What breaks**: a removed method lists every line that still calls it,
   right above its removed code, and if a framework called it, the route or job
   that goes away with it ("Was an entry point, gone with it: GET /cluster/query-by-code"). A changed signature checks each caller
@@ -255,8 +265,9 @@ method with its signature (and the old one), every caller as `path:line`
 (marked "inferred" with the reason where the link is not proven, BREAKS where
 a call no longer fits),
 and, once per route or job, the calls from it down to every changed method it
-reaches, with the annotation each route was read from. It also carries the
-change itself: each method's changed lines, and every other changed line
+reaches, with the annotation each route was read from, and what each changed
+method now returns, raises and writes differently. It also carries the change
+itself: each method's changed lines, and every other changed line
 outside the tests (imports, fields, and files prmap does not parse, such as
 SQL in XML or YAML settings), so an agent need not run `git diff`. A line says
 which files prmap read to find callers. An agent such as Claude Code can run

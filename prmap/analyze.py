@@ -19,6 +19,7 @@ from .model import Def
 from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty,
                       sole_implementation)
 from .syntax import fit
+from .behaviour import diff as behaviour_diff, exception_name
 from .entry import entry_of, evidence
 from .trace import reach
 from .typer import Typer
@@ -841,6 +842,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                                  None if c["confidence"] == "sure" else why_inferred(d, c.get("call"), c.get("via")))
                                 for c in callers_of.get(b.id, {}).values()], up)
                       if b.status in ("added", "modified") and not is_test_path(d.path) and d.kind != "test" else None),
+            # What it does differently: returns, raises, early exits and fields written, old code against new.
+            "behaviour": (behaviour_diff(b.old, d) if b.status == "modified" and b.old is not None
+                          and not is_test_path(d.path) else None),
             # A removed method a framework called: the route or job goes away with it.
             "was_entry": (entry_of(d) if b.status == "deleted" and not is_test_path(d.path) else None),
             "was_entry_evidence": (evidence(d) if b.status == "deleted" and not is_test_path(d.path)
@@ -911,6 +915,19 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 and not b["name"].startswith(("__", "test", "Test")) and b["name"] not in ("main", "init")):
             hints.append({"level": "info", "box": b["id"],
                           "text": f"{b['qual']} is new and not called anywhere yet"})
+    # A changed method that now raises: its callers meet a new way for it to fail. A few of these, by name.
+    raising = []
+    for b in out_boxes:
+        new_raises = ((b.get("behaviour") or {}).get("raises") or {}).get("now") or []
+        names = sorted({n for n in (exception_name(r) for r in new_raises) if n})
+        if names and not b["test"]:
+            callers = sum(1 for c in b["callers"] if not c["touched"] and not c["test"])
+            raising.append((callers, b, names))
+    for callers, b, names in sorted(raising, key=lambda x: -x[0])[:3]:
+        hints.append({"level": "warn", "box": b["id"],
+                      "text": f"{b['qual']} now raises {', '.join(names[:3])}"
+                              + (f", and {callers} {'caller' if callers == 1 else 'callers'} outside this PR may meet it"
+                                 if callers else "")})
     order = {"danger": 0, "warn": 1, "info": 2}
     hints = sorted(hints, key=lambda h: order[h["level"]])[:14]
 

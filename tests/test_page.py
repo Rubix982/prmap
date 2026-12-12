@@ -158,6 +158,7 @@ setTimeout(() => {
     out.downBarHidden = document.querySelector(".panel .diff .more.down").hidden;
     out.lastLine = [...document.querySelectorAll(".panel .diff .row .t")].pop().textContent;
     out.reach = [...document.querySelectorAll(".panel .rel.reach li")].map(li => li.innerText.replace(/\\s+/g, " "));
+    out.behaviour = [...document.querySelectorAll(".panel .beh .brow")].map(r => r.textContent);
     box.click();
   } catch (e) { out.error = String(e); }
   setTimeout(() => {
@@ -260,6 +261,8 @@ def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model,
     assert out["rowsAfterDown"] == out["rowsAfterUp"] + down
     assert out["downBarHidden"] and out["lastLine"].strip() == lines[-1].strip()
     # Where outside code reaches the change: one row per route, then the methods on the way down to it.
+    # What it now does, read from the old and new code: returns the order it already made for a repeated key.
+    assert out["behaviour"] == ["+now: existing when existing"]
     assert sorted(out["reach"]) == ["POST /admin/carts/import bulk_import›OrderService.create_order",
                                     "POST /checkout checkout›OrderService.create_order"]
 

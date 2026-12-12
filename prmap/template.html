@@ -465,6 +465,19 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
   font-weight: 650;
 }
 .panel h2 .ct { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.beh { display: grid; gap: 2px; }
+.beh .bk { margin-top: 8px; font-size: 12px; color: var(--ink2); }
+.beh .bk:first-child { margin-top: 0; }
+.beh .brow { display: block; padding: 3px 8px 3px 22px; text-indent: -14px; border-radius: 4px;
+             font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+.beh .brow.before { background: var(--del-bg); }
+.beh .brow.now { background: var(--new-bg); }
+.beh .bs { display: inline-block; width: 14px; text-indent: 0; font-weight: 600; }
+.beh .brow.before .bs { color: var(--del); }
+.beh .brow.now .bs { color: var(--new); }
+.beh code { font: inherit; color: var(--ink); }
+.beh .bw { font-family: var(--sans); color: var(--ink2); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .panel h2 .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
 .sw.in { background: var(--focus); }
 .sw.out { background: var(--out); }
@@ -2038,6 +2051,31 @@ function reachItem(group, b) {
   return el("li", null, el("div", { class: "item" }, body));
 }
 
+// What the method does differently, read from its old and new code (not run): what it can return or raise,
+// each with the condition it sits under, and the fields it writes. Before in red, now in green, like the diff below.
+const BEHAVIOUR = [["raises", "Raises"], ["returns", "Returns"], ["writes", "Writes"]];
+function behaviourSection(bh) {
+  const n = BEHAVIOUR.reduce((k, [key]) => k + (bh[key] ? bh[key].before.length + bh[key].now.length : 0), 0);
+  const box = el("div", { class: "beh" });
+  for (const [key, label] of BEHAVIOUR) {
+    const g = bh[key];
+    if (!g) continue;
+    box.append(el("div", { class: "bk", text: label }));
+    for (const [side, items] of [["before", g.before], ["now", g.now]]) {
+      for (const item of items) {
+        const at = key === "writes" ? -1 : item.lastIndexOf(" when ");
+        const code = at < 0 ? item : item.slice(0, at), when = at < 0 ? "" : item.slice(at + 1);
+        box.append(el("div", { class: "brow " + side },
+          el("span", { class: "bs", "aria-hidden": "true", text: side === "now" ? "+" : "\u2212" }),
+          el("span", { class: "visually-hidden", text: side === "now" ? "now: " : "before: " }),
+          el("code", { text: code }), when ? el("span", { class: "bw", text: " " + when }) : null));
+      }
+    }
+  }
+  return [el("h2", null, "Behaviour", el("span", { class: "ct", text: n })), box,
+          el("p", { class: "more", text: "Read from the old and new code, not run." })];
+}
+
 function relList(items, kind, cap = 10) {
   const ul = el("ul", { class: "rel" }, items.slice(0, cap).map(c => relItem(c, kind)));
   if (items.length <= cap) return [ul];
@@ -2273,6 +2311,7 @@ function renderDetail(b) {
     kids.push(el("p", { class: "lost" }, "No longer calls ",
       b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
   }
+  if (b.behaviour) kids.push(...behaviourSection(b.behaviour));
   if (b.diff && b.diff.length) {
     const block = withContext(diffBlock(b.diff), b);
     const wrapBtn = el("button", { class: "toggle", type: "button", "aria-pressed": String(block.classList.contains("wrap")),

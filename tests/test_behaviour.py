@@ -1,0 +1,67 @@
+"""The behaviour difference of a changed method: what it can return and raise, and the fields it writes, read
+from its old and new code."""
+
+import pytest
+
+from conftest import box
+from prmap.behaviour import diff, exception_name
+from prmap.langs import extract
+from prmap.text import as_text
+
+SAME_CHANGE = {
+    "python": ("a.py", "class S:\n    def put(self, x):\n        return x\n",
+               "class S:\n    def put(self, x):\n        if x < 0:\n            raise ValueError('neg')\n"
+               "        self.count = x\n        return x * 2\n", "raise ValueError('neg')", "self.count"),
+    "java": ("S.java", "class S { int put(int x) { return x; } }",
+             "class S { int put(int x) { if (x < 0) throw new IllegalArgumentException(\"neg\"); this.count = x; return x * 2; } }",
+             'throw new IllegalArgumentException("neg")', "this.count"),
+    "csharp": ("S.cs", "class S { int Put(int x) { return x; } }",
+               "class S { int Put(int x) { if (x < 0) { throw new ArgumentException(\"neg\"); } this.count = x; return x * 2; } }",
+               'throw new ArgumentException("neg")', "this.count"),
+    "typescript": ("s.ts", "class S { put(x: number) { return x } }",
+                   "class S { put(x: number) { if (x < 0) { throw new Error('neg') } this.count = x; return x * 2 } }",
+                   "throw new Error('neg')", "this.count"),
+    "go": ("s.go", "package s\nfunc (s *S) Put(x int) int {\n return x\n}\n",
+           "package s\nfunc (s *S) Put(x int) int {\n if x < 0 { panic(\"neg\") }\n s.count = x\n return x * 2\n}\n",
+           'panic("neg")', "s.count"),
+    "rust": ("s.rs", "impl S {\n fn put(&mut self, x: i32) -> i32 {\n  x\n }\n}\n",
+             "impl S {\n fn put(&mut self, x: i32) -> i32 {\n  if x < 0 { panic!(\"neg\"); }\n  self.count = x;\n  x * 2\n }\n}\n",
+             'panic!("neg")', "self.count"),
+}
+
+
+def put(path, src):
+    return next(d for d in extract(path, src.encode()) if d.name.lower() == "put")
+
+
+@pytest.mark.parametrize("lang", sorted(SAME_CHANGE))
+def test_the_same_change_reads_the_same_in_every_language(lang):
+    path, old, new, raised, field = SAME_CHANGE[lang]
+    assert diff(put(path, old), put(path, new)) == {
+        "raises": {"before": [], "now": [f"{raised} when x < 0"]},
+        "returns": {"before": ["x"], "now": ["x * 2"]},
+        "writes": {"before": [], "now": [field]},
+    }
+
+
+def test_nothing_differs_and_names_of_what_is_raised():
+    same = put("a.py", "def put(x):\n    return x\n")
+    assert diff(same, same) is None
+    assert exception_name('raise ProtocolError("bad", request=r) when "=" not in s') == "ProtocolError"
+    assert exception_name('throw new IllegalStateException("x")') == "IllegalStateException"
+    assert exception_name('panic!("neg")') == "panic!"
+
+
+def test_a_call_over_several_lines_reads_as_one():
+    old = put("a.py", "def put(x):\n    return x\n")
+    new = put("a.py", "def put(x):\n    if not x:\n        raise ValueError(\n            'empty',\n        )\n    return x\n")
+    assert diff(old, new)["raises"]["now"] == ["raise ValueError('empty') when not x"]
+
+
+def test_the_demo_says_what_its_changed_methods_now_do(demo_model):
+    assert box(demo_model, "checkout")["behaviour"] == {"returns": {"before": [], "now": [
+        '{"error": "too many checkouts, try again in a minute"}, 429 when not LIMITER.allow(_client_key(request))']}}
+    assert box(demo_model, "OrderService.create_order")["behaviour"]["returns"]["now"] == ["existing when existing"]
+    text = as_text(demo_model)
+    assert "  now returns: existing when existing" in text
+    assert "  returned before: amount when coupon is None" in text

@@ -8,10 +8,10 @@
   "base_label": "main",
   "head_label": "rate-limit-checkout",
   "repo_name": "demo-shop",
-  "base_sha": "09a0b354ca46e64412b87d291932d1528af6827a",
-  "head_sha": "c288510f2b341807af539eda95bf48743c192ef5",
+  "base_sha": "32d69937d500650d3cb611eebfb7a73909afcc5c",
+  "head_sha": "3ef59b9d621ef40646121771c331dbf176334270",
   "blob_base": null,
-  "generated": "2026-12-12 21:07"
+  "generated": "2026-12-12 22:50"
  },
  "summary": {
   "added": 6,
@@ -461,7 +461,8 @@
      "new": true,
      "removed_target": false,
      "call_line": 29,
-     "code": "if not LIMITER.allow(_client_key(request)):"
+     "code": "if not LIMITER.allow(_client_key(request)):",
+     "why": null
     },
     {
      "id": "b9",
@@ -474,7 +475,8 @@
      "new": true,
      "removed_target": false,
      "call_line": 29,
-     "code": "if not LIMITER.allow(_client_key(request)):"
+     "code": "if not LIMITER.allow(_client_key(request)):",
+     "why": null
     },
     {
      "id": null,
@@ -487,7 +489,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 31,
-     "code": "cart = Cart.load(request.user_id)"
+     "code": "cart = Cart.load(request.user_id)",
+     "why": null
     },
     {
      "id": "b2",
@@ -500,7 +503,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 33,
-     "code": "order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"
+     "code": "order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
+     "why": null
     },
     {
      "id": null,
@@ -513,7 +517,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 34,
-     "code": "return {\"order\": order.to_dict()}"
+     "code": "return {\"order\": order.to_dict()}",
+     "why": "matched by name only (order.to_dict)"
     }
    ],
    "lost_calls": [],
@@ -530,6 +535,14 @@
     "methods": 0,
     "tests": 0,
     "deeper": false
+   },
+   "behaviour": {
+    "returns": {
+     "before": [],
+     "now": [
+      "{\"error\": \"too many checkouts, try again in a minute\"}, 429 when not LIMITER.allow(_client_key(request))"
+     ]
+    }
    },
    "was_entry": null,
    "was_entry_evidence": []
@@ -653,6 +666,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": false,
      "test": false,
      "code": "cart.add_line(sku, qty)",
@@ -676,12 +690,14 @@
         "line": 15,
         "call_line": 18,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/cart/items\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -693,6 +709,7 @@
     "tests": 0,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -941,6 +958,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": false,
      "test": false,
      "code": "return [service.create_order(c, None) for c in carts]",
@@ -955,6 +973,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",
@@ -969,6 +988,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": false,
      "test": true,
      "code": "order = OrderService().create_order(cart, None)",
@@ -983,6 +1003,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": true,
      "code": "first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
@@ -1003,7 +1024,8 @@
      "new": true,
      "removed_target": false,
      "call_line": 9,
-     "code": "existing = find_by_idempotency_key(idempotency_key)"
+     "code": "existing = find_by_idempotency_key(idempotency_key)",
+     "why": null
     },
     {
      "id": "b3",
@@ -1016,7 +1038,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 12,
-     "code": "subtotal = self._total(cart)"
+     "code": "subtotal = self._total(cart)",
+     "why": null
     },
     {
      "id": "b4",
@@ -1029,7 +1052,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 13,
-     "code": "subtotal = apply_discount(subtotal, coupon)"
+     "code": "subtotal = apply_discount(subtotal, coupon)",
+     "why": null
     },
     {
      "id": null,
@@ -1042,7 +1066,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 14,
-     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"
+     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
+     "why": null
     },
     {
      "id": "b8",
@@ -1055,7 +1080,8 @@
      "new": true,
      "removed_target": false,
      "call_line": 14,
-     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"
+     "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
+     "why": null
     },
     {
      "id": null,
@@ -1068,7 +1094,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 16,
-     "code": "order.save()"
+     "code": "order.save()",
+     "why": null
     }
    ],
    "lost_calls": [
@@ -1087,12 +1114,14 @@
         "line": 11,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/admin/carts/import\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": "POST /checkout",
@@ -1104,12 +1133,14 @@
         "line": 27,
         "call_line": 33,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -1120,6 +1151,14 @@
     "methods": 2,
     "tests": 2,
     "deeper": false
+   },
+   "behaviour": {
+    "returns": {
+     "before": [],
+     "now": [
+      "existing when existing"
+     ]
+    }
    },
    "was_entry": null,
    "was_entry_evidence": []
@@ -1283,6 +1322,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "subtotal = self._total(cart)",
@@ -1303,7 +1343,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 27,
-     "code": "return round_cents(sum(line.price * line.qty for line in lines))"
+     "code": "return round_cents(sum(line.price * line.qty for line in lines))",
+     "why": null
     }
    ],
    "lost_calls": [],
@@ -1320,7 +1361,8 @@
         "line": 11,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -1328,12 +1370,14 @@
         "line": 7,
         "call_line": 12,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/admin/carts/import\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": "POST /checkout",
@@ -1345,7 +1389,8 @@
         "line": 27,
         "call_line": 33,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -1353,12 +1398,14 @@
         "line": 7,
         "call_line": 12,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -1369,6 +1416,16 @@
     "methods": 3,
     "tests": 2,
     "deeper": false
+   },
+   "behaviour": {
+    "returns": {
+     "before": [
+      "round_cents(sum(line.price * line.qty for line in cart.lines))"
+     ],
+     "now": [
+      "round_cents(sum(line.price * line.qty for line in lines))"
+     ]
+    }
    },
    "was_entry": null,
    "was_entry_evidence": []
@@ -1553,6 +1610,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "subtotal = apply_discount(subtotal, coupon)",
@@ -1576,7 +1634,8 @@
         "line": 11,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -1584,12 +1643,14 @@
         "line": 7,
         "call_line": 13,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/admin/carts/import\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": "POST /checkout",
@@ -1601,7 +1662,8 @@
         "line": 27,
         "call_line": 33,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -1609,12 +1671,14 @@
         "line": 7,
         "call_line": 13,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -1625,6 +1689,18 @@
     "methods": 3,
     "tests": 2,
     "deeper": false
+   },
+   "behaviour": {
+    "returns": {
+     "before": [
+      "amount * (1 - coupon.percent / 100)",
+      "amount when coupon is None"
+     ],
+     "now": [
+      "amount when coupon is None or coupon.expired",
+      "max(0, amount * (1 - coupon.percent / 100))"
+     ]
+    }
    },
    "was_entry": null,
    "was_entry_evidence": []
@@ -1750,7 +1826,8 @@
      "new": true,
      "removed_target": false,
      "call_line": 11,
-     "code": "<LineItem key={l.sku} line={l} />"
+     "code": "<LineItem key={l.sku} line={l} />",
+     "why": null
     }
    ],
    "lost_calls": [
@@ -1767,6 +1844,16 @@
     "methods": 0,
     "tests": 0,
     "deeper": false
+   },
+   "behaviour": {
+    "returns": {
+     "before": [
+      "(<ul> {cart.lines.map((l) => (<li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}</li>))} </ul>)"
+     ],
+     "now": [
+      "(<ul> {cart.lines.map((l) => (<LineItem key={l.sku} line={l} />))} </ul>)"
+     ]
+    }
    },
    "was_entry": null,
    "was_entry_evidence": []
@@ -1970,6 +2057,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;",
@@ -1993,7 +2081,8 @@
         "line": 7,
         "call_line": 11,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "LineItem",
@@ -2001,10 +2090,12 @@
         "line": 3,
         "call_line": 4,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
-      "evidence": []
+      "evidence": [],
+      "public": true
      }
     ],
     "entry": null,
@@ -2015,6 +2106,16 @@
     "methods": 2,
     "tests": 0,
     "deeper": false
+   },
+   "behaviour": {
+    "returns": {
+     "before": [
+      "\"$\" + amount.toFixed(2)"
+     ],
+     "now": [
+      "symbol + amount.toFixed(2)"
+     ]
+    }
    },
    "was_entry": null,
    "was_entry_evidence": []
@@ -2060,6 +2161,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "return round_cents(sum(line.price * line.qty for line in lines))",
@@ -2074,6 +2176,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": false,
      "test": false,
      "code": "return f\"{currency} {round_cents(amount):.2f}\"",
@@ -2097,7 +2200,8 @@
         "line": 11,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -2105,7 +2209,8 @@
         "line": 7,
         "call_line": 12,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService._total",
@@ -2113,12 +2218,14 @@
         "line": 25,
         "call_line": 27,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/admin/carts/import\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": "POST /checkout",
@@ -2130,7 +2237,8 @@
         "line": 27,
         "call_line": 33,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -2138,7 +2246,8 @@
         "line": 7,
         "call_line": 12,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService._total",
@@ -2146,12 +2255,14 @@
         "line": 25,
         "call_line": 27,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": null,
@@ -2163,7 +2274,8 @@
         "line": 5,
         "call_line": 7,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "format_price",
@@ -2171,10 +2283,12 @@
         "line": 4,
         "call_line": 5,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
-      "evidence": []
+      "evidence": [],
+      "public": true
      }
     ],
     "entry": null,
@@ -2186,6 +2300,7 @@
     "tests": 2,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -2298,6 +2413,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",
@@ -2321,7 +2437,8 @@
         "line": 11,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -2329,12 +2446,14 @@
         "line": 7,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/admin/carts/import\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": "POST /checkout",
@@ -2346,7 +2465,8 @@
         "line": 27,
         "call_line": 33,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -2354,12 +2474,14 @@
         "line": 7,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -2371,6 +2493,7 @@
     "tests": 2,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -2458,6 +2581,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "if not LIMITER.allow(_client_key(request)):",
@@ -2481,12 +2605,14 @@
         "line": 27,
         "call_line": 29,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -2498,6 +2624,7 @@
     "tests": 0,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -2575,6 +2702,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "existing = find_by_idempotency_key(idempotency_key)",
@@ -2598,7 +2726,8 @@
         "line": 11,
         "call_line": 14,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -2606,12 +2735,14 @@
         "line": 7,
         "call_line": 9,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/admin/carts/import\")"
-      ]
+      ],
+      "public": true
      },
      {
       "label": "POST /checkout",
@@ -2623,7 +2754,8 @@
         "line": 27,
         "call_line": 33,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "OrderService.create_order",
@@ -2631,12 +2763,14 @@
         "line": 7,
         "call_line": 9,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -2648,6 +2782,7 @@
     "tests": 2,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -2756,6 +2891,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": false,
      "test": false,
      "code": "LIMITER = RateLimiter(per_minute=10, burst=3)",
@@ -2770,6 +2906,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": true,
      "code": "limiter = RateLimiter(per_minute=1, burst=2)",
@@ -2793,10 +2930,12 @@
         "line": 1,
         "call_line": 6,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
-      "evidence": []
+      "evidence": [],
+      "public": false
      }
     ],
     "entry": null,
@@ -2808,6 +2947,7 @@
     "tests": 1,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -2962,6 +3102,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "if not LIMITER.allow(_client_key(request)):",
@@ -2976,6 +3117,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": true,
      "code": "assert limiter.allow(\"a\") and limiter.allow(\"a\")",
@@ -2996,7 +3138,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 13,
-     "code": "tokens, last = self._refill(key)"
+     "code": "tokens, last = self._refill(key)",
+     "why": null
     }
    ],
    "lost_calls": [],
@@ -3013,12 +3156,14 @@
         "line": 27,
         "call_line": 29,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -3030,6 +3175,7 @@
     "tests": 1,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3166,6 +3312,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "tokens, last = self._refill(key)",
@@ -3189,7 +3336,8 @@
         "line": 27,
         "call_line": 29,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        },
        {
         "name": "RateLimiter.allow",
@@ -3197,12 +3345,14 @@
         "line": 12,
         "call_line": 13,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
       "evidence": [
        "@app.post(\"/checkout\")"
-      ]
+      ],
+      "public": true
      }
     ],
     "entry": null,
@@ -3214,6 +3364,7 @@
     "tests": 1,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3367,7 +3518,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 5,
-     "code": "limiter = RateLimiter(per_minute=1, burst=2)"
+     "code": "limiter = RateLimiter(per_minute=1, burst=2)",
+     "why": null
     },
     {
      "id": "b12",
@@ -3380,12 +3532,14 @@
      "new": false,
      "removed_target": false,
      "call_line": 6,
-     "code": "assert limiter.allow(\"a\") and limiter.allow(\"a\")"
+     "code": "assert limiter.allow(\"a\") and limiter.allow(\"a\")",
+     "why": null
     }
    ],
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3524,12 +3678,14 @@
      "new": false,
      "removed_target": false,
      "call_line": 10,
-     "code": "first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"
+     "code": "first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",
+     "why": null
     }
    ],
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3619,6 +3775,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": true,
      "test": false,
      "code": "<LineItem key={l.sku} line={l} />",
@@ -3639,7 +3796,8 @@
      "new": false,
      "removed_target": false,
      "call_line": 4,
-     "code": "return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;"
+     "code": "return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}</li>;",
+     "why": null
     }
    ],
    "lost_calls": [],
@@ -3656,10 +3814,12 @@
         "line": 7,
         "call_line": 11,
         "sure": true,
-        "via": null
+        "via": null,
+        "why": null
        }
       ],
-      "evidence": []
+      "evidence": [],
+      "public": true
      }
     ],
     "entry": null,
@@ -3671,6 +3831,7 @@
     "tests": 0,
     "deeper": false
    },
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3781,6 +3942,7 @@
      "confidence": "sure",
      "ref": false,
      "via": null,
+     "why": null,
      "touched": false,
      "test": false,
      "code": "orders = legacy_lookup(user_id)",
@@ -3793,6 +3955,7 @@
    "lost_calls": [],
    "base_side": true,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3825,6 +3988,7 @@
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3857,6 +4021,7 @@
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3889,6 +4054,7 @@
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3921,6 +4087,7 @@
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3953,6 +4120,7 @@
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   },
@@ -3985,6 +4153,7 @@
    "lost_calls": [],
    "base_side": false,
    "reach": null,
+   "behaviour": null,
    "was_entry": null,
    "was_entry_evidence": []
   }
@@ -3994,121 +4163,141 @@
    "from": "b18",
    "to": "b2",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b0",
    "to": "b2",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b19",
    "to": "b2",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b15",
    "to": "b2",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b20",
    "to": "b1",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b0",
    "to": "b12",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b14",
    "to": "b12",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b0",
    "to": "b9",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b21",
    "to": "b11",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b14",
    "to": "b11",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b22",
    "to": "b17",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b12",
    "to": "b13",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b2",
    "to": "b10",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b2",
    "to": "b3",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b2",
    "to": "b4",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b2",
    "to": "b8",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b3",
    "to": "b7",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b23",
    "to": "b7",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b16",
    "to": "b6",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   },
   {
    "from": "b5",
    "to": "b16",
    "confidence": "sure",
-   "ref": false
+   "ref": false,
+   "why": null
   }
  ],
  "hints": [

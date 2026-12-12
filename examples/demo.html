@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2i0YZ7XiKsTL8cADAAV06g9ubD8zNHEG8EHfckQ/FeA='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8GxUZNZ5hksrwHN/BLtVIO4V63H/6c+3pz2x65NT6m8='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Rate limit checkout and make order creation idempotent</title>
 <style>
 :root {
@@ -19,6 +19,7 @@
   --chg: #8F5D00;   --chg-bg: #F8EBD2;
   --del: #B3342B;   --del-bg: #F9E2DF;
   --focus: #2350D6; --focus-bg: #E3EAFD;
+  --out: #D9480F;   /* what a method calls: orange against the blue of its callers */
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --col: 288px;
@@ -57,6 +58,7 @@
   --chg: #E6A945;   --chg-bg: #3A2D13;
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
+  --out: #FF8A3D;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -90,6 +92,7 @@
   --chg: #E6A945;   --chg-bg: #3A2D13;
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
+  --out: #FF8A3D;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -282,6 +285,13 @@ h1 {
   background: var(--card); border: 1px solid var(--ink); border-radius: 18px; font-size: 13.5px;
 }
 .isolated code { font: 500 12.5px var(--mono); }
+.backbtn {
+  position: absolute; left: 16px; top: 12px; z-index: 6; height: 32px; padding: 0 14px;
+  background: var(--card); color: var(--ink); border: 1px solid var(--ink); border-radius: 16px;
+  font: 13.5px var(--sans); cursor: pointer;
+}
+.backbtn:hover { background: var(--focus-bg); }
+.backbtn:not([hidden]) ~ .isolated { left: 172px; max-width: calc(100% - 188px); }
 .isolated button { border: 0; background: var(--focus-bg); color: var(--focus); border-radius: 13px; height: 26px; padding: 0 11px; cursor: pointer; font-size: 13px; }
 .resizer {
   position: absolute; top: 0; bottom: 0; right: var(--panel-w); width: 10px; margin-right: -5px;
@@ -323,6 +333,42 @@ h1 {
   text-align: left;
 }
 .boxes { display: flex; flex-direction: column; gap: 6px; }
+button.file-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; width: calc(100% + 8px);
+                   margin: 0 -4px; padding: 3px 4px; border: 0; border-radius: 6px; background: none;
+                   cursor: pointer; direction: ltr; text-align: left; }
+button.file-name:hover, button.comp-name.file-fold:hover { background: var(--focus-bg); color: var(--ink); }
+button.file-name .chev, button.comp-name.file-fold .chev {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 6px; flex: none;
+  border: 1px solid var(--ink3); border-radius: 4px; font-size: 9px; line-height: 1; color: var(--ink2);
+}
+button.file-name:hover .chev, button.comp-name.file-fold:hover .chev { border-color: var(--ink); color: var(--ink); }
+button.file-name .fl, button.comp-name.file-fold .fl { display: flex; flex-wrap: wrap; align-items: baseline;
+                                                         column-gap: 8px; min-width: 0; flex: 1; }
+button.file-name .fn, button.comp-name.file-fold .fn { min-width: 0; max-width: 100%; }
+button.file-name .fc, button.comp-name.file-fold .fc { color: var(--ink3); white-space: nowrap; font-weight: 400; }
+button.file-name .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+button.file-name .fn::before, button.file-name .fn::after { content: "\200E"; }
+button.file-name .chev, button.file-name .fc { flex: none; }
+button.comp-name.file-fold { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; width: calc(100% + 8px);
+                             margin-left: -4px; padding: 3px 4px; border: 0; border-radius: 6px;
+                             background: none; color: inherit; cursor: pointer; text-align: left; }
+button.comp-name.file-fold .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                                 direction: rtl; }
+button.comp-name.file-fold .fn::before, button.comp-name.file-fold .fn::after { content: "\200E"; }
+button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; font-weight: 400; }
+.comp.one-file .file.only { margin-top: 6px; }
+.file-name .chev, .fold .chev { display: inline-block; width: 1.1em; color: var(--ink3); }
+.file-name .fc { color: var(--ink3); }
+.file.folded .file-name { color: var(--ink); }
+.fold {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center;
+  min-height: 30px; padding: 4px 8px; border: 1px dashed var(--hair); border-radius: 7px;
+  background: none; color: var(--ink2); font: 12.5px var(--sans); text-align: left; cursor: pointer;
+}
+.fold:hover, button.file-name:hover { color: var(--ink); }
+.fold .g { text-align: center; }
+.fold.match, .file-name.match { outline: 2px solid var(--accent, #3b82f6); outline-offset: 1px; }
+.comp.long .box .sg { display: none; }
 
 .box {
   position: relative;
@@ -381,7 +427,7 @@ h1 {
 .box.sel { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
 .box.in { border-color: var(--focus); box-shadow: 0 0 0 2px var(--focus); }
 .box.in2 { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.box.out { border-color: var(--ink2); box-shadow: 0 0 0 1.5px var(--ink2); }
+.box.out { border-color: var(--out); box-shadow: 0 0 0 1.5px var(--out); }
 .focusing .box:not(.sel):not(.in):not(.in2):not(.out) { opacity: 0.3; }
 .focusing .comp.quiet { opacity: 0.6; }
 .searching .box:not(.match) { opacity: 0.25; }
@@ -392,7 +438,7 @@ h1 {
 .wire.dead { stroke: var(--del); opacity: 0.85; }
 .focusing .wires.base .wire { opacity: 0.16; }
 .wire.hot-in { stroke: var(--focus); stroke-width: 2.3; opacity: 1; }
-.wire.hot-out { stroke: var(--ink); stroke-width: 2; opacity: 1; }
+.wire.hot-out { stroke: var(--out); stroke-width: 2; opacity: 1; }
 .wire.hot-2 { stroke: var(--focus); stroke-width: 1.5; opacity: 0.4; }
 .wire.dead.hot-in, .wire.dead.hot-out { stroke: var(--del); }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
@@ -419,6 +465,28 @@ h1 {
   font-weight: 650;
 }
 .panel h2 .ct { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.beh { display: grid; gap: 2px; }
+.beh .bk { margin-top: 8px; font-size: 12px; color: var(--ink2); }
+.beh .bk:first-child { margin-top: 0; }
+.beh .brow { display: block; padding: 3px 8px 3px 22px; text-indent: -14px; border-radius: 4px;
+             font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+.beh .brow.before { background: var(--del-bg); }
+.beh .brow.now { background: var(--new-bg); }
+.beh .bs { display: inline-block; width: 14px; text-indent: 0; font-weight: 600; }
+.beh .brow.before .bs { color: var(--del); }
+.beh .brow.now .bs { color: var(--new); }
+.beh code { font: inherit; color: var(--ink); }
+.beh .bw { font-family: var(--sans); color: var(--ink2); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.panel h2 .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+.sw.in { background: var(--focus); }
+.sw.out { background: var(--out); }
+.focuskey {
+  position: absolute; right: 16px; top: 12px; z-index: 6; display: flex; gap: 14px; align-items: center;
+  padding: 6px 12px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px;
+  font: 12.5px var(--sans); color: var(--ink2); pointer-events: none;
+}
+.focuskey .sw { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .panel > :first-child { margin-top: 0; }
 .howto { margin: 0; color: var(--ink2); font-size: 14.5px; max-width: 46ch; }
 .back {
@@ -622,12 +690,12 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .box.sel { border-color: var(--focus); box-shadow: none; background: color-mix(in srgb, var(--focus) 13%, transparent); }
 .box.in { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 8%, transparent); }
 .box.in2 { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 4%, transparent); }
-.box.out { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.box.out { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--out) 10%, transparent); }
 .box.match { box-shadow: none; border-color: var(--focus); }
 .wire { stroke-width: 1.4; opacity: 0.6; stroke-linecap: round; }
 .wire.hot-in, .wire.hot-out { stroke-width: 2; }
 .bead { fill: var(--focus); }
-.bead.out { fill: var(--ink); }
+.bead.out { fill: var(--out); }
 .bead.dead { fill: var(--del); }
 .panel { padding: 18px 22px 40px; }
 .panel h2 { font-size: 13px; margin-top: 22px; }
@@ -640,6 +708,11 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .wire.hot-in, .wire.hot-out { stroke-width: 2.8; }
 .wire.lit { stroke: var(--focus); stroke-width: 2.8; opacity: 1; }
 .wires .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: help; }
+.wire.bundle { opacity: 0.55; stroke-linecap: round; }
+.wire.bundle.lit { opacity: 0.95; }
+.focusing .wires.base .wire.bundle { opacity: 0.1; }
+.bundle-n { font: 600 11px var(--sans); fill: var(--ink2); paint-order: stroke; stroke: var(--bg, #0f141b); stroke-width: 3px; }
+.focusing .wires.base .bundle-n { opacity: 0.2; }
 .box .sg { display: block; font: 11px/1.45 var(--mono); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .box .sg .pa.add { color: var(--new); font-weight: 600; }
 .box .sg .pa.gone { color: var(--del); text-decoration: line-through; }
@@ -719,13 +792,15 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
     <section class="list" id="list" hidden aria-label="Every method, as a table"></section>
     <section class="components" id="components" hidden aria-label="Components and the calls between them"></section>
     <div class="minimap" id="minimap" hidden title="Click or drag to move around the map"></div>
+    <button class="backbtn" id="backbtn" type="button" hidden>← All components</button>
+    <div class="focuskey" id="focuskey" hidden><span><span class="sw in"></span>Called by</span><span><span class="sw out"></span>Calls</span></div>
     <div class="isolated" id="isolated" hidden></div>
     <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
   </div>
   <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Side panel width" tabindex="0"></div>
   <aside class="panel" id="panel" aria-live="polite"></aside>
 </main>
-<script id="prmap-data" type="application/json">{"meta":{"title":"Rate limit checkout and make order creation idempotent","pr":null,"url":null,"author":null,"slug":null,"base_label":"main","head_label":"rate-limit-checkout","repo_name":"demo-shop","base_sha":"09a0b354ca46e64412b87d291932d1528af6827a","head_sha":"c288510f2b341807af539eda95bf48743c192ef5","blob_base":null,"generated":"2026-12-12 21:07"},"summary":{"added":6,"modified":9,"deleted":1,"outside_callers":6,"tests":{"added":2,"modified":0,"deleted":0},"components":5,"files":13,"off_map":2},"components":[{"id":"shop/api","name":"shop/api","rank":0,"order":0,"test":false,"files":[{"path":"shop/api/admin.py","short":"admin.py","boxes":["b18"]},{"path":"shop/api/routes.py","short":"routes.py","boxes":["b21","b20","b9","b0"]}],"counts":{"added":1,"modified":1,"deleted":0,"context":3}},{"id":"shop/cli","name":"shop/cli","rank":0,"order":1,"test":false,"files":[{"path":"shop/cli/report.py","short":"report.py","boxes":["b22"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"shop/db","name":"shop/db","rank":2,"order":0,"test":false,"files":[{"path":"shop/db/models.py","short":"models.py","boxes":["b1"]},{"path":"shop/db/queries.py","short":"queries.py","boxes":["b10","b17"]}],"counts":{"added":1,"modified":1,"deleted":1,"context":0}},{"id":"shop/services","name":"shop/services","rank":1,"order":0,"test":false,"files":[{"path":"shop/services/limits.py","short":"limits.py","boxes":["b11","b12","b13"]},{"path":"shop/services/orders.py","short":"orders.py","boxes":["b2","b3"]},{"path":"shop/services/pricing.py","short":"pricing.py","boxes":["b7","b4","b8"]}],"counts":{"added":3,"modified":5,"deleted":0,"context":0}},{"id":"shop/utils","name":"shop/utils","rank":0,"order":2,"test":false,"files":[{"path":"shop/utils/money.py","short":"money.py","boxes":["b23"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"tests","name":"tests","rank":0,"order":3,"test":true,"files":[{"path":"tests/test_limits.py","short":"test_limits.py","boxes":["b14"]},{"path":"tests/test_orders.py","short":"test_orders.py","boxes":["b19","b15"]}],"counts":{"added":2,"modified":0,"deleted":0,"context":1}},{"id":"web","name":"web","rank":1,"order":1,"test":false,"files":[{"path":"web/CartView.tsx","short":"CartView.tsx","boxes":["b16","b5"]},{"path":"web/format.ts","short":"format.ts","boxes":["b6"]}],"counts":{"added":1,"modified":2,"deleted":0,"context":0}}],"boxes":[{"id":"b0","name":"checkout","qual":"checkout","container":null,"kind":"function","status":"modified","path":"shop/api/routes.py","line":27,"end":34,"lang":"python","sig":"checkout(request)","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":1,"test":false,"component":"shop/api","diff":[["c",20,27,"@app.post(\"/checkout\")",[[5,9,"fn"],[10,21,"st"]]],["c",21,28,"def checkout(request):",[[0,3,"kw"],[4,12,"fn"]]],["a",null,29,"    if not LIMITER.allow(_client_key(request)):",[[4,6,"kw"],[7,10,"kw"],[19,24,"fn"],[25,36,"fn"]]],["a",null,30,"        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",[[8,14,"kw"],[16,23,"st"],[25,68,"st"],[71,74,"nu"]]],["c",22,31,"    cart = Cart.load(request.user_id)",[[16,20,"fn"]]],["c",23,32,"    service = OrderService()",[[14,26,"fn"]]],["d",24,null,"    order = service.create_order(cart, request.coupon)",[[20,32,"fn"]]],["a",null,33,"    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",[[20,32,"fn"],[87,90,"fn"],[91,108,"st"]]],["c",25,34,"    return {\"order\": order.to_dict()}",[[4,10,"kw"],[12,19,"st"],[27,34,"fn"]]]],"before":[],"after":[],"around":{"src":"head:shop/api/routes.py","start":27,"end":34,"new_side":true,"other_start":20,"other_end":25,"match_above":2,"match_below":0},"callers":[],"caller_total":0,"callees":[{"id":"b12","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":29,"code":"if not LIMITER.allow(_client_key(request)):"},{"id":"b9","name":"_client_key","path":"shop/api/routes.py","line":23,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":29,"code":"if not LIMITER.allow(_client_key(request)):"},{"id":null,"name":"Cart.load","path":"shop/db/models.py","line":15,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":31,"code":"cart = Cart.load(request.user_id)"},{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":33,"code":"order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))"},{"id":null,"name":"Order.to_dict","path":"shop/db/models.py","line":10,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":34,"code":"return {\"order\": order.to_dict()}"}],"lost_calls":[],"base_side":false,"reach":{"ends":[],"entry":"POST /checkout","entry_evidence":["@app.post(\"/checkout\")"],"more_entries":0,"more_roots":0,"entries":0,"methods":0,"tests":0,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b1","name":"add_line","qual":"Cart.add_line","container":"Cart","kind":"method","status":"modified","path":"shop/db/models.py","line":19,"end":20,"lang":"python","sig":"add_line(self, sku, qty, price)","old_sig":"add_line(self, sku, qty)","sig_changed":true,"note":"","plus":2,"minus":2,"test":false,"component":"shop/db","diff":[["d",19,null,"    def add_line(self, sku, qty):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["d",20,null,"        pass",[[8,12,"kw"]]],["a",null,19,"    def add_line(self, sku, qty, price):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["a",null,20,"        self.lines.append((sku, qty, price))",[[8,12,"kw"],[19,25,"fn"]]]],"before":[],"after":[],"around":{"src":"head:shop/db/models.py","start":19,"end":20,"new_side":true,"other_start":19,"other_end":20,"match_above":18,"match_below":6},"callers":[{"id":"b20","name":"add_item","path":"shop/api/routes.py","line":18,"confidence":"sure","ref":false,"via":null,"touched":false,"test":false,"code":"cart.add_line(sku, qty)","fit":"breaks","fit_reason":"leaves out price"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /cart/items","sure":true,"steps":[{"name":"add_item","path":"shop/api/routes.py","line":15,"call_line":18,"sure":true,"via":null}],"evidence":["@app.post(\"/cart/items\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":1,"tests":0,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b2","name":"create_order","qual":"OrderService.create_order","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":7,"end":17,"lang":"python","sig":"create_order(self, cart, coupon, idempotency_key=None)","old_sig":"create_order(self, cart, coupon)","sig_changed":true,"note":"","plus":7,"minus":2,"test":false,"component":"shop/services","diff":[["d",8,null,"    def create_order(self, cart, coupon):",[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"]]],["a",null,7,"    def create_order(self, cart, coupon, idempotency_key=None):",[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"],[57,61,"nu"]]],["a",null,8,"        if idempotency_key:",[[8,10,"kw"]]],["a",null,9,"            existing = find_by_idempotency_key(idempotency_key)",[[23,46,"fn"]]],["a",null,10,"            if existing:",[[12,14,"kw"]]],["a",null,11,"                return existing",[[16,22,"kw"]]],["c",9,12,"        subtotal = self._total(cart)",[[19,23,"kw"],[24,30,"fn"]]],["c",10,13,"        subtotal = apply_discount(subtotal, coupon)",[[19,33,"fn"]]],["d",11,null,"        order = Order(cart.user_id, subtotal + compute_tax(subtotal, cart.region))",[[16,21,"fn"],[47,58,"fn"]]],["a",null,14,"        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",[[16,21,"fn"],[47,54,"fn"]]],["a",null,15,"        order.idempotency_key = idempotency_key",[]],["c",12,16,"        order.save()",[[14,18,"fn"]]],["c",13,17,"        return order",[[8,14,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/orders.py","start":7,"end":17,"new_side":true,"other_start":8,"other_end":13,"match_above":3,"match_below":8},"callers":[{"id":"b18","name":"bulk_import","path":"shop/api/admin.py","line":14,"confidence":"sure","ref":false,"via":null,"touched":false,"test":false,"code":"return [service.create_order(c, None) for c in carts]","fit":"ok","fit_reason":""},{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":33,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))","fit":"ok","fit_reason":""},{"id":"b19","name":"test_create_order","path":"tests/test_orders.py","line":5,"confidence":"sure","ref":false,"via":null,"touched":false,"test":true,"code":"order = OrderService().create_order(cart, None)","fit":"ok","fit_reason":""},{"id":"b15","name":"test_create_order_is_idempotent","path":"tests/test_orders.py","line":10,"confidence":"sure","ref":false,"via":null,"touched":true,"test":true,"code":"first = OrderService().create_order(cart, None, idempotency_key=\"k1\")","fit":"ok","fit_reason":""}],"caller_total":4,"callees":[{"id":"b10","name":"find_by_idempotency_key","path":"shop/db/queries.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":9,"code":"existing = find_by_idempotency_key(idempotency_key)"},{"id":"b3","name":"OrderService._total","path":"shop/services/orders.py","line":25,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":12,"code":"subtotal = self._total(cart)"},{"id":"b4","name":"apply_discount","path":"shop/services/pricing.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":13,"code":"subtotal = apply_discount(subtotal, coupon)"},{"id":null,"name":"Order.__init__","path":"shop/db/models.py","line":2,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":14,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"},{"id":"b8","name":"tax_for","path":"shop/services/pricing.py","line":14,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":14,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))"},{"id":null,"name":"Order.save","path":"shop/db/models.py","line":7,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":16,"code":"order.save()"}],"lost_calls":["compute_tax"],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null}],"evidence":["@app.post(\"/admin/carts/import\")"]},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":2,"tests":2,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b3","name":"_total","qual":"OrderService._total","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":25,"end":27,"lang":"python","sig":"_total(self, cart)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":1,"test":false,"component":"shop/services","diff":[["c",21,25,"    def _total(self, cart):",[[4,7,"kw"],[8,14,"fn"],[15,19,"kw"]]],["d",22,null,"        return round_cents(sum(line.price * line.qty for line in cart.lines))",[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]],["a",null,26,"        lines = [line for line in cart.lines if line.qty > 0]",[[22,25,"kw"],[31,33,"kw"],[45,47,"kw"],[59,60,"nu"]]],["a",null,27,"        return round_cents(sum(line.price * line.qty for line in lines))",[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/orders.py","start":25,"end":27,"new_side":true,"other_start":21,"other_end":22,"match_above":9,"match_below":0},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":12,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"subtotal = self._total(cart)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[{"id":"b7","name":"round_cents","path":"shop/services/pricing.py","line":4,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":27,"code":"return round_cents(sum(line.price * line.qty for line in lines))"}],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null}],"evidence":["@app.post(\"/admin/carts/import\")"]},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b4","name":"apply_discount","qual":"apply_discount","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":8,"end":11,"lang":"python","sig":"apply_discount(amount, coupon)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":2,"test":false,"component":"shop/services","diff":[["c",4,8,"def apply_discount(amount, coupon):",[[0,3,"kw"],[4,18,"fn"]]],["d",5,null,"    if coupon is None:",[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"]]],["a",null,9,"    if coupon is None or coupon.expired:",[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"],[22,24,"kw"]]],["c",6,10,"        return amount",[[8,14,"kw"]]],["d",7,null,"    return amount * (1 - coupon.percent / 100)",[[4,10,"kw"],[21,22,"nu"],[42,45,"nu"]]],["a",null,11,"    return max(0, amount * (1 - coupon.percent / 100))",[[4,10,"kw"],[11,14,"fn"],[15,16,"nu"],[28,29,"nu"],[49,52,"nu"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/pricing.py","start":8,"end":11,"new_side":true,"other_start":4,"other_end":7,"match_above":2,"match_below":2},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":13,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"subtotal = apply_discount(subtotal, coupon)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":13,"sure":true,"via":null}],"evidence":["@app.post(\"/admin/carts/import\")"]},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":13,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b5","name":"CartView","qual":"CartView","container":null,"kind":"function","status":"modified","path":"web/CartView.tsx","line":7,"end":15,"lang":"tsx","sig":"CartView({ cart }: { cart: Cart })","old_sig":null,"sig_changed":false,"note":"","plus":1,"minus":1,"test":false,"component":"web","diff":[["c",4,8,"  return (",[[2,8,"kw"]]],["c",5,9,"    <ul>",[]],["c",6,10,"      {cart.lines.map((l) => (",[[18,21,"fn"]]],["d",7,null,"        <li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}<\/li>",[[34,45,"fn"]]],["a",null,11,"        <LineItem key={l.sku} line={l} />",[]],["c",8,12,"      ))}",[]],["c",9,13,"    <\/ul>",[]],["c",10,14,"  );",[]]],"before":[],"after":[],"around":{"src":"head:web/CartView.tsx","start":7,"end":15,"new_side":true,"other_start":3,"other_end":11,"match_above":1,"match_below":0},"callers":[],"caller_total":0,"callees":[{"id":"b16","name":"LineItem","path":"web/CartView.tsx","line":3,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":11,"code":"<LineItem key={l.sku} line={l} />"}],"lost_calls":["formatPrice"],"base_side":false,"reach":{"ends":[],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":0,"tests":0,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b6","name":"formatPrice","qual":"formatPrice","container":null,"kind":"function","status":"modified","path":"web/format.ts","line":1,"end":4,"lang":"typescript","sig":"formatPrice(amount: number, currency = \"USD\"): string","old_sig":"formatPrice(amount: number): string","sig_changed":true,"note":"","plus":3,"minus":2,"test":false,"component":"web","diff":[["d",1,null,"export function formatPrice(amount: number): string {",[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[45,51,"st"]]],["d",2,null,"  return \"$\" + amount.toFixed(2);",[[2,8,"kw"],[9,12,"st"],[22,29,"fn"],[30,31,"nu"]]],["a",null,1,"export function formatPrice(amount: number, currency = \"USD\"): string {",[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[55,60,"st"],[63,69,"st"]]],["a",null,2,"  const symbol = currency === \"EUR\" ? \"€\" : \"$\";",[[2,7,"kw"],[30,35,"st"],[38,41,"st"],[44,47,"st"]]],["a",null,3,"  return symbol + amount.toFixed(2);",[[2,8,"kw"],[25,32,"fn"],[33,34,"nu"]]],["c",3,4,"}",[]]],"before":[],"after":[],"around":{"src":"head:web/format.ts","start":1,"end":4,"new_side":true,"other_start":1,"other_end":3,"match_above":0,"match_below":0},"callers":[{"id":"b16","name":"LineItem","path":"web/CartView.tsx","line":4,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;","fit":"ok","fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":null,"sure":true,"steps":[{"name":"CartView","path":"web/CartView.tsx","line":7,"call_line":11,"sure":true,"via":null},{"name":"LineItem","path":"web/CartView.tsx","line":3,"call_line":4,"sure":true,"via":null}],"evidence":[]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":2,"tests":0,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b7","name":"round_cents","qual":"round_cents","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":4,"end":5,"lang":"python","sig":"round_cents(amount)","old_sig":null,"sig_changed":false,"note":"Moved from shop/utils/money.py","plus":0,"minus":0,"test":false,"component":"shop/services","diff":[],"before":[],"after":[],"around":{"src":"head:shop/services/pricing.py","start":4,"end":5,"new_side":true,"other_start":1,"other_end":2,"match_above":0,"match_below":2},"callers":[{"id":"b3","name":"OrderService._total","path":"shop/services/orders.py","line":27,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"return round_cents(sum(line.price * line.qty for line in lines))","fit":null,"fit_reason":""},{"id":"b23","name":"format_price","path":"shop/utils/money.py","line":5,"confidence":"sure","ref":false,"via":null,"touched":false,"test":false,"code":"return f\"{currency} {round_cents(amount):.2f}\"","fit":null,"fit_reason":""}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null},{"name":"OrderService._total","path":"shop/services/orders.py","line":25,"call_line":27,"sure":true,"via":null}],"evidence":["@app.post(\"/admin/carts/import\")"]},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null},{"name":"OrderService._total","path":"shop/services/orders.py","line":25,"call_line":27,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]},{"label":null,"sure":true,"steps":[{"name":"daily_report","path":"shop/cli/report.py","line":5,"call_line":7,"sure":true,"via":null},{"name":"format_price","path":"shop/utils/money.py","line":4,"call_line":5,"sure":true,"via":null}],"evidence":[]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":6,"tests":2,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b8","name":"tax_for","qual":"tax_for","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":14,"end":16,"lang":"python","sig":"tax_for(amount, region)","old_sig":null,"sig_changed":false,"note":"Renamed from compute_tax","plus":1,"minus":1,"test":false,"component":"shop/services","diff":[["d",10,null,"def compute_tax(amount, region):",[[0,3,"kw"],[4,15,"fn"]]],["a",null,14,"def tax_for(amount, region):",[[0,3,"kw"],[4,11,"fn"]]],["c",11,15,"    rate = RATES.get(region, 0.0)",[[17,20,"fn"],[29,32,"nu"]]],["c",12,16,"    return amount * rate",[[4,10,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/pricing.py","start":14,"end":16,"new_side":true,"other_start":10,"other_end":12,"match_above":2,"match_below":0},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":14,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":14,"sure":true,"via":null}],"evidence":["@app.post(\"/admin/carts/import\")"]},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":14,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b9","name":"_client_key","qual":"_client_key","container":null,"kind":"function","status":"added","path":"shop/api/routes.py","line":23,"end":24,"lang":"python","sig":"_client_key(request)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/api","diff":[["a",null,23,"def _client_key(request):",[[0,3,"kw"],[4,15,"fn"]]],["a",null,24,"    return request.headers.get(\"X-Client-Id\") or request.remote_addr",[[4,10,"kw"],[27,30,"fn"],[31,44,"st"],[46,48,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/api/routes.py","start":23,"end":24,"new_side":true},"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"if not LIMITER.allow(_client_key(request)):","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":29,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":1,"tests":0,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b10","name":"find_by_idempotency_key","qual":"find_by_idempotency_key","container":null,"kind":"function","status":"added","path":"shop/db/queries.py","line":8,"end":9,"lang":"python","sig":"find_by_idempotency_key(key)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/db","diff":[["a",null,8,"def find_by_idempotency_key(key):",[[0,3,"kw"],[4,27,"fn"]]],["a",null,9,"    return None",[[4,10,"kw"],[11,15,"nu"]]]],"before":[],"after":[],"around":{"src":"head:shop/db/queries.py","start":8,"end":9,"new_side":true},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":9,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"existing = find_by_idempotency_key(idempotency_key)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":9,"sure":true,"via":null}],"evidence":["@app.post(\"/admin/carts/import\")"]},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":9,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b11","name":"__init__","qual":"RateLimiter.__init__","container":"RateLimiter","kind":"constructor","status":"added","path":"shop/services/limits.py","line":7,"end":10,"lang":"python","sig":"__init__(self, per_minute, burst)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,7,"    def __init__(self, per_minute, burst):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["a",null,8,"        self.rate = per_minute / 60.0",[[8,12,"kw"],[33,37,"nu"]]],["a",null,9,"        self.burst = burst",[[8,12,"kw"]]],["a",null,10,"        self.buckets = {}",[[8,12,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/limits.py","start":7,"end":10,"new_side":true},"callers":[{"id":"b21","name":"(top level)","path":"shop/api/routes.py","line":6,"confidence":"sure","ref":false,"via":null,"touched":false,"test":false,"code":"LIMITER = RateLimiter(per_minute=10, burst=3)","fit":null,"fit_reason":""},{"id":"b14","name":"test_burst_then_block","path":"tests/test_limits.py","line":5,"confidence":"sure","ref":false,"via":null,"touched":true,"test":true,"code":"limiter = RateLimiter(per_minute=1, burst=2)","fit":null,"fit_reason":""}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":null,"sure":true,"steps":[{"name":"(top level)","path":"shop/api/routes.py","line":1,"call_line":6,"sure":true,"via":null}],"evidence":[]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":1,"tests":1,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b12","name":"allow","qual":"RateLimiter.allow","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":12,"end":17,"lang":"python","sig":"allow(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":6,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,12,"    def allow(self, key):",[[4,7,"kw"],[8,13,"fn"],[14,18,"kw"]]],["a",null,13,"        tokens, last = self._refill(key)",[[23,27,"kw"],[28,35,"fn"]]],["a",null,14,"        if tokens < 1:",[[8,10,"kw"],[20,21,"nu"]]],["a",null,15,"            return False",[[12,18,"kw"],[19,24,"nu"]]],["a",null,16,"        self.buckets[key] = (tokens - 1, last)",[[8,12,"kw"],[38,39,"nu"]]],["a",null,17,"        return True",[[8,14,"kw"],[15,19,"nu"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/limits.py","start":12,"end":17,"new_side":true},"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"if not LIMITER.allow(_client_key(request)):","fit":null,"fit_reason":""},{"id":"b14","name":"test_burst_then_block","path":"tests/test_limits.py","line":6,"confidence":"sure","ref":false,"via":null,"touched":true,"test":true,"code":"assert limiter.allow(\"a\") and limiter.allow(\"a\")","fit":null,"fit_reason":""}],"caller_total":2,"callees":[{"id":"b13","name":"RateLimiter._refill","path":"shop/services/limits.py","line":19,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":13,"code":"tokens, last = self._refill(key)"}],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":29,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":1,"tests":1,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b13","name":"_refill","qual":"RateLimiter._refill","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":19,"end":23,"lang":"python","sig":"_refill(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":5,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,19,"    def _refill(self, key):",[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]]],["a",null,20,"        now = time.monotonic()",[[19,28,"fn"]]],["a",null,21,"        tokens, last = self.buckets.get(key, (self.burst, now))",[[23,27,"kw"],[36,39,"fn"],[46,50,"kw"]]],["a",null,22,"        tokens = min(self.burst, tokens + (now - last) * self.rate)",[[17,20,"fn"],[21,25,"kw"],[57,61,"kw"]]],["a",null,23,"        return tokens, now",[[8,14,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/limits.py","start":19,"end":23,"new_side":true},"callers":[{"id":"b12","name":"RateLimiter.allow","path":"shop/services/limits.py","line":13,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"tokens, last = self._refill(key)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":29,"sure":true,"via":null},{"name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"call_line":13,"sure":true,"via":null}],"evidence":["@app.post(\"/checkout\")"]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":2,"tests":1,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b14","name":"test_burst_then_block","qual":"test_burst_then_block","container":null,"kind":"function","status":"added","path":"tests/test_limits.py","line":4,"end":7,"lang":"python","sig":"test_burst_then_block()","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,4,"def test_burst_then_block():",[[0,3,"kw"],[4,25,"fn"]]],["a",null,5,"    limiter = RateLimiter(per_minute=1, burst=2)",[[14,25,"fn"],[37,38,"nu"],[46,47,"nu"]]],["a",null,6,"    assert limiter.allow(\"a\") and limiter.allow(\"a\")",[[4,10,"kw"],[19,24,"fn"],[25,28,"st"],[30,33,"kw"],[42,47,"fn"],[48,51,"st"]]],["a",null,7,"    assert not limiter.allow(\"a\")",[[4,10,"kw"],[11,14,"kw"],[23,28,"fn"],[29,32,"st"]]]],"before":[],"after":[],"around":{"src":"head:tests/test_limits.py","start":4,"end":7,"new_side":true},"callers":[],"caller_total":0,"callees":[{"id":"b11","name":"RateLimiter.__init__","path":"shop/services/limits.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":5,"code":"limiter = RateLimiter(per_minute=1, burst=2)"},{"id":"b12","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":6,"code":"assert limiter.allow(\"a\") and limiter.allow(\"a\")"}],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b15","name":"test_create_order_is_idempotent","qual":"test_create_order_is_idempotent","container":null,"kind":"function","status":"added","path":"tests/test_orders.py","line":9,"end":12,"lang":"python","sig":"test_create_order_is_idempotent(cart)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,9,"def test_create_order_is_idempotent(cart):",[[0,3,"kw"],[4,35,"fn"]]],["a",null,10,"    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"],[68,72,"st"]]],["a",null,11,"    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")",[[13,25,"fn"],[28,40,"fn"],[47,51,"nu"],[69,73,"st"]]],["a",null,12,"    assert first is second",[[4,10,"kw"],[17,19,"kw"]]]],"before":[],"after":[],"around":{"src":"head:tests/test_orders.py","start":9,"end":12,"new_side":true},"callers":[],"caller_total":0,"callees":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":10,"code":"first = OrderService().create_order(cart, None, idempotency_key=\"k1\")"}],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b16","name":"LineItem","qual":"LineItem","container":null,"kind":"function","status":"added","path":"web/CartView.tsx","line":3,"end":5,"lang":"tsx","sig":"LineItem({ line }: { line: Line })","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":0,"test":false,"component":"web","diff":[["a",null,3,"function LineItem({ line }: { line: Line }) {",[[0,8,"kw"],[9,17,"fn"],[36,40,"ty"]]],["a",null,4,"  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;",[[2,8,"kw"],[26,37,"fn"]]],["a",null,5,"}",[]]],"before":[],"after":[],"around":{"src":"head:web/CartView.tsx","start":3,"end":5,"new_side":true},"callers":[{"id":"b5","name":"CartView","path":"web/CartView.tsx","line":11,"confidence":"sure","ref":false,"via":null,"touched":true,"test":false,"code":"<LineItem key={l.sku} line={l} />","fit":null,"fit_reason":""}],"caller_total":1,"callees":[{"id":"b6","name":"formatPrice","path":"web/format.ts","line":1,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":4,"code":"return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;"}],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":null,"sure":true,"steps":[{"name":"CartView","path":"web/CartView.tsx","line":7,"call_line":11,"sure":true,"via":null}],"evidence":[]}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":1,"tests":0,"deeper":false},"was_entry":null,"was_entry_evidence":[]},{"id":"b17","name":"legacy_lookup","qual":"legacy_lookup","container":null,"kind":"function","status":"deleted","path":"shop/db/queries.py","line":8,"end":10,"lang":"python","sig":"legacy_lookup(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":3,"test":false,"component":"shop/db","diff":[["d",8,null,"def legacy_lookup(user_id):",[[0,3,"kw"],[4,17,"fn"]]],["d",9,null,"    \"\"\"Old reporting path.\"\"\"",[[4,29,"st"]]],["d",10,null,"    return [find_order(i) for i in range(3)]",[[4,10,"kw"],[12,22,"fn"],[26,29,"kw"],[32,34,"kw"],[35,40,"fn"],[41,42,"nu"]]]],"before":[],"after":[],"around":{"src":"base:shop/db/queries.py","start":8,"end":10,"new_side":false},"callers":[{"id":"b22","name":"daily_report","path":"shop/cli/report.py","line":6,"confidence":"sure","ref":false,"via":null,"touched":false,"test":false,"code":"orders = legacy_lookup(user_id)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":true,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b18","name":"bulk_import","qual":"bulk_import","container":null,"kind":"function","status":"context","path":"shop/api/admin.py","line":11,"end":14,"lang":"python","sig":"bulk_import(request, carts)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b19","name":"test_create_order","qual":"test_create_order","container":null,"kind":"function","status":"context","path":"tests/test_orders.py","line":4,"end":6,"lang":"python","sig":"test_create_order(cart)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":true,"component":"tests","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b20","name":"add_item","qual":"add_item","container":null,"kind":"function","status":"context","path":"shop/api/routes.py","line":15,"end":20,"lang":"python","sig":"add_item(request, sku, qty=1)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b21","name":"(top level)","qual":"(top level)","container":null,"kind":"module","status":"context","path":"shop/api/routes.py","line":1,"end":35,"lang":"python","sig":"","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b22","name":"daily_report","qual":"daily_report","container":null,"kind":"function","status":"context","path":"shop/cli/report.py","line":5,"end":7,"lang":"python","sig":"daily_report(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/cli","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b23","name":"format_price","qual":"format_price","container":null,"kind":"function","status":"context","path":"shop/utils/money.py","line":4,"end":5,"lang":"python","sig":"format_price(amount, currency=\"USD\")","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/utils","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"was_entry":null,"was_entry_evidence":[]}],"edges":[{"from":"b18","to":"b2","confidence":"sure","ref":false},{"from":"b0","to":"b2","confidence":"sure","ref":false},{"from":"b19","to":"b2","confidence":"sure","ref":false},{"from":"b15","to":"b2","confidence":"sure","ref":false},{"from":"b20","to":"b1","confidence":"sure","ref":false},{"from":"b0","to":"b12","confidence":"sure","ref":false},{"from":"b14","to":"b12","confidence":"sure","ref":false},{"from":"b0","to":"b9","confidence":"sure","ref":false},{"from":"b21","to":"b11","confidence":"sure","ref":false},{"from":"b14","to":"b11","confidence":"sure","ref":false},{"from":"b22","to":"b17","confidence":"sure","ref":false},{"from":"b12","to":"b13","confidence":"sure","ref":false},{"from":"b2","to":"b10","confidence":"sure","ref":false},{"from":"b2","to":"b3","confidence":"sure","ref":false},{"from":"b2","to":"b4","confidence":"sure","ref":false},{"from":"b2","to":"b8","confidence":"sure","ref":false},{"from":"b3","to":"b7","confidence":"sure","ref":false},{"from":"b23","to":"b7","confidence":"sure","ref":false},{"from":"b16","to":"b6","confidence":"sure","ref":false},{"from":"b5","to":"b16","confidence":"sure","ref":false}],"hints":[{"level":"danger","box":"b17","text":"legacy_lookup is removed, but 1 place still calls it"},{"level":"danger","box":"b1","text":"Cart.add_line changed its signature, and 1 call no longer fits it (1 outside this PR)"},{"level":"info","box":"b2","text":"OrderService.create_order changed its signature; its 2 callers outside this PR still fit it"}],"sources":{"head:shop/db/queries.py":{"lines":["from shop.db.models import Order","","","def find_order(order_id):","    return Order(None, 0)","","","def find_by_idempotency_key(key):","    return None"],"spans":[[[0,4,"kw"],[20,26,"kw"]],[],[],[[0,3,"kw"],[4,14,"fn"]],[[4,10,"kw"],[11,16,"fn"],[17,21,"nu"],[23,24,"nu"]],[],[],[[0,3,"kw"],[4,27,"fn"]],[[4,10,"kw"],[11,15,"nu"]]]},"head:web/format.ts":{"lines":["export function formatPrice(amount: number, currency = \"USD\"): string {","  const symbol = currency === \"EUR\" ? \"€\" : \"$\";","  return symbol + amount.toFixed(2);","}"],"spans":[[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[55,60,"st"],[63,69,"st"]],[[2,7,"kw"],[30,35,"st"],[38,41,"st"],[44,47,"st"]],[[2,8,"kw"],[25,32,"fn"],[33,34,"nu"]],[]]},"base:shop/db/queries.py":{"lines":["from shop.db.models import Order","","","def find_order(order_id):","    return Order(None, 0)","","","def legacy_lookup(user_id):","    \"\"\"Old reporting path.\"\"\"","    return [find_order(i) for i in range(3)]"],"spans":[[[0,4,"kw"],[20,26,"kw"]],[],[],[[0,3,"kw"],[4,14,"fn"]],[[4,10,"kw"],[11,16,"fn"],[17,21,"nu"],[23,24,"nu"]],[],[],[[0,3,"kw"],[4,17,"fn"]],[[4,29,"st"]],[[4,10,"kw"],[12,22,"fn"],[26,29,"kw"],[32,34,"kw"],[35,40,"fn"],[41,42,"nu"]]]},"head:tests/test_limits.py":{"lines":["from shop.services.limits import RateLimiter","","","def test_burst_then_block():","    limiter = RateLimiter(per_minute=1, burst=2)","    assert limiter.allow(\"a\") and limiter.allow(\"a\")","    assert not limiter.allow(\"a\")"],"spans":[[[0,4,"kw"],[26,32,"kw"]],[],[],[[0,3,"kw"],[4,25,"fn"]],[[14,25,"fn"],[37,38,"nu"],[46,47,"nu"]],[[4,10,"kw"],[19,24,"fn"],[25,28,"st"],[30,33,"kw"],[42,47,"fn"],[48,51,"st"]],[[4,10,"kw"],[11,14,"kw"],[23,28,"fn"],[29,32,"st"]]]},"head:shop/services/pricing.py":{"lines":["RATES = {\"US\": 0.07, \"EU\": 0.2}","","","def round_cents(amount):","    return round(amount, 2)","","","def apply_discount(amount, coupon):","    if coupon is None or coupon.expired:","        return amount","    return max(0, amount * (1 - coupon.percent / 100))","","","def tax_for(amount, region):","    rate = RATES.get(region, 0.0)","    return amount * rate"],"spans":[[[9,13,"st"],[15,19,"nu"],[21,25,"st"],[27,30,"nu"]],[],[],[[0,3,"kw"],[4,15,"fn"]],[[4,10,"kw"],[11,16,"fn"],[25,26,"nu"]],[],[],[[0,3,"kw"],[4,18,"fn"]],[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"],[22,24,"kw"]],[[8,14,"kw"]],[[4,10,"kw"],[11,14,"fn"],[15,16,"nu"],[28,29,"nu"],[49,52,"nu"]],[],[],[[0,3,"kw"],[4,11,"fn"]],[[17,20,"fn"],[29,32,"nu"]],[[4,10,"kw"]]]},"head:web/CartView.tsx":{"lines":["import { formatPrice } from \"./format\";","","function LineItem({ line }: { line: Line }) {","  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;","}","","export function CartView({ cart }: { cart: Cart }) {","  return (","    <ul>","      {cart.lines.map((l) => (","        <LineItem key={l.sku} line={l} />","      ))}","    <\/ul>","  );","}"],"spans":[[[0,6,"kw"],[23,27,"kw"],[28,38,"st"]],[],[[0,8,"kw"],[9,17,"fn"],[36,40,"ty"]],[[2,8,"kw"],[26,37,"fn"]],[],[],[[0,6,"kw"],[7,15,"kw"],[16,24,"fn"],[43,47,"ty"]],[[2,8,"kw"]],[],[[18,21,"fn"]],[],[],[],[],[]]},"head:tests/test_orders.py":{"lines":["from shop.services.orders import OrderService","","","def test_create_order(cart):","    order = OrderService().create_order(cart, None)","    assert order.total > 0","","","def test_create_order_is_idempotent(cart):","    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")","    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")","    assert first is second","","","def test_cancel(order_id):","    order = OrderService().cancel_order(order_id, reason=\"test\")","    assert order.status == \"cancelled\""],"spans":[[[0,4,"kw"],[26,32,"kw"]],[],[],[[0,3,"kw"],[4,21,"fn"]],[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"]],[[4,10,"kw"],[25,26,"nu"]],[],[],[[0,3,"kw"],[4,35,"fn"]],[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"],[68,72,"st"]],[[13,25,"fn"],[28,40,"fn"],[47,51,"nu"],[69,73,"st"]],[[4,10,"kw"],[17,19,"kw"]],[],[],[[0,3,"kw"],[4,15,"fn"]],[[12,24,"fn"],[27,39,"fn"],[57,63,"st"]],[[4,10,"kw"],[27,38,"st"]]]},"head:shop/db/models.py":{"lines":["class Order:","    def __init__(self, user_id, total):","        self.user_id = user_id","        self.total = total","        self.status = \"open\"","","    def save(self):","        pass","","    def to_dict(self):","        return {\"user\": self.user_id, \"total\": self.total, \"status\": self.status}","","","class Cart:","    @classmethod","    def load(cls, user_id):","        return cls()","","    def add_line(self, sku, qty, price):","        self.lines.append((sku, qty, price))","","    def save(self):","        pass","","    def to_dict(self):","        return {}"],"spans":[[[0,5,"kw"],[6,11,"fn"]],[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]],[[8,12,"kw"]],[[8,12,"kw"]],[[8,12,"kw"],[22,28,"st"]],[],[[4,7,"kw"],[8,12,"fn"],[13,17,"kw"]],[[8,12,"kw"]],[],[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]],[[8,14,"kw"],[16,22,"st"],[24,28,"kw"],[38,45,"st"],[47,51,"kw"],[59,67,"st"],[69,73,"kw"]],[],[],[[0,5,"kw"],[6,10,"fn"]],[],[[4,7,"kw"],[8,12,"fn"],[13,16,"kw"]],[[8,14,"kw"],[15,18,"kw"]],[],[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]],[[8,12,"kw"],[19,25,"fn"]],[],[[4,7,"kw"],[8,12,"fn"],[13,17,"kw"]],[[8,12,"kw"]],[],[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]],[[8,14,"kw"]]]},"head:shop/services/limits.py":{"lines":["import time","","","class RateLimiter:","    \"\"\"Token bucket per client key.\"\"\"","","    def __init__(self, per_minute, burst):","        self.rate = per_minute / 60.0","        self.burst = burst","        self.buckets = {}","","    def allow(self, key):","        tokens, last = self._refill(key)","        if tokens < 1:","            return False","        self.buckets[key] = (tokens - 1, last)","        return True","","    def _refill(self, key):","        now = time.monotonic()","        tokens, last = self.buckets.get(key, (self.burst, now))","        tokens = min(self.burst, tokens + (now - last) * self.rate)","        return tokens, now"],"spans":[[[0,6,"kw"]],[],[],[[0,5,"kw"],[6,17,"fn"]],[[4,38,"st"]],[],[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]],[[8,12,"kw"],[33,37,"nu"]],[[8,12,"kw"]],[[8,12,"kw"]],[],[[4,7,"kw"],[8,13,"fn"],[14,18,"kw"]],[[23,27,"kw"],[28,35,"fn"]],[[8,10,"kw"],[20,21,"nu"]],[[12,18,"kw"],[19,24,"nu"]],[[8,12,"kw"],[38,39,"nu"]],[[8,14,"kw"],[15,19,"nu"]],[],[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]],[[19,28,"fn"]],[[23,27,"kw"],[36,39,"fn"],[46,50,"kw"]],[[17,20,"fn"],[21,25,"kw"],[57,61,"kw"]],[[8,14,"kw"]]]},"head:shop/api/routes.py":{"lines":["from shop.web import app","from shop.services.orders import OrderService","from shop.services.limits import RateLimiter","from shop.db.models import Cart","","LIMITER = RateLimiter(per_minute=10, burst=3)","","","@app.get(\"/cart\")","def get_cart(request):","    cart = Cart.load(request.user_id)","    return cart.to_dict()","","","@app.post(\"/cart/items\")","def add_item(request, sku, qty=1):","    cart = Cart.load(request.user_id)","    cart.add_line(sku, qty)","    cart.save()","    return cart.to_dict()","","","def _client_key(request):","    return request.headers.get(\"X-Client-Id\") or request.remote_addr","","","@app.post(\"/checkout\")","def checkout(request):","    if not LIMITER.allow(_client_key(request)):","        return {\"error\": \"too many checkouts, try again in a minute\"}, 429","    cart = Cart.load(request.user_id)","    service = OrderService()","    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))","    return {\"order\": order.to_dict()}"],"spans":[[[0,4,"kw"],[14,20,"kw"]],[[0,4,"kw"],[26,32,"kw"]],[[0,4,"kw"],[26,32,"kw"]],[[0,4,"kw"],[20,26,"kw"]],[],[[10,21,"fn"],[33,35,"nu"],[43,44,"nu"]],[],[],[[5,8,"fn"],[9,16,"st"]],[[0,3,"kw"],[4,12,"fn"]],[[16,20,"fn"]],[[4,10,"kw"],[16,23,"fn"]],[],[],[[5,9,"fn"],[10,23,"st"]],[[0,3,"kw"],[4,12,"fn"],[31,32,"nu"]],[[16,20,"fn"]],[[9,17,"fn"]],[[9,13,"fn"]],[[4,10,"kw"],[16,23,"fn"]],[],[],[[0,3,"kw"],[4,15,"fn"]],[[4,10,"kw"],[27,30,"fn"],[31,44,"st"],[46,48,"kw"]],[],[],[[5,9,"fn"],[10,21,"st"]],[[0,3,"kw"],[4,12,"fn"]],[[4,6,"kw"],[7,10,"kw"],[19,24,"fn"],[25,36,"fn"]],[[8,14,"kw"],[16,23,"st"],[25,68,"st"],[71,74,"nu"]],[[16,20,"fn"]],[[14,26,"fn"]],[[20,32,"fn"],[87,90,"fn"],[91,108,"st"]],[[4,10,"kw"],[12,19,"st"],[27,34,"fn"]]]},"head:shop/services/orders.py":{"lines":["from shop.db.models import Order","from shop.db.queries import find_order, find_by_idempotency_key","from shop.services.pricing import apply_discount, tax_for, round_cents","","","class OrderService:","    def create_order(self, cart, coupon, idempotency_key=None):","        if idempotency_key:","            existing = find_by_idempotency_key(idempotency_key)","            if existing:","                return existing","        subtotal = self._total(cart)","        subtotal = apply_discount(subtotal, coupon)","        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))","        order.idempotency_key = idempotency_key","        order.save()","        return order","","    def cancel_order(self, order_id, reason):","        order = find_order(order_id)","        order.status = \"cancelled\"","        order.save()","        return order","","    def _total(self, cart):","        lines = [line for line in cart.lines if line.qty > 0]","        return round_cents(sum(line.price * line.qty for line in lines))"],"spans":[[[0,4,"kw"],[20,26,"kw"]],[[0,4,"kw"],[21,27,"kw"]],[[0,4,"kw"],[27,33,"kw"]],[],[],[[0,5,"kw"],[6,18,"fn"]],[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"],[57,61,"nu"]],[[8,10,"kw"]],[[23,46,"fn"]],[[12,14,"kw"]],[[16,22,"kw"]],[[19,23,"kw"],[24,30,"fn"]],[[19,33,"fn"]],[[16,21,"fn"],[47,54,"fn"]],[],[[14,18,"fn"]],[[8,14,"kw"]],[],[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"]],[[16,26,"fn"]],[[23,34,"st"]],[[14,18,"fn"]],[[8,14,"kw"]],[],[[4,7,"kw"],[8,14,"fn"],[15,19,"kw"]],[[22,25,"kw"],[31,33,"kw"],[45,47,"kw"],[59,60,"nu"]],[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]]}},"off_map":[{"path":"README.md","added":2,"deleted":0,"reason":"not a supported source file"},{"path":"config/limits.yaml","added":3,"deleted":0,"reason":"not a supported source file"}],"other_changes":[{"path":"config/limits.yaml","parsed":false,"status":"added","hunks":[{"old":1,"new":1,"lines":["+checkout:","+  per_minute: 10","+  burst: 3"]}],"more":0},{"path":"shop/api/routes.py","parsed":true,"status":"modified","hunks":[{"old":3,"new":3,"lines":["+from shop.services.limits import RateLimiter"]},{"old":4,"new":5,"lines":["+LIMITER = RateLimiter(per_minute=10, burst=3)"]}],"more":0},{"path":"shop/services/limits.py","parsed":true,"status":"added","hunks":[{"old":1,"new":1,"lines":["+import time","+class RateLimiter:","+    \"\"\"Token bucket per client key.\"\"\""]}],"more":0},{"path":"shop/services/orders.py","parsed":true,"status":"modified","hunks":[{"old":2,"new":2,"lines":["-from shop.db.queries import find_order","-from shop.services.pricing import apply_discount, compute_tax","-from shop.utils.money import round_cents","+from shop.db.queries import find_order, find_by_idempotency_key","+from shop.services.pricing import apply_discount, tax_for, round_cents"]}],"more":0},{"path":"shop/utils/money.py","parsed":true,"status":"modified","hunks":[{"old":1,"new":1,"lines":["+from shop.services.pricing import round_cents"]}],"more":0}],"registrations":[],"coverage":{"files":14,"by_family":{"python":12,"js":2}},"partly_read":{"changed":[],"total":0},"stopped_early":0}</script>
+<script id="prmap-data" type="application/json">{"meta":{"title":"Rate limit checkout and make order creation idempotent","pr":null,"url":null,"author":null,"slug":null,"base_label":"main","head_label":"rate-limit-checkout","repo_name":"demo-shop","base_sha":"32d69937d500650d3cb611eebfb7a73909afcc5c","head_sha":"3ef59b9d621ef40646121771c331dbf176334270","blob_base":null,"generated":"2026-12-12 22:50"},"summary":{"added":6,"modified":9,"deleted":1,"outside_callers":6,"tests":{"added":2,"modified":0,"deleted":0},"components":5,"files":13,"off_map":2},"components":[{"id":"shop/api","name":"shop/api","rank":0,"order":0,"test":false,"files":[{"path":"shop/api/admin.py","short":"admin.py","boxes":["b18"]},{"path":"shop/api/routes.py","short":"routes.py","boxes":["b21","b20","b9","b0"]}],"counts":{"added":1,"modified":1,"deleted":0,"context":3}},{"id":"shop/cli","name":"shop/cli","rank":0,"order":1,"test":false,"files":[{"path":"shop/cli/report.py","short":"report.py","boxes":["b22"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"shop/db","name":"shop/db","rank":2,"order":0,"test":false,"files":[{"path":"shop/db/models.py","short":"models.py","boxes":["b1"]},{"path":"shop/db/queries.py","short":"queries.py","boxes":["b10","b17"]}],"counts":{"added":1,"modified":1,"deleted":1,"context":0}},{"id":"shop/services","name":"shop/services","rank":1,"order":0,"test":false,"files":[{"path":"shop/services/limits.py","short":"limits.py","boxes":["b11","b12","b13"]},{"path":"shop/services/orders.py","short":"orders.py","boxes":["b2","b3"]},{"path":"shop/services/pricing.py","short":"pricing.py","boxes":["b7","b4","b8"]}],"counts":{"added":3,"modified":5,"deleted":0,"context":0}},{"id":"shop/utils","name":"shop/utils","rank":0,"order":2,"test":false,"files":[{"path":"shop/utils/money.py","short":"money.py","boxes":["b23"]}],"counts":{"added":0,"modified":0,"deleted":0,"context":1}},{"id":"tests","name":"tests","rank":0,"order":3,"test":true,"files":[{"path":"tests/test_limits.py","short":"test_limits.py","boxes":["b14"]},{"path":"tests/test_orders.py","short":"test_orders.py","boxes":["b19","b15"]}],"counts":{"added":2,"modified":0,"deleted":0,"context":1}},{"id":"web","name":"web","rank":1,"order":1,"test":false,"files":[{"path":"web/CartView.tsx","short":"CartView.tsx","boxes":["b16","b5"]},{"path":"web/format.ts","short":"format.ts","boxes":["b6"]}],"counts":{"added":1,"modified":2,"deleted":0,"context":0}}],"boxes":[{"id":"b0","name":"checkout","qual":"checkout","container":null,"kind":"function","status":"modified","path":"shop/api/routes.py","line":27,"end":34,"lang":"python","sig":"checkout(request)","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":1,"test":false,"component":"shop/api","diff":[["c",20,27,"@app.post(\"/checkout\")",[[5,9,"fn"],[10,21,"st"]]],["c",21,28,"def checkout(request):",[[0,3,"kw"],[4,12,"fn"]]],["a",null,29,"    if not LIMITER.allow(_client_key(request)):",[[4,6,"kw"],[7,10,"kw"],[19,24,"fn"],[25,36,"fn"]]],["a",null,30,"        return {\"error\": \"too many checkouts, try again in a minute\"}, 429",[[8,14,"kw"],[16,23,"st"],[25,68,"st"],[71,74,"nu"]]],["c",22,31,"    cart = Cart.load(request.user_id)",[[16,20,"fn"]]],["c",23,32,"    service = OrderService()",[[14,26,"fn"]]],["d",24,null,"    order = service.create_order(cart, request.coupon)",[[20,32,"fn"]]],["a",null,33,"    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))",[[20,32,"fn"],[87,90,"fn"],[91,108,"st"]]],["c",25,34,"    return {\"order\": order.to_dict()}",[[4,10,"kw"],[12,19,"st"],[27,34,"fn"]]]],"before":[],"after":[],"around":{"src":"head:shop/api/routes.py","start":27,"end":34,"new_side":true,"other_start":20,"other_end":25,"match_above":2,"match_below":0},"callers":[],"caller_total":0,"callees":[{"id":"b12","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":29,"code":"if not LIMITER.allow(_client_key(request)):","why":null},{"id":"b9","name":"_client_key","path":"shop/api/routes.py","line":23,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":29,"code":"if not LIMITER.allow(_client_key(request)):","why":null},{"id":null,"name":"Cart.load","path":"shop/db/models.py","line":15,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":31,"code":"cart = Cart.load(request.user_id)","why":null},{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":33,"code":"order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))","why":null},{"id":null,"name":"Order.to_dict","path":"shop/db/models.py","line":10,"confidence":"likely","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":34,"code":"return {\"order\": order.to_dict()}","why":"matched by name only (order.to_dict)"}],"lost_calls":[],"base_side":false,"reach":{"ends":[],"entry":"POST /checkout","entry_evidence":["@app.post(\"/checkout\")"],"more_entries":0,"more_roots":0,"entries":0,"methods":0,"tests":0,"deeper":false},"behaviour":{"returns":{"before":[],"now":["{\"error\": \"too many checkouts, try again in a minute\"}, 429 when not LIMITER.allow(_client_key(request))"]}},"was_entry":null,"was_entry_evidence":[]},{"id":"b1","name":"add_line","qual":"Cart.add_line","container":"Cart","kind":"method","status":"modified","path":"shop/db/models.py","line":19,"end":20,"lang":"python","sig":"add_line(self, sku, qty, price)","old_sig":"add_line(self, sku, qty)","sig_changed":true,"note":"","plus":2,"minus":2,"test":false,"component":"shop/db","diff":[["d",19,null,"    def add_line(self, sku, qty):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["d",20,null,"        pass",[[8,12,"kw"]]],["a",null,19,"    def add_line(self, sku, qty, price):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["a",null,20,"        self.lines.append((sku, qty, price))",[[8,12,"kw"],[19,25,"fn"]]]],"before":[],"after":[],"around":{"src":"head:shop/db/models.py","start":19,"end":20,"new_side":true,"other_start":19,"other_end":20,"match_above":18,"match_below":6},"callers":[{"id":"b20","name":"add_item","path":"shop/api/routes.py","line":18,"confidence":"sure","ref":false,"via":null,"why":null,"touched":false,"test":false,"code":"cart.add_line(sku, qty)","fit":"breaks","fit_reason":"leaves out price"}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /cart/items","sure":true,"steps":[{"name":"add_item","path":"shop/api/routes.py","line":15,"call_line":18,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/cart/items\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":1,"tests":0,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b2","name":"create_order","qual":"OrderService.create_order","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":7,"end":17,"lang":"python","sig":"create_order(self, cart, coupon, idempotency_key=None)","old_sig":"create_order(self, cart, coupon)","sig_changed":true,"note":"","plus":7,"minus":2,"test":false,"component":"shop/services","diff":[["d",8,null,"    def create_order(self, cart, coupon):",[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"]]],["a",null,7,"    def create_order(self, cart, coupon, idempotency_key=None):",[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"],[57,61,"nu"]]],["a",null,8,"        if idempotency_key:",[[8,10,"kw"]]],["a",null,9,"            existing = find_by_idempotency_key(idempotency_key)",[[23,46,"fn"]]],["a",null,10,"            if existing:",[[12,14,"kw"]]],["a",null,11,"                return existing",[[16,22,"kw"]]],["c",9,12,"        subtotal = self._total(cart)",[[19,23,"kw"],[24,30,"fn"]]],["c",10,13,"        subtotal = apply_discount(subtotal, coupon)",[[19,33,"fn"]]],["d",11,null,"        order = Order(cart.user_id, subtotal + compute_tax(subtotal, cart.region))",[[16,21,"fn"],[47,58,"fn"]]],["a",null,14,"        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))",[[16,21,"fn"],[47,54,"fn"]]],["a",null,15,"        order.idempotency_key = idempotency_key",[]],["c",12,16,"        order.save()",[[14,18,"fn"]]],["c",13,17,"        return order",[[8,14,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/orders.py","start":7,"end":17,"new_side":true,"other_start":8,"other_end":13,"match_above":3,"match_below":8},"callers":[{"id":"b18","name":"bulk_import","path":"shop/api/admin.py","line":14,"confidence":"sure","ref":false,"via":null,"why":null,"touched":false,"test":false,"code":"return [service.create_order(c, None) for c in carts]","fit":"ok","fit_reason":""},{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":33,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))","fit":"ok","fit_reason":""},{"id":"b19","name":"test_create_order","path":"tests/test_orders.py","line":5,"confidence":"sure","ref":false,"via":null,"why":null,"touched":false,"test":true,"code":"order = OrderService().create_order(cart, None)","fit":"ok","fit_reason":""},{"id":"b15","name":"test_create_order_is_idempotent","path":"tests/test_orders.py","line":10,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":true,"code":"first = OrderService().create_order(cart, None, idempotency_key=\"k1\")","fit":"ok","fit_reason":""}],"caller_total":4,"callees":[{"id":"b10","name":"find_by_idempotency_key","path":"shop/db/queries.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":9,"code":"existing = find_by_idempotency_key(idempotency_key)","why":null},{"id":"b3","name":"OrderService._total","path":"shop/services/orders.py","line":25,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":12,"code":"subtotal = self._total(cart)","why":null},{"id":"b4","name":"apply_discount","path":"shop/services/pricing.py","line":8,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":13,"code":"subtotal = apply_discount(subtotal, coupon)","why":null},{"id":null,"name":"Order.__init__","path":"shop/db/models.py","line":2,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":14,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))","why":null},{"id":"b8","name":"tax_for","path":"shop/services/pricing.py","line":14,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":14,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))","why":null},{"id":null,"name":"Order.save","path":"shop/db/models.py","line":7,"confidence":"sure","ref":false,"touched":false,"new":false,"removed_target":false,"call_line":16,"code":"order.save()","why":null}],"lost_calls":["compute_tax"],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/admin/carts/import\")"],"public":true},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":2,"tests":2,"deeper":false},"behaviour":{"returns":{"before":[],"now":["existing when existing"]}},"was_entry":null,"was_entry_evidence":[]},{"id":"b3","name":"_total","qual":"OrderService._total","container":"OrderService","kind":"method","status":"modified","path":"shop/services/orders.py","line":25,"end":27,"lang":"python","sig":"_total(self, cart)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":1,"test":false,"component":"shop/services","diff":[["c",21,25,"    def _total(self, cart):",[[4,7,"kw"],[8,14,"fn"],[15,19,"kw"]]],["d",22,null,"        return round_cents(sum(line.price * line.qty for line in cart.lines))",[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]],["a",null,26,"        lines = [line for line in cart.lines if line.qty > 0]",[[22,25,"kw"],[31,33,"kw"],[45,47,"kw"],[59,60,"nu"]]],["a",null,27,"        return round_cents(sum(line.price * line.qty for line in lines))",[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/orders.py","start":25,"end":27,"new_side":true,"other_start":21,"other_end":22,"match_above":9,"match_below":0},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":12,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"subtotal = self._total(cart)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[{"id":"b7","name":"round_cents","path":"shop/services/pricing.py","line":4,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":27,"code":"return round_cents(sum(line.price * line.qty for line in lines))","why":null}],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/admin/carts/import\")"],"public":true},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"behaviour":{"returns":{"before":["round_cents(sum(line.price * line.qty for line in cart.lines))"],"now":["round_cents(sum(line.price * line.qty for line in lines))"]}},"was_entry":null,"was_entry_evidence":[]},{"id":"b4","name":"apply_discount","qual":"apply_discount","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":8,"end":11,"lang":"python","sig":"apply_discount(amount, coupon)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":2,"test":false,"component":"shop/services","diff":[["c",4,8,"def apply_discount(amount, coupon):",[[0,3,"kw"],[4,18,"fn"]]],["d",5,null,"    if coupon is None:",[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"]]],["a",null,9,"    if coupon is None or coupon.expired:",[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"],[22,24,"kw"]]],["c",6,10,"        return amount",[[8,14,"kw"]]],["d",7,null,"    return amount * (1 - coupon.percent / 100)",[[4,10,"kw"],[21,22,"nu"],[42,45,"nu"]]],["a",null,11,"    return max(0, amount * (1 - coupon.percent / 100))",[[4,10,"kw"],[11,14,"fn"],[15,16,"nu"],[28,29,"nu"],[49,52,"nu"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/pricing.py","start":8,"end":11,"new_side":true,"other_start":4,"other_end":7,"match_above":2,"match_below":2},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":13,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"subtotal = apply_discount(subtotal, coupon)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":13,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/admin/carts/import\")"],"public":true},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":13,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"behaviour":{"returns":{"before":["amount * (1 - coupon.percent / 100)","amount when coupon is None"],"now":["amount when coupon is None or coupon.expired","max(0, amount * (1 - coupon.percent / 100))"]}},"was_entry":null,"was_entry_evidence":[]},{"id":"b5","name":"CartView","qual":"CartView","container":null,"kind":"function","status":"modified","path":"web/CartView.tsx","line":7,"end":15,"lang":"tsx","sig":"CartView({ cart }: { cart: Cart })","old_sig":null,"sig_changed":false,"note":"","plus":1,"minus":1,"test":false,"component":"web","diff":[["c",4,8,"  return (",[[2,8,"kw"]]],["c",5,9,"    <ul>",[]],["c",6,10,"      {cart.lines.map((l) => (",[[18,21,"fn"]]],["d",7,null,"        <li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}<\/li>",[[34,45,"fn"]]],["a",null,11,"        <LineItem key={l.sku} line={l} />",[]],["c",8,12,"      ))}",[]],["c",9,13,"    <\/ul>",[]],["c",10,14,"  );",[]]],"before":[],"after":[],"around":{"src":"head:web/CartView.tsx","start":7,"end":15,"new_side":true,"other_start":3,"other_end":11,"match_above":1,"match_below":0},"callers":[],"caller_total":0,"callees":[{"id":"b16","name":"LineItem","path":"web/CartView.tsx","line":3,"confidence":"sure","ref":false,"touched":true,"new":true,"removed_target":false,"call_line":11,"code":"<LineItem key={l.sku} line={l} />","why":null}],"lost_calls":["formatPrice"],"base_side":false,"reach":{"ends":[],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":0,"tests":0,"deeper":false},"behaviour":{"returns":{"before":["(<ul> {cart.lines.map((l) => (<li key={l.sku}>{l.name} {formatPrice(l.price * l.qty)}<\/li>))} <\/ul>)"],"now":["(<ul> {cart.lines.map((l) => (<LineItem key={l.sku} line={l} />))} <\/ul>)"]}},"was_entry":null,"was_entry_evidence":[]},{"id":"b6","name":"formatPrice","qual":"formatPrice","container":null,"kind":"function","status":"modified","path":"web/format.ts","line":1,"end":4,"lang":"typescript","sig":"formatPrice(amount: number, currency = \"USD\"): string","old_sig":"formatPrice(amount: number): string","sig_changed":true,"note":"","plus":3,"minus":2,"test":false,"component":"web","diff":[["d",1,null,"export function formatPrice(amount: number): string {",[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[45,51,"st"]]],["d",2,null,"  return \"$\" + amount.toFixed(2);",[[2,8,"kw"],[9,12,"st"],[22,29,"fn"],[30,31,"nu"]]],["a",null,1,"export function formatPrice(amount: number, currency = \"USD\"): string {",[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[55,60,"st"],[63,69,"st"]]],["a",null,2,"  const symbol = currency === \"EUR\" ? \"€\" : \"$\";",[[2,7,"kw"],[30,35,"st"],[38,41,"st"],[44,47,"st"]]],["a",null,3,"  return symbol + amount.toFixed(2);",[[2,8,"kw"],[25,32,"fn"],[33,34,"nu"]]],["c",3,4,"}",[]]],"before":[],"after":[],"around":{"src":"head:web/format.ts","start":1,"end":4,"new_side":true,"other_start":1,"other_end":3,"match_above":0,"match_below":0},"callers":[{"id":"b16","name":"LineItem","path":"web/CartView.tsx","line":4,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;","fit":"ok","fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":null,"sure":true,"steps":[{"name":"CartView","path":"web/CartView.tsx","line":7,"call_line":11,"sure":true,"via":null,"why":null},{"name":"LineItem","path":"web/CartView.tsx","line":3,"call_line":4,"sure":true,"via":null,"why":null}],"evidence":[],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":2,"tests":0,"deeper":false},"behaviour":{"returns":{"before":["\"$\" + amount.toFixed(2)"],"now":["symbol + amount.toFixed(2)"]}},"was_entry":null,"was_entry_evidence":[]},{"id":"b7","name":"round_cents","qual":"round_cents","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":4,"end":5,"lang":"python","sig":"round_cents(amount)","old_sig":null,"sig_changed":false,"note":"Moved from shop/utils/money.py","plus":0,"minus":0,"test":false,"component":"shop/services","diff":[],"before":[],"after":[],"around":{"src":"head:shop/services/pricing.py","start":4,"end":5,"new_side":true,"other_start":1,"other_end":2,"match_above":0,"match_below":2},"callers":[{"id":"b3","name":"OrderService._total","path":"shop/services/orders.py","line":27,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"return round_cents(sum(line.price * line.qty for line in lines))","fit":null,"fit_reason":""},{"id":"b23","name":"format_price","path":"shop/utils/money.py","line":5,"confidence":"sure","ref":false,"via":null,"why":null,"touched":false,"test":false,"code":"return f\"{currency} {round_cents(amount):.2f}\"","fit":null,"fit_reason":""}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null,"why":null},{"name":"OrderService._total","path":"shop/services/orders.py","line":25,"call_line":27,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/admin/carts/import\")"],"public":true},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":12,"sure":true,"via":null,"why":null},{"name":"OrderService._total","path":"shop/services/orders.py","line":25,"call_line":27,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true},{"label":null,"sure":true,"steps":[{"name":"daily_report","path":"shop/cli/report.py","line":5,"call_line":7,"sure":true,"via":null,"why":null},{"name":"format_price","path":"shop/utils/money.py","line":4,"call_line":5,"sure":true,"via":null,"why":null}],"evidence":[],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":6,"tests":2,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b8","name":"tax_for","qual":"tax_for","container":null,"kind":"function","status":"modified","path":"shop/services/pricing.py","line":14,"end":16,"lang":"python","sig":"tax_for(amount, region)","old_sig":null,"sig_changed":false,"note":"Renamed from compute_tax","plus":1,"minus":1,"test":false,"component":"shop/services","diff":[["d",10,null,"def compute_tax(amount, region):",[[0,3,"kw"],[4,15,"fn"]]],["a",null,14,"def tax_for(amount, region):",[[0,3,"kw"],[4,11,"fn"]]],["c",11,15,"    rate = RATES.get(region, 0.0)",[[17,20,"fn"],[29,32,"nu"]]],["c",12,16,"    return amount * rate",[[4,10,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/pricing.py","start":14,"end":16,"new_side":true,"other_start":10,"other_end":12,"match_above":2,"match_below":0},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":14,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":14,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/admin/carts/import\")"],"public":true},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":14,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b9","name":"_client_key","qual":"_client_key","container":null,"kind":"function","status":"added","path":"shop/api/routes.py","line":23,"end":24,"lang":"python","sig":"_client_key(request)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/api","diff":[["a",null,23,"def _client_key(request):",[[0,3,"kw"],[4,15,"fn"]]],["a",null,24,"    return request.headers.get(\"X-Client-Id\") or request.remote_addr",[[4,10,"kw"],[27,30,"fn"],[31,44,"st"],[46,48,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/api/routes.py","start":23,"end":24,"new_side":true},"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"if not LIMITER.allow(_client_key(request)):","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":29,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":1,"tests":0,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b10","name":"find_by_idempotency_key","qual":"find_by_idempotency_key","container":null,"kind":"function","status":"added","path":"shop/db/queries.py","line":8,"end":9,"lang":"python","sig":"find_by_idempotency_key(key)","old_sig":null,"sig_changed":false,"note":"","plus":2,"minus":0,"test":false,"component":"shop/db","diff":[["a",null,8,"def find_by_idempotency_key(key):",[[0,3,"kw"],[4,27,"fn"]]],["a",null,9,"    return None",[[4,10,"kw"],[11,15,"nu"]]]],"before":[],"after":[],"around":{"src":"head:shop/db/queries.py","start":8,"end":9,"new_side":true},"callers":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":9,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"existing = find_by_idempotency_key(idempotency_key)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /admin/carts/import","sure":true,"steps":[{"name":"bulk_import","path":"shop/api/admin.py","line":11,"call_line":14,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":9,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/admin/carts/import\")"],"public":true},{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":33,"sure":true,"via":null,"why":null},{"name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"call_line":9,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":2,"methods":3,"tests":2,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b11","name":"__init__","qual":"RateLimiter.__init__","container":"RateLimiter","kind":"constructor","status":"added","path":"shop/services/limits.py","line":7,"end":10,"lang":"python","sig":"__init__(self, per_minute, burst)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,7,"    def __init__(self, per_minute, burst):",[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]]],["a",null,8,"        self.rate = per_minute / 60.0",[[8,12,"kw"],[33,37,"nu"]]],["a",null,9,"        self.burst = burst",[[8,12,"kw"]]],["a",null,10,"        self.buckets = {}",[[8,12,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/limits.py","start":7,"end":10,"new_side":true},"callers":[{"id":"b21","name":"(top level)","path":"shop/api/routes.py","line":6,"confidence":"sure","ref":false,"via":null,"why":null,"touched":false,"test":false,"code":"LIMITER = RateLimiter(per_minute=10, burst=3)","fit":null,"fit_reason":""},{"id":"b14","name":"test_burst_then_block","path":"tests/test_limits.py","line":5,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":true,"code":"limiter = RateLimiter(per_minute=1, burst=2)","fit":null,"fit_reason":""}],"caller_total":2,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":null,"sure":true,"steps":[{"name":"(top level)","path":"shop/api/routes.py","line":1,"call_line":6,"sure":true,"via":null,"why":null}],"evidence":[],"public":false}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":1,"tests":1,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b12","name":"allow","qual":"RateLimiter.allow","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":12,"end":17,"lang":"python","sig":"allow(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":6,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,12,"    def allow(self, key):",[[4,7,"kw"],[8,13,"fn"],[14,18,"kw"]]],["a",null,13,"        tokens, last = self._refill(key)",[[23,27,"kw"],[28,35,"fn"]]],["a",null,14,"        if tokens < 1:",[[8,10,"kw"],[20,21,"nu"]]],["a",null,15,"            return False",[[12,18,"kw"],[19,24,"nu"]]],["a",null,16,"        self.buckets[key] = (tokens - 1, last)",[[8,12,"kw"],[38,39,"nu"]]],["a",null,17,"        return True",[[8,14,"kw"],[15,19,"nu"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/limits.py","start":12,"end":17,"new_side":true},"callers":[{"id":"b0","name":"checkout","path":"shop/api/routes.py","line":29,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"if not LIMITER.allow(_client_key(request)):","fit":null,"fit_reason":""},{"id":"b14","name":"test_burst_then_block","path":"tests/test_limits.py","line":6,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":true,"code":"assert limiter.allow(\"a\") and limiter.allow(\"a\")","fit":null,"fit_reason":""}],"caller_total":2,"callees":[{"id":"b13","name":"RateLimiter._refill","path":"shop/services/limits.py","line":19,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":13,"code":"tokens, last = self._refill(key)","why":null}],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":29,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":1,"tests":1,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b13","name":"_refill","qual":"RateLimiter._refill","container":"RateLimiter","kind":"method","status":"added","path":"shop/services/limits.py","line":19,"end":23,"lang":"python","sig":"_refill(self, key)","old_sig":null,"sig_changed":false,"note":"","plus":5,"minus":0,"test":false,"component":"shop/services","diff":[["a",null,19,"    def _refill(self, key):",[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]]],["a",null,20,"        now = time.monotonic()",[[19,28,"fn"]]],["a",null,21,"        tokens, last = self.buckets.get(key, (self.burst, now))",[[23,27,"kw"],[36,39,"fn"],[46,50,"kw"]]],["a",null,22,"        tokens = min(self.burst, tokens + (now - last) * self.rate)",[[17,20,"fn"],[21,25,"kw"],[57,61,"kw"]]],["a",null,23,"        return tokens, now",[[8,14,"kw"]]]],"before":[],"after":[],"around":{"src":"head:shop/services/limits.py","start":19,"end":23,"new_side":true},"callers":[{"id":"b12","name":"RateLimiter.allow","path":"shop/services/limits.py","line":13,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"tokens, last = self._refill(key)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":"POST /checkout","sure":true,"steps":[{"name":"checkout","path":"shop/api/routes.py","line":27,"call_line":29,"sure":true,"via":null,"why":null},{"name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"call_line":13,"sure":true,"via":null,"why":null}],"evidence":["@app.post(\"/checkout\")"],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":1,"methods":2,"tests":1,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b14","name":"test_burst_then_block","qual":"test_burst_then_block","container":null,"kind":"function","status":"added","path":"tests/test_limits.py","line":4,"end":7,"lang":"python","sig":"test_burst_then_block()","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,4,"def test_burst_then_block():",[[0,3,"kw"],[4,25,"fn"]]],["a",null,5,"    limiter = RateLimiter(per_minute=1, burst=2)",[[14,25,"fn"],[37,38,"nu"],[46,47,"nu"]]],["a",null,6,"    assert limiter.allow(\"a\") and limiter.allow(\"a\")",[[4,10,"kw"],[19,24,"fn"],[25,28,"st"],[30,33,"kw"],[42,47,"fn"],[48,51,"st"]]],["a",null,7,"    assert not limiter.allow(\"a\")",[[4,10,"kw"],[11,14,"kw"],[23,28,"fn"],[29,32,"st"]]]],"before":[],"after":[],"around":{"src":"head:tests/test_limits.py","start":4,"end":7,"new_side":true},"callers":[],"caller_total":0,"callees":[{"id":"b11","name":"RateLimiter.__init__","path":"shop/services/limits.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":5,"code":"limiter = RateLimiter(per_minute=1, burst=2)","why":null},{"id":"b12","name":"RateLimiter.allow","path":"shop/services/limits.py","line":12,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":6,"code":"assert limiter.allow(\"a\") and limiter.allow(\"a\")","why":null}],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b15","name":"test_create_order_is_idempotent","qual":"test_create_order_is_idempotent","container":null,"kind":"function","status":"added","path":"tests/test_orders.py","line":9,"end":12,"lang":"python","sig":"test_create_order_is_idempotent(cart)","old_sig":null,"sig_changed":false,"note":"","plus":4,"minus":0,"test":true,"component":"tests","diff":[["a",null,9,"def test_create_order_is_idempotent(cart):",[[0,3,"kw"],[4,35,"fn"]]],["a",null,10,"    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")",[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"],[68,72,"st"]]],["a",null,11,"    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")",[[13,25,"fn"],[28,40,"fn"],[47,51,"nu"],[69,73,"st"]]],["a",null,12,"    assert first is second",[[4,10,"kw"],[17,19,"kw"]]]],"before":[],"after":[],"around":{"src":"head:tests/test_orders.py","start":9,"end":12,"new_side":true},"callers":[],"caller_total":0,"callees":[{"id":"b2","name":"OrderService.create_order","path":"shop/services/orders.py","line":7,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":10,"code":"first = OrderService().create_order(cart, None, idempotency_key=\"k1\")","why":null}],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b16","name":"LineItem","qual":"LineItem","container":null,"kind":"function","status":"added","path":"web/CartView.tsx","line":3,"end":5,"lang":"tsx","sig":"LineItem({ line }: { line: Line })","old_sig":null,"sig_changed":false,"note":"","plus":3,"minus":0,"test":false,"component":"web","diff":[["a",null,3,"function LineItem({ line }: { line: Line }) {",[[0,8,"kw"],[9,17,"fn"],[36,40,"ty"]]],["a",null,4,"  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;",[[2,8,"kw"],[26,37,"fn"]]],["a",null,5,"}",[]]],"before":[],"after":[],"around":{"src":"head:web/CartView.tsx","start":3,"end":5,"new_side":true},"callers":[{"id":"b5","name":"CartView","path":"web/CartView.tsx","line":11,"confidence":"sure","ref":false,"via":null,"why":null,"touched":true,"test":false,"code":"<LineItem key={l.sku} line={l} />","fit":null,"fit_reason":""}],"caller_total":1,"callees":[{"id":"b6","name":"formatPrice","path":"web/format.ts","line":1,"confidence":"sure","ref":false,"touched":true,"new":false,"removed_target":false,"call_line":4,"code":"return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;","why":null}],"lost_calls":[],"base_side":false,"reach":{"ends":[{"label":null,"sure":true,"steps":[{"name":"CartView","path":"web/CartView.tsx","line":7,"call_line":11,"sure":true,"via":null,"why":null}],"evidence":[],"public":true}],"entry":null,"entry_evidence":[],"more_entries":0,"more_roots":0,"entries":0,"methods":1,"tests":0,"deeper":false},"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b17","name":"legacy_lookup","qual":"legacy_lookup","container":null,"kind":"function","status":"deleted","path":"shop/db/queries.py","line":8,"end":10,"lang":"python","sig":"legacy_lookup(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":3,"test":false,"component":"shop/db","diff":[["d",8,null,"def legacy_lookup(user_id):",[[0,3,"kw"],[4,17,"fn"]]],["d",9,null,"    \"\"\"Old reporting path.\"\"\"",[[4,29,"st"]]],["d",10,null,"    return [find_order(i) for i in range(3)]",[[4,10,"kw"],[12,22,"fn"],[26,29,"kw"],[32,34,"kw"],[35,40,"fn"],[41,42,"nu"]]]],"before":[],"after":[],"around":{"src":"base:shop/db/queries.py","start":8,"end":10,"new_side":false},"callers":[{"id":"b22","name":"daily_report","path":"shop/cli/report.py","line":6,"confidence":"sure","ref":false,"via":null,"why":null,"touched":false,"test":false,"code":"orders = legacy_lookup(user_id)","fit":null,"fit_reason":""}],"caller_total":1,"callees":[],"lost_calls":[],"base_side":true,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b18","name":"bulk_import","qual":"bulk_import","container":null,"kind":"function","status":"context","path":"shop/api/admin.py","line":11,"end":14,"lang":"python","sig":"bulk_import(request, carts)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b19","name":"test_create_order","qual":"test_create_order","container":null,"kind":"function","status":"context","path":"tests/test_orders.py","line":4,"end":6,"lang":"python","sig":"test_create_order(cart)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":true,"component":"tests","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b20","name":"add_item","qual":"add_item","container":null,"kind":"function","status":"context","path":"shop/api/routes.py","line":15,"end":20,"lang":"python","sig":"add_item(request, sku, qty=1)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b21","name":"(top level)","qual":"(top level)","container":null,"kind":"module","status":"context","path":"shop/api/routes.py","line":1,"end":35,"lang":"python","sig":"","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/api","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b22","name":"daily_report","qual":"daily_report","container":null,"kind":"function","status":"context","path":"shop/cli/report.py","line":5,"end":7,"lang":"python","sig":"daily_report(user_id)","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/cli","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]},{"id":"b23","name":"format_price","qual":"format_price","container":null,"kind":"function","status":"context","path":"shop/utils/money.py","line":4,"end":5,"lang":"python","sig":"format_price(amount, currency=\"USD\")","old_sig":null,"sig_changed":false,"note":"","plus":0,"minus":0,"test":false,"component":"shop/utils","diff":[],"before":[],"after":[],"around":null,"callers":[],"caller_total":0,"callees":[],"lost_calls":[],"base_side":false,"reach":null,"behaviour":null,"was_entry":null,"was_entry_evidence":[]}],"edges":[{"from":"b18","to":"b2","confidence":"sure","ref":false,"why":null},{"from":"b0","to":"b2","confidence":"sure","ref":false,"why":null},{"from":"b19","to":"b2","confidence":"sure","ref":false,"why":null},{"from":"b15","to":"b2","confidence":"sure","ref":false,"why":null},{"from":"b20","to":"b1","confidence":"sure","ref":false,"why":null},{"from":"b0","to":"b12","confidence":"sure","ref":false,"why":null},{"from":"b14","to":"b12","confidence":"sure","ref":false,"why":null},{"from":"b0","to":"b9","confidence":"sure","ref":false,"why":null},{"from":"b21","to":"b11","confidence":"sure","ref":false,"why":null},{"from":"b14","to":"b11","confidence":"sure","ref":false,"why":null},{"from":"b22","to":"b17","confidence":"sure","ref":false,"why":null},{"from":"b12","to":"b13","confidence":"sure","ref":false,"why":null},{"from":"b2","to":"b10","confidence":"sure","ref":false,"why":null},{"from":"b2","to":"b3","confidence":"sure","ref":false,"why":null},{"from":"b2","to":"b4","confidence":"sure","ref":false,"why":null},{"from":"b2","to":"b8","confidence":"sure","ref":false,"why":null},{"from":"b3","to":"b7","confidence":"sure","ref":false,"why":null},{"from":"b23","to":"b7","confidence":"sure","ref":false,"why":null},{"from":"b16","to":"b6","confidence":"sure","ref":false,"why":null},{"from":"b5","to":"b16","confidence":"sure","ref":false,"why":null}],"hints":[{"level":"danger","box":"b17","text":"legacy_lookup is removed, but 1 place still calls it"},{"level":"danger","box":"b1","text":"Cart.add_line changed its signature, and 1 call no longer fits it (1 outside this PR)"},{"level":"info","box":"b2","text":"OrderService.create_order changed its signature; its 2 callers outside this PR still fit it"}],"sources":{"head:shop/db/queries.py":{"lines":["from shop.db.models import Order","","","def find_order(order_id):","    return Order(None, 0)","","","def find_by_idempotency_key(key):","    return None"],"spans":[[[0,4,"kw"],[20,26,"kw"]],[],[],[[0,3,"kw"],[4,14,"fn"]],[[4,10,"kw"],[11,16,"fn"],[17,21,"nu"],[23,24,"nu"]],[],[],[[0,3,"kw"],[4,27,"fn"]],[[4,10,"kw"],[11,15,"nu"]]]},"head:web/format.ts":{"lines":["export function formatPrice(amount: number, currency = \"USD\"): string {","  const symbol = currency === \"EUR\" ? \"€\" : \"$\";","  return symbol + amount.toFixed(2);","}"],"spans":[[[0,6,"kw"],[7,15,"kw"],[16,27,"fn"],[36,42,"nu"],[55,60,"st"],[63,69,"st"]],[[2,7,"kw"],[30,35,"st"],[38,41,"st"],[44,47,"st"]],[[2,8,"kw"],[25,32,"fn"],[33,34,"nu"]],[]]},"base:shop/db/queries.py":{"lines":["from shop.db.models import Order","","","def find_order(order_id):","    return Order(None, 0)","","","def legacy_lookup(user_id):","    \"\"\"Old reporting path.\"\"\"","    return [find_order(i) for i in range(3)]"],"spans":[[[0,4,"kw"],[20,26,"kw"]],[],[],[[0,3,"kw"],[4,14,"fn"]],[[4,10,"kw"],[11,16,"fn"],[17,21,"nu"],[23,24,"nu"]],[],[],[[0,3,"kw"],[4,17,"fn"]],[[4,29,"st"]],[[4,10,"kw"],[12,22,"fn"],[26,29,"kw"],[32,34,"kw"],[35,40,"fn"],[41,42,"nu"]]]},"head:tests/test_limits.py":{"lines":["from shop.services.limits import RateLimiter","","","def test_burst_then_block():","    limiter = RateLimiter(per_minute=1, burst=2)","    assert limiter.allow(\"a\") and limiter.allow(\"a\")","    assert not limiter.allow(\"a\")"],"spans":[[[0,4,"kw"],[26,32,"kw"]],[],[],[[0,3,"kw"],[4,25,"fn"]],[[14,25,"fn"],[37,38,"nu"],[46,47,"nu"]],[[4,10,"kw"],[19,24,"fn"],[25,28,"st"],[30,33,"kw"],[42,47,"fn"],[48,51,"st"]],[[4,10,"kw"],[11,14,"kw"],[23,28,"fn"],[29,32,"st"]]]},"head:shop/services/pricing.py":{"lines":["RATES = {\"US\": 0.07, \"EU\": 0.2}","","","def round_cents(amount):","    return round(amount, 2)","","","def apply_discount(amount, coupon):","    if coupon is None or coupon.expired:","        return amount","    return max(0, amount * (1 - coupon.percent / 100))","","","def tax_for(amount, region):","    rate = RATES.get(region, 0.0)","    return amount * rate"],"spans":[[[9,13,"st"],[15,19,"nu"],[21,25,"st"],[27,30,"nu"]],[],[],[[0,3,"kw"],[4,15,"fn"]],[[4,10,"kw"],[11,16,"fn"],[25,26,"nu"]],[],[],[[0,3,"kw"],[4,18,"fn"]],[[4,6,"kw"],[14,16,"kw"],[17,21,"nu"],[22,24,"kw"]],[[8,14,"kw"]],[[4,10,"kw"],[11,14,"fn"],[15,16,"nu"],[28,29,"nu"],[49,52,"nu"]],[],[],[[0,3,"kw"],[4,11,"fn"]],[[17,20,"fn"],[29,32,"nu"]],[[4,10,"kw"]]]},"head:web/CartView.tsx":{"lines":["import { formatPrice } from \"./format\";","","function LineItem({ line }: { line: Line }) {","  return <li>{line.name} {formatPrice(line.price * line.qty, line.currency)}<\/li>;","}","","export function CartView({ cart }: { cart: Cart }) {","  return (","    <ul>","      {cart.lines.map((l) => (","        <LineItem key={l.sku} line={l} />","      ))}","    <\/ul>","  );","}"],"spans":[[[0,6,"kw"],[23,27,"kw"],[28,38,"st"]],[],[[0,8,"kw"],[9,17,"fn"],[36,40,"ty"]],[[2,8,"kw"],[26,37,"fn"]],[],[],[[0,6,"kw"],[7,15,"kw"],[16,24,"fn"],[43,47,"ty"]],[[2,8,"kw"]],[],[[18,21,"fn"]],[],[],[],[],[]]},"head:tests/test_orders.py":{"lines":["from shop.services.orders import OrderService","","","def test_create_order(cart):","    order = OrderService().create_order(cart, None)","    assert order.total > 0","","","def test_create_order_is_idempotent(cart):","    first = OrderService().create_order(cart, None, idempotency_key=\"k1\")","    second = OrderService().create_order(cart, None, idempotency_key=\"k1\")","    assert first is second","","","def test_cancel(order_id):","    order = OrderService().cancel_order(order_id, reason=\"test\")","    assert order.status == \"cancelled\""],"spans":[[[0,4,"kw"],[26,32,"kw"]],[],[],[[0,3,"kw"],[4,21,"fn"]],[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"]],[[4,10,"kw"],[25,26,"nu"]],[],[],[[0,3,"kw"],[4,35,"fn"]],[[12,24,"fn"],[27,39,"fn"],[46,50,"nu"],[68,72,"st"]],[[13,25,"fn"],[28,40,"fn"],[47,51,"nu"],[69,73,"st"]],[[4,10,"kw"],[17,19,"kw"]],[],[],[[0,3,"kw"],[4,15,"fn"]],[[12,24,"fn"],[27,39,"fn"],[57,63,"st"]],[[4,10,"kw"],[27,38,"st"]]]},"head:shop/db/models.py":{"lines":["class Order:","    def __init__(self, user_id, total):","        self.user_id = user_id","        self.total = total","        self.status = \"open\"","","    def save(self):","        pass","","    def to_dict(self):","        return {\"user\": self.user_id, \"total\": self.total, \"status\": self.status}","","","class Cart:","    @classmethod","    def load(cls, user_id):","        return cls()","","    def add_line(self, sku, qty, price):","        self.lines.append((sku, qty, price))","","    def save(self):","        pass","","    def to_dict(self):","        return {}"],"spans":[[[0,5,"kw"],[6,11,"fn"]],[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]],[[8,12,"kw"]],[[8,12,"kw"]],[[8,12,"kw"],[22,28,"st"]],[],[[4,7,"kw"],[8,12,"fn"],[13,17,"kw"]],[[8,12,"kw"]],[],[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]],[[8,14,"kw"],[16,22,"st"],[24,28,"kw"],[38,45,"st"],[47,51,"kw"],[59,67,"st"],[69,73,"kw"]],[],[],[[0,5,"kw"],[6,10,"fn"]],[],[[4,7,"kw"],[8,12,"fn"],[13,16,"kw"]],[[8,14,"kw"],[15,18,"kw"]],[],[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]],[[8,12,"kw"],[19,25,"fn"]],[],[[4,7,"kw"],[8,12,"fn"],[13,17,"kw"]],[[8,12,"kw"]],[],[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]],[[8,14,"kw"]]]},"head:shop/services/limits.py":{"lines":["import time","","","class RateLimiter:","    \"\"\"Token bucket per client key.\"\"\"","","    def __init__(self, per_minute, burst):","        self.rate = per_minute / 60.0","        self.burst = burst","        self.buckets = {}","","    def allow(self, key):","        tokens, last = self._refill(key)","        if tokens < 1:","            return False","        self.buckets[key] = (tokens - 1, last)","        return True","","    def _refill(self, key):","        now = time.monotonic()","        tokens, last = self.buckets.get(key, (self.burst, now))","        tokens = min(self.burst, tokens + (now - last) * self.rate)","        return tokens, now"],"spans":[[[0,6,"kw"]],[],[],[[0,5,"kw"],[6,17,"fn"]],[[4,38,"st"]],[],[[4,7,"kw"],[8,16,"fn"],[17,21,"kw"]],[[8,12,"kw"],[33,37,"nu"]],[[8,12,"kw"]],[[8,12,"kw"]],[],[[4,7,"kw"],[8,13,"fn"],[14,18,"kw"]],[[23,27,"kw"],[28,35,"fn"]],[[8,10,"kw"],[20,21,"nu"]],[[12,18,"kw"],[19,24,"nu"]],[[8,12,"kw"],[38,39,"nu"]],[[8,14,"kw"],[15,19,"nu"]],[],[[4,7,"kw"],[8,15,"fn"],[16,20,"kw"]],[[19,28,"fn"]],[[23,27,"kw"],[36,39,"fn"],[46,50,"kw"]],[[17,20,"fn"],[21,25,"kw"],[57,61,"kw"]],[[8,14,"kw"]]]},"head:shop/api/routes.py":{"lines":["from shop.web import app","from shop.services.orders import OrderService","from shop.services.limits import RateLimiter","from shop.db.models import Cart","","LIMITER = RateLimiter(per_minute=10, burst=3)","","","@app.get(\"/cart\")","def get_cart(request):","    cart = Cart.load(request.user_id)","    return cart.to_dict()","","","@app.post(\"/cart/items\")","def add_item(request, sku, qty=1):","    cart = Cart.load(request.user_id)","    cart.add_line(sku, qty)","    cart.save()","    return cart.to_dict()","","","def _client_key(request):","    return request.headers.get(\"X-Client-Id\") or request.remote_addr","","","@app.post(\"/checkout\")","def checkout(request):","    if not LIMITER.allow(_client_key(request)):","        return {\"error\": \"too many checkouts, try again in a minute\"}, 429","    cart = Cart.load(request.user_id)","    service = OrderService()","    order = service.create_order(cart, request.coupon, idempotency_key=request.headers.get(\"Idempotency-Key\"))","    return {\"order\": order.to_dict()}"],"spans":[[[0,4,"kw"],[14,20,"kw"]],[[0,4,"kw"],[26,32,"kw"]],[[0,4,"kw"],[26,32,"kw"]],[[0,4,"kw"],[20,26,"kw"]],[],[[10,21,"fn"],[33,35,"nu"],[43,44,"nu"]],[],[],[[5,8,"fn"],[9,16,"st"]],[[0,3,"kw"],[4,12,"fn"]],[[16,20,"fn"]],[[4,10,"kw"],[16,23,"fn"]],[],[],[[5,9,"fn"],[10,23,"st"]],[[0,3,"kw"],[4,12,"fn"],[31,32,"nu"]],[[16,20,"fn"]],[[9,17,"fn"]],[[9,13,"fn"]],[[4,10,"kw"],[16,23,"fn"]],[],[],[[0,3,"kw"],[4,15,"fn"]],[[4,10,"kw"],[27,30,"fn"],[31,44,"st"],[46,48,"kw"]],[],[],[[5,9,"fn"],[10,21,"st"]],[[0,3,"kw"],[4,12,"fn"]],[[4,6,"kw"],[7,10,"kw"],[19,24,"fn"],[25,36,"fn"]],[[8,14,"kw"],[16,23,"st"],[25,68,"st"],[71,74,"nu"]],[[16,20,"fn"]],[[14,26,"fn"]],[[20,32,"fn"],[87,90,"fn"],[91,108,"st"]],[[4,10,"kw"],[12,19,"st"],[27,34,"fn"]]]},"head:shop/services/orders.py":{"lines":["from shop.db.models import Order","from shop.db.queries import find_order, find_by_idempotency_key","from shop.services.pricing import apply_discount, tax_for, round_cents","","","class OrderService:","    def create_order(self, cart, coupon, idempotency_key=None):","        if idempotency_key:","            existing = find_by_idempotency_key(idempotency_key)","            if existing:","                return existing","        subtotal = self._total(cart)","        subtotal = apply_discount(subtotal, coupon)","        order = Order(cart.user_id, subtotal + tax_for(subtotal, cart.region))","        order.idempotency_key = idempotency_key","        order.save()","        return order","","    def cancel_order(self, order_id, reason):","        order = find_order(order_id)","        order.status = \"cancelled\"","        order.save()","        return order","","    def _total(self, cart):","        lines = [line for line in cart.lines if line.qty > 0]","        return round_cents(sum(line.price * line.qty for line in lines))"],"spans":[[[0,4,"kw"],[20,26,"kw"]],[[0,4,"kw"],[21,27,"kw"]],[[0,4,"kw"],[27,33,"kw"]],[],[],[[0,5,"kw"],[6,18,"fn"]],[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"],[57,61,"nu"]],[[8,10,"kw"]],[[23,46,"fn"]],[[12,14,"kw"]],[[16,22,"kw"]],[[19,23,"kw"],[24,30,"fn"]],[[19,33,"fn"]],[[16,21,"fn"],[47,54,"fn"]],[],[[14,18,"fn"]],[[8,14,"kw"]],[],[[4,7,"kw"],[8,20,"fn"],[21,25,"kw"]],[[16,26,"fn"]],[[23,34,"st"]],[[14,18,"fn"]],[[8,14,"kw"]],[],[[4,7,"kw"],[8,14,"fn"],[15,19,"kw"]],[[22,25,"kw"],[31,33,"kw"],[45,47,"kw"],[59,60,"nu"]],[[8,14,"kw"],[15,26,"fn"],[27,30,"fn"],[53,56,"kw"],[62,64,"kw"]]]}},"off_map":[{"path":"README.md","added":2,"deleted":0,"reason":"not a supported source file"},{"path":"config/limits.yaml","added":3,"deleted":0,"reason":"not a supported source file"}],"other_changes":[{"path":"config/limits.yaml","parsed":false,"status":"added","hunks":[{"old":1,"new":1,"lines":["+checkout:","+  per_minute: 10","+  burst: 3"]}],"more":0},{"path":"shop/api/routes.py","parsed":true,"status":"modified","hunks":[{"old":3,"new":3,"lines":["+from shop.services.limits import RateLimiter"]},{"old":4,"new":5,"lines":["+LIMITER = RateLimiter(per_minute=10, burst=3)"]}],"more":0},{"path":"shop/services/limits.py","parsed":true,"status":"added","hunks":[{"old":1,"new":1,"lines":["+import time","+class RateLimiter:","+    \"\"\"Token bucket per client key.\"\"\""]}],"more":0},{"path":"shop/services/orders.py","parsed":true,"status":"modified","hunks":[{"old":2,"new":2,"lines":["-from shop.db.queries import find_order","-from shop.services.pricing import apply_discount, compute_tax","-from shop.utils.money import round_cents","+from shop.db.queries import find_order, find_by_idempotency_key","+from shop.services.pricing import apply_discount, tax_for, round_cents"]}],"more":0},{"path":"shop/utils/money.py","parsed":true,"status":"modified","hunks":[{"old":1,"new":1,"lines":["+from shop.services.pricing import round_cents"]}],"more":0}],"registrations":[],"coverage":{"files":14,"by_family":{"python":12,"js":2}},"partly_read":{"changed":[],"total":0},"stopped_early":0}</script>
 <script>
 (() => {
 "use strict";
@@ -819,7 +894,15 @@ function blobUrl(path, line, baseSide) {
 })();
 
 // ---------------------------------------------------------------- actions: theme, copy notes
-const compLabel = (n) => n === "(root)" ? "(repository root)" : n;
+// A component under a JVM source root reads as its package: src/main/java/tools/jackson/databind/deser is
+// tools.jackson.databind.deser, and a module in front of the root stays in front of it.
+const compLabel = (n) => {
+  if (n === "(root)") return "(repository root)";
+  const m = n.match(/^(?:(.*)\/)?src\/(main|test)\/(?:java|kotlin|scala)\/(.+)$/);
+  if (!m || /\.\w+$/.test(m[3])) return n;
+  const pkg = m[3].replace(/\//g, ".") + (m[2] === "test" ? " (tests)" : "");
+  return m[1] ? `${m[1]} · ${pkg}` : pkg;
+};
 const store = {
   get(k, d) { try { return localStorage.getItem("prmap-" + k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem("prmap-" + k, v); } catch { /* storage may be off for files */ } },
@@ -869,7 +952,7 @@ function reviewNotes() {
     const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} ${mdCode(b.qual)}${b.sig_changed ? " (new signature)" : ""}`);
     out.push(`- **${md(compLabel(c.name))}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
   }
-  out.push("", "_Map made with prmap. + new, ~ changed, − removed. Check a \"probably\" before relying on it: its type was not known, two overloads fit, or it goes through an interface._");
+  out.push("", "_Map made with prmap. + new, ~ changed, − removed. A dashed line is an inferred call; the side panel says why (a receiver whose type is not known, overloads the arguments fit equally, or one of several implementations of an interface)._");
   return out.join("\n");
 }
 async function copyText(text) {
@@ -951,7 +1034,7 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
   };
   bar.append(el("span", { class: "linekey" },
     el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "probably calls")));
+    el("span", null, sample("likely"), "inferred calls")));
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
     el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
                    title: "Components and the calls between them (C)" }, "Components"),
@@ -974,12 +1057,19 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
 const board = document.getElementById("board");
 const mapEl = document.getElementById("map");
 const boxEl = new Map(), compEl = new Map(), colEls = [];
+const backBtn = document.getElementById("backbtn");  // see openComponent
+let fromComponents = false, compsScroll = { left: 0, top: 0 };
+// Folds keep a long card short: a file folds to its name, and in a long card each file's outside callers
+// fold to one row. A folded box keeps its lines, drawn from the row that stands for it.
+const folds = [];          // { row, body, ids, kind: "file" | "callers", label }
+const foldsOf = new Map(); // box id -> the folds it sits in, outermost first
+const LONG_CARD = 15;      // boxes in a card past which callers fold and signatures drop
 const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
 const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires top");
 const markerPaths = {};
 function paintMarkers() {
   const css = getComputedStyle(document.documentElement);
-  const colour = { base: "--wire", in: "--focus", out: "--ink", dead: "--del" };
+  const colour = { base: "--wire", in: "--focus", out: "--out", dead: "--del" };
   for (const [id, p] of Object.entries(markerPaths)) p.setAttribute("fill", css.getPropertyValue(colour[id]).trim());
 }
 (function defs() {
@@ -996,7 +1086,7 @@ function paintMarkers() {
   const css = getComputedStyle(document.documentElement);
   mk("base", css.getPropertyValue("--wire").trim());
   mk("in", css.getPropertyValue("--focus").trim());
-  mk("out", css.getPropertyValue("--ink").trim());
+  mk("out", css.getPropertyValue("--out").trim());
   mk("dead", css.getPropertyValue("--del").trim());
   // Markers live in a zero-size svg so the key samples in the bar can use them too.
   const holder = document.createElementNS(SVGNS, "svg");
@@ -1101,12 +1191,17 @@ function edgeTip(e) {
   if (c && c.fit === "breaks") rows.push(el("div", { class: "bad", text: `Breaks: ${c.fit_reason || "the call no longer fits"}` }));
   else if (to.status === "deleted") rows.push(el("div", { class: "bad", text: "Calls a method this PR removes" }));
   else if (c && c.fit === "ok" && to.sig_changed) rows.push(el("div", { class: "ok", text: "Still fits the new signature" }));
-  if (e.confidence === "likely") {
-    rows.push(el("div", { class: "meta", text: c && c.via ? `Probably, through ${c.via}` : "Probably: matched by name, so it can be wrong" }));
-  }
+  if (e.confidence === "likely") rows.push(el("div", { class: "meta", text: `Inferred: ${e.why || (c && c.why) || "matched by name only"}` }));
   return rows;
 }
 
+// An outside caller's name, without its class when the file already says it (Java: OrderService.java holds
+// OrderService), so the method name is what has room.
+function contextName(b) {
+  const file = b.path.split("/").pop().replace(/\.[^.]+$/, "");
+  const owner = (b.container || "").split(".").pop();
+  return owner && owner === file && b.qual.startsWith(b.container + ".") ? b.qual.slice(b.container.length + 1) : b.qual;
+}
 function boxNode(b) {
   const sub = [];
   if (b.status === "context") {
@@ -1135,7 +1230,7 @@ function boxNode(b) {
       onfocus: () => { state.hover = b.id; drawFocus(); },
       onblur: () => { state.hover = null; drawFocus(); } },
     el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
-    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? b.qual : b.name }),
+    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? contextName(b) : b.name }),
       b.status === "context" ? null : sigLine(b), s),
     delta);
   boxEl.set(b.id, node);
@@ -1169,13 +1264,47 @@ function boxNode(b) {
     if (n.context) parts.push(parts.length ? `${n.context} outside ${n.context === 1 ? "caller" : "callers"}`
                                            : `${plural(n.context, "caller")} outside this PR`);
     if (tests) parts.push(plural(tests, "test"));
-    const region = el("div", { class: "comp" + (c.test ? " tests" : ""), "data-comp": c.id },
-      el("div", { class: "comp-name", text: compLabel(c.name) }),
-      el("div", { class: "comp-meta", text: parts.join(", ") }));
+    // A component that is one file (a crowded folder split into its files) is named by the file, and its
+    // name folds it, instead of a second line repeating the file's name.
+    const single = c.files.length === 1 && c.files[0].path === c.name;
+    const title = single ? el("button", { class: "comp-name file-fold", type: "button", "aria-label": `${c.name}: show or hide its methods` })
+                         : el("div", { class: "comp-name", text: compLabel(c.name) });
+    const region = el("div", { class: "comp" + (c.test ? " tests" : "") + (single ? " one-file" : ""), "data-comp": c.id },
+      title, el("div", { class: "comp-meta", text: parts.join(", ") }));
+    const total = c.files.reduce((n, f) => n + f.boxes.length, 0);
+    const long = total > LONG_CARD;
+    if (long) region.classList.add("long");
     for (const f of c.files) {
-      region.append(el("div", { class: "file", "data-file": f.path },
-        el("span", { class: "file-name", title: f.path, text: f.short }),
-        el("div", { class: "boxes" }, f.boxes.map(id => boxNode(boxes.get(id))))));
+      const inner = f.boxes.filter(id => boxes.get(id).status !== "context");
+      const outer = f.boxes.filter(id => boxes.get(id).status === "context");
+      const list = el("div", { class: "boxes" }, (long && outer.length > 1 ? inner : f.boxes).map(id => boxNode(boxes.get(id))));
+      if (long && outer.length > 1) {
+        const body = el("div", { class: "boxes foldbody", hidden: true }, outer.map(id => boxNode(boxes.get(id))));
+        const row = el("button", { class: "fold callers", type: "button", "aria-expanded": "false" });
+        const fold = { row, body, ids: outer, kind: "callers" };
+        row.addEventListener("click", () => toggleFold(fold));
+        folds.push(fold);
+        outer.forEach(id => foldsOf.set(id, [fold]));
+        list.append(row, body);
+      }
+      // A long card starts as an index: each file folded to its name and what it holds. Small files stay open,
+      // and so does a card that is one file: its methods are what it is for.
+      const start = long && f.boxes.length > 2 && !single;
+      const name = single ? title : el("button", { class: "file-name", type: "button", "aria-label": `${f.path}: show or hide its methods` }, f.short);
+      // The full path in the page's own hover note: the browser's tooltip covered the boxes below it.
+      name.addEventListener("mouseenter", (ev) => showTip(ev, () => [
+        el("div", { class: "tt", text: f.path }),
+        el("div", { class: "meta", text: name.getAttribute("aria-expanded") === "true" ? "Click to fold this file" : "Click to open this file" })]));
+      name.addEventListener("mousemove", trackTip);
+      name.addEventListener("mouseleave", hideTip);
+      name.setAttribute("aria-expanded", String(!start));
+      const fold = { row: name, body: list, ids: f.boxes, kind: "file", label: single ? compLabel(c.name) : f.short };
+      name.addEventListener("click", () => toggleFold(fold));
+      folds.push(fold);
+      f.boxes.forEach(id => foldsOf.set(id, [fold, ...(foldsOf.get(id) || [])]));
+      list.hidden = start;
+      region.append(el("div", { class: "file" + (start ? " folded" : "") + (single ? " only" : ""), "data-file": f.path },
+                       single ? null : name, list));
     }
     compEl.set(c.id, region);
     colEls[c.rank].append(region);
@@ -1183,6 +1312,45 @@ function boxNode(b) {
   board.prepend(base);
   board.append(topSvg);
 })();
+
+function toggleFold(fold, open) {
+  const show = open ?? fold.body.hidden;
+  fold.body.hidden = !show;
+  fold.row.setAttribute("aria-expanded", String(show));
+  fold.row.closest(".file")?.classList.toggle("folded", fold.kind === "file" && !show);
+  labelFolds();
+  route();
+}
+// A fold's row says what it holds, counting only what the filters leave on screen.
+function labelFolds() {
+  for (const f of folds) {
+    const shown = f.ids.filter(id => !boxEl.get(id).hidden);
+    if (f.kind === "callers") {
+      f.row.hidden = shown.length === 0;
+      f.row.replaceChildren(el("span", { class: "g", "aria-hidden": "true", text: "·" }),
+        el("span", { class: "n", text: `${plural(shown.length, "caller")} outside this PR` }),
+        el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }));
+    } else {
+      const changed = shown.filter(id => boxes.get(id).status !== "context").length;
+      const callers = shown.length - changed;
+      const what = [changed ? `${changed} changed` : "", callers ? plural(callers, "caller") : ""].filter(Boolean).join(", ");
+      const words = el("span", { class: "fl" }, el("span", { class: "fn", text: f.label }));
+      if (f.body.hidden && what) words.append(el("span", { class: "fc", text: what }));
+      f.row.replaceChildren(el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }), words);
+    }
+  }
+}
+// Open the folds a box sits in, so it can be seen and selected.
+function unfoldFor(id) {
+  let changed = false;
+  for (const f of foldsOf.get(id) || []) if (f.body.hidden) { toggleFoldQuiet(f); changed = true; }
+  if (changed) { labelFolds(); route(); }
+}
+function toggleFoldQuiet(f) {
+  f.body.hidden = false;
+  f.row.setAttribute("aria-expanded", "true");
+  f.row.closest(".file")?.classList.remove("folded");
+}
 
 // ---------------------------------------------------------------- filters
 // The selected method, its callers (two levels up) and what it calls.
@@ -1227,6 +1395,7 @@ function applyFilters() {
     region.hidden = ![...region.querySelectorAll(".file")].some(f => !f.hidden);
   }
   for (const col of colEls) col.hidden = ![...col.children].some(c => !c.hidden);
+  labelFolds();
   if (state.sel && !isVisible(boxes.get(state.sel))) select(null);
   route();
   if (state.view === "list") renderList();
@@ -1239,6 +1408,7 @@ function applySearch() {
   if (state.view === "list") renderList();
   board.classList.toggle("searching", !!state.query);
   for (const [id, node] of boxEl) node.classList.toggle("match", !!matches(boxes.get(id)));
+  for (const f of folds) f.row.classList.toggle("match", f.body.hidden && f.ids.some(id => matches(boxes.get(id))));
 }
 
 // ---------------------------------------------------------------- wires
@@ -1255,13 +1425,16 @@ function measure() {
     regions[k] = c.hidden ? [] : [...c.children].filter(x => !x.hidden)
       .map(x => rel(x.getBoundingClientRect(), o)).sort((a, b) => a.t - b.t);
   });
+  const cards = new Map();
+  for (const [cid, region] of compEl) if (!region.hidden) cards.set(cid, rel(region.getBoundingClientRect(), o));
   const pos = new Map();
   for (const [id, node] of boxEl) {
     if (node.hidden) continue;
-    const r = rel(node.getBoundingClientRect(), o);
+    const folded = (foldsOf.get(id) || []).find(f => f.body.hidden);
+    const r = rel((folded ? folded.row : node).getBoundingClientRect(), o);
     pos.set(id, { ...r, cy: (r.t + r.b) / 2, col: compOf.get(boxes.get(id).component).rank });
   }
-  return { cols, regions, pos, w: board.scrollWidth, h: board.scrollHeight };
+  return { cols, regions, cards, pos, w: board.scrollWidth, h: board.scrollHeight };
 }
 
 function elbow(p, radius = 9) {
@@ -1331,33 +1504,83 @@ function planRoutes() {
   const visibleEdges = M.edges.filter(e => geo.pos.has(e.from) && geo.pos.has(e.to));
   // Stable lane order: by target position, top to bottom.
   visibleEdges.sort((a, b) => geo.pos.get(a.to).t - geo.pos.get(b.to).t);
-  for (const e of visibleEdges) {
-    const A = geo.pos.get(e.from), B = geo.pos.get(e.to);
+  // A busy map rests with one line per pair of cards (see route); their lanes go first, nearest the cards.
+  bundles = visibleEdges.length > BUNDLE_AT ? bundleEdges(visibleEdges) : null;
+  for (const bd of bundles || []) bd.d = elbow(between(bd.A, bd.B, "bundle:" + bd.key, "bundle-from:" + bd.key));
+  for (const e of visibleEdges) paths.set(e, elbow(between(geo.pos.get(e.from), geo.pos.get(e.to), e.to, "from:" + e.from)));
+  return visibleEdges;
+
+  // The bent path from A to B: the column gap for neighbours, a corridor between columns for the rest.
+  function between(A, B, toKey, fromKey) {
     const between = [];
     for (let k = Math.min(A.col, B.col) + 1; k < Math.max(A.col, B.col); k++) if (geo.cols[k]) between.push(k);
     let pts;
     if (B.col === A.col) {
-      const x = R(B.col, e.to);
+      const x = R(B.col, toKey);
       pts = [[A.r, A.cy], [x, A.cy], [x, B.cy], [B.r, B.cy]];
     } else if (B.col > A.col && !between.length) {
-      const x = L(B.col, e.to);
+      const x = L(B.col, toKey);
       pts = [[A.r, A.cy], [x, A.cy], [x, B.cy], [B.l, B.cy]];
     } else if (B.col < A.col && !between.length) {
-      const x = R(B.col, e.to);
+      const x = R(B.col, toKey);
       pts = [[A.l, A.cy], [x, A.cy], [x, B.cy], [B.r, B.cy]];
     } else {
       const y = corridor(A.col, B.col, (A.cy + B.cy) / 2, corridors);
       if (B.col > A.col) {
-        const x1 = R(A.col, "from:" + e.from), x2 = L(B.col, e.to);
+        const x1 = R(A.col, fromKey), x2 = L(B.col, toKey);
         pts = [[A.r, A.cy], [x1, A.cy], [x1, y], [x2, y], [x2, B.cy], [B.l, B.cy]];
       } else {
-        const x1 = L(A.col, "from:" + e.from), x2 = R(B.col, e.to);
+        const x1 = L(A.col, fromKey), x2 = R(B.col, toKey);
         pts = [[A.l, A.cy], [x1, A.cy], [x1, y], [x2, y], [x2, B.cy], [B.r, B.cy]];
       }
     }
-    paths.set(e, elbow(pts));
+    return pts;
   }
-  return visibleEdges;
+}
+
+// ---------------------------------------------------------------- card-to-card lines
+// Past BUNDLE_AT lines a map is a comb: every call squeezes through the same column gap. At rest it shows one
+// line per pair of cards instead, as thick as the calls it carries, and no lines inside a card; pointing at or
+// selecting a method draws its exact lines on top, as before.
+const BUNDLE_AT = 30;
+let bundles = null;
+function bundleEdges(edges) {
+  const byPair = new Map();
+  for (const e of edges) {
+    const a = boxes.get(e.from).component, b = boxes.get(e.to).component;
+    if (a === b) continue;  // inside one card: shown when one of its methods is in focus
+    const key = a + "\u2192" + b;
+    if (!byPair.has(key)) byPair.set(key, { key, from: a, to: b, edges: [] });
+    byPair.get(key).edges.push(e);
+  }
+  const out = [];
+  for (const bd of byPair.values()) {
+    const ca = geo.cards.get(bd.from), cb = geo.cards.get(bd.to);
+    if (!ca || !cb) continue;
+    // Each end sits level with the middle of the boxes it joins, inside its card.
+    const mid = (ids, card) => {
+      const ys = [...new Set(ids)].map(id => geo.pos.get(id).cy);
+      return Math.min(card.b - 14, Math.max(card.t + 22, ys.reduce((x, y) => x + y, 0) / ys.length));
+    };
+    const col = (cid) => compOf.get(cid).rank;
+    bd.A = { l: ca.l, r: ca.r, cy: mid(bd.edges.map(e => e.from), ca), col: col(bd.from) };
+    bd.B = { l: cb.l, r: cb.r, cy: mid(bd.edges.map(e => e.to), cb), col: col(bd.to) };
+    bd.likely = bd.edges.every(e => e.confidence === "likely" || e.ref);
+    bd.dead = bd.edges.some(e => boxes.get(e.to).status === "deleted");
+    out.push(bd);
+  }
+  return out.sort((x, y) => x.B.cy - y.B.cy);
+}
+function bundleTip(bd) {
+  const n = bd.edges.length;
+  const rows = [el("div", { class: "tt" }, el("span", { text: compLabel(compOf.get(bd.from).name) }),
+    el("span", { class: "verb", text: ` calls ${plural(n, "time")} into ` }), el("span", { text: compLabel(compOf.get(bd.to).name) }))];
+  for (const e of bd.edges.slice(0, 4)) {
+    rows.push(el("div", { class: "where", text: `${boxes.get(e.from).qual} \u2192 ${boxes.get(e.to).qual}` }));
+  }
+  if (n > 4) rows.push(el("div", { class: "where", text: `and ${n - 4} more` }));
+  rows.push(el("div", { class: "meta", text: "Point at a method to see its own lines" }));
+  return rows;
 }
 
 function wire(svg, e, cls, marker, intro) {
@@ -1407,6 +1630,39 @@ function route() {
   const now = performance.now();
   if (fontsReady && introStart === null && !reduceMotion) introStart = now;
   const inIntro = introStart !== null && now - introStart < 1300;
+  if (bundles) {
+    bundles.forEach((bd, i) => {
+      const p = document.createElementNS(SVGNS, "path");
+      p.setAttribute("d", bd.d);
+      p.setAttribute("class", "wire bundle" + (bd.likely ? " likely" : "") + (bd.dead ? " dead" : "") + (inIntro ? " intro" : ""));
+      p.style.strokeWidth = `${Math.min(7, 1.6 + Math.log2(bd.edges.length) * 1.3).toFixed(1)}px`;
+      p.setAttribute("marker-end", `url(#arrow-${bd.dead ? "dead" : "base"})`);
+      if (inIntro) { p.setAttribute("pathLength", "1"); p.style.animationDelay = `${Math.min(i * 30, 500) - (now - introStart)}ms`; }
+      base.append(p);
+      if (bd.edges.length > 1) {
+        const t = document.createElementNS(SVGNS, "text");
+        const right = bd.B.col >= bd.A.col && bd.B.col !== bd.A.col;
+        t.setAttribute("x", (right ? bd.B.l - 16 : bd.B.r + 16).toFixed(1));
+        t.setAttribute("y", (bd.B.cy - 7).toFixed(1));
+        t.setAttribute("text-anchor", right ? "end" : "start");
+        t.setAttribute("class", "bundle-n");
+        t.textContent = bd.edges.length;
+        base.append(t);
+      }
+      const hit = document.createElementNS(SVGNS, "path");
+      hit.setAttribute("d", bd.d);
+      hit.setAttribute("class", "hit");
+      hit.addEventListener("mouseenter", (ev) => { p.classList.add("lit"); showTip(ev, () => bundleTip(bd)); });
+      hit.addEventListener("mousemove", trackTip);
+      hit.addEventListener("mouseleave", () => { p.classList.remove("lit"); hideTip(); });
+      base.append(hit);
+    });
+    if (inIntro) setTimeout(() => {
+      base.querySelectorAll(".intro").forEach(p => { p.classList.remove("intro"); p.removeAttribute("pathLength"); });
+    }, 1300 - (now - introStart) + 50);
+    drawFocus();
+    return;
+  }
   edges.forEach((e, i) => {
     const p = wire(base, e, "", "base", inIntro);
     if (inIntro) p.style.animationDelay = `${Math.min(i * 12, 500) - (now - introStart)}ms`;
@@ -1429,6 +1685,7 @@ function drawFocus() {
   const id = state.hover || state.sel;
   topSvg.replaceChildren();
   board.classList.toggle("focusing", !!id);
+  document.getElementById("focuskey").hidden = !id || state.view !== "map";
   for (const node of boxEl.values()) node.classList.remove("sel", "in", "in2", "out");
   for (const r of compEl.values()) r.classList.remove("quiet");
   if (!id || !geo) return;
@@ -1542,6 +1799,13 @@ function renderList() {
 }
 function setView(view) {
   state.view = view;
+  if (view !== "map") fromComponents = false;
+  backBtn.hidden = !(view === "map" && fromComponents);
+  document.getElementById("focuskey").hidden = view !== "map" || !(state.hover || state.sel);
+  if (!history.state || history.state.view !== view) {
+    const st = history.state && history.state.from === "components" && view === "map" ? history.state : { view };
+    history.replaceState(st, "", location.href);
+  }
   const list = view === "list", comps = view === "components";
   listEl.hidden = !list;
   compsEl.hidden = !comps;
@@ -1621,14 +1885,37 @@ function drawComponents() {
     }
   });
 }
-function openComponent(id) {
+// Opening a component from the components view is a step a reader can take back: a button on the map, the
+// browser's Back, or Esc returns to the components view where it was left.
+function backToComponents() {
+  if (history.state && history.state.from === "components") history.back();
+  else showComponentsAgain();
+}
+function showComponentsAgain() {
+  setView("components");
+  compsEl.scrollTo(compsScroll.left, compsScroll.top);
+}
+backBtn.addEventListener("click", backToComponents);
+window.addEventListener("popstate", (ev) => {
+  const st = ev.state || {};
+  if (st.view === "map" && st.comp) openComponent(st.comp, false);
+  else if (st.view === "components") showComponentsAgain();
+  else if (st.view) setView(st.view);
+});
+function openComponent(id, push = true) {
+  if (push && state.view === "components") {
+    compsScroll = { left: compsEl.scrollLeft, top: compsEl.scrollTop };
+    history.pushState({ view: "map", comp: id, from: "components" }, "", location.href);
+  }
   setView("map");
+  fromComponents = true;
+  backBtn.hidden = false;
   const region = compEl.get(id);
   if (!region) return;
   requestAnimationFrame(() => {
     const r = region.getBoundingClientRect(), m = mapEl.getBoundingClientRect();
     mapEl.scrollLeft += r.left - m.left - 24;
-    mapEl.scrollTop += r.top - m.top - 24;
+    mapEl.scrollTop += r.top - m.top - 60;  // below the back button
     region.classList.add("flash");
     setTimeout(() => region.classList.remove("flash"), 1600);
   });
@@ -1700,8 +1987,8 @@ function relItem(c, kind) {
   if (c.fit === "breaks") { tags.unshift(`doesn't fit: ${c.fit_reason}`); tagCls = "tg dead"; }
   else if (c.fit === "ok") { tags.unshift("fits the new signature"); if (!c.touched) tagCls = "tg fits"; }
   if (c.test) tags.push("test");
-  if (c.confidence === "likely") tags.push("probably");
-  if (c.via) tags.push(`through ${c.via}`);
+  if (c.confidence === "likely") tags.push(`inferred: ${c.why || "matched by name only"}`);
+  else if (c.via) tags.push(`through ${c.via}`);
   if (c.ref) tags.push("passed as a value");
   const callLine = kind === "callee" ? c.call_line : c.line;
   const where = kind === "callee" && c.call_line ? `${c.path}:${c.line}, called on line ${c.call_line}` : `${c.path}:${c.line}`;
@@ -1716,23 +2003,77 @@ function relItem(c, kind) {
 
 // One way outside code reaches a changed method: where it comes in (a route, a job, or a method nothing in
 // the repo calls), then each method on the way down. Opens where it comes in: on the map if it is drawn there.
-function reachItem(e, b) {
+// Ways outside code reaches a changed method, one row per path: where it starts (a route, a job, the
+// library's public API, top-level code), each method on the way down, and the changed method in bold. Starts
+// that share the rest of the path share a row ("AsyncClient.get, .post, .put › AsyncClient.request › …").
+function reachKind(e) {
+  if (e.label) return "route";
+  if (e.steps[0].name === "(top level)") return "top";
+  return e.public ? "public" : "private";
+}
+function reachGroups(ends) {
+  const groups = new Map();
+  for (const e of ends) {
+    // Each route keeps its own row; starts that are only methods (public API, private, top-level) share one.
+    const k = (e.label || reachKind(e)) + "|" + e.steps.slice(1).map(s => `${s.path}:${s.call_line}`).join(">") + "|" + e.sure;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  return [...groups.values()];
+}
+function reachItem(group, b) {
+  const e = group[0], kind = reachKind(e);
   const top = e.steps[0];
   const drawn = [...boxes.values()].find(x => x.path === top.path && x.line === top.line && boxEl.has(x.id)
                                              && !boxEl.get(x.id).hidden);
-  const names = [...e.steps.map(s => s.name), b.qual];
   // Lines break after a dot or an arrow, never inside a name: Service.<wbr>method.
   const name = (n) => n.split(".").flatMap((part, i) => i ? [".", el("wbr"), part] : [part]);
-  const chain = el("span", { class: "chain" },
-    names.flatMap((n, i) => [...(i ? [el("i", { text: "›" }), el("wbr")] : []),
-                             i === names.length - 1 ? el("b", null, name(n)) : el("span", null, name(n))]));
-  const loose = top.name === "(top level)" ? "Top-level code, run when its file loads" : "Nothing in the repo calls it";
-  const body = [el("span", { class: e.label ? "nm route" : "nm quiet", text: e.label || loose }),
-                chain, el("span", { class: "tg", text: e.sure ? "" : "probably" })];
+  const owner = (n) => n.includes(".") ? n.slice(0, n.lastIndexOf(".")) : "";
+  const heads = group.map(g => g.steps[0].name);
+  const headEls = heads.flatMap((h, i) => {
+    const short = i && owner(h) && owner(h) === owner(heads[0]) ? h.slice(owner(h).length) : h;
+    return [...(i ? [", ", el("wbr")] : []), el("span", null, name(short))];
+  });
+  const rest = [...e.steps.slice(1).map(s => s.name), b.qual];
+  const chain = el("span", { class: "chain" }, top.name === "(top level)" ? [] : headEls,
+    rest.flatMap((n, i) => [...(i || top.name !== "(top level)" ? [el("i", { text: "›" }), el("wbr")] : []),
+                            i === rest.length - 1 ? el("b", null, name(n)) : el("span", null, name(n))]));
+  const label = kind === "route" ? group.map(g => g.label).join(", ")
+              : kind === "top" ? "Top-level code, run when its file loads"
+              : kind === "public" ? "Public API" : "Not called in this repository";
+  const guess = e.steps.find(s => !s.sure);
+  const tag = guess ? `inferred: ${guess.why || "matched by name only"}` : "";
+  const body = [el("span", { class: kind === "route" ? "nm route" : "nm quiet", text: label }), chain,
+                el("span", { class: "tg" + (tag.length > 28 ? " long" : ""), text: tag })];
   if (drawn) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(drawn.id, true) }, body));
   const url = blobUrl(top.path, top.call_line, false);
   if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
   return el("li", null, el("div", { class: "item" }, body));
+}
+
+// What the method does differently, read from its old and new code (not run): what it can return or raise,
+// each with the condition it sits under, and the fields it writes. Before in red, now in green, like the diff below.
+const BEHAVIOUR = [["raises", "Raises"], ["returns", "Returns"], ["writes", "Writes"]];
+function behaviourSection(bh) {
+  const n = BEHAVIOUR.reduce((k, [key]) => k + (bh[key] ? bh[key].before.length + bh[key].now.length : 0), 0);
+  const box = el("div", { class: "beh" });
+  for (const [key, label] of BEHAVIOUR) {
+    const g = bh[key];
+    if (!g) continue;
+    box.append(el("div", { class: "bk", text: label }));
+    for (const [side, items] of [["before", g.before], ["now", g.now]]) {
+      for (const item of items) {
+        const at = key === "writes" ? -1 : item.lastIndexOf(" when ");
+        const code = at < 0 ? item : item.slice(0, at), when = at < 0 ? "" : item.slice(at + 1);
+        box.append(el("div", { class: "brow " + side },
+          el("span", { class: "bs", "aria-hidden": "true", text: side === "now" ? "+" : "\u2212" }),
+          el("span", { class: "visually-hidden", text: side === "now" ? "now: " : "before: " }),
+          el("code", { text: code }), when ? el("span", { class: "bw", text: " " + when }) : null));
+      }
+    }
+  }
+  return [el("h2", null, "Behaviour", el("span", { class: "ct", text: n })), box,
+          el("p", { class: "more", text: "Read from the old and new code, not run." })];
 }
 
 function relList(items, kind, cap = 10) {
@@ -1859,7 +2200,7 @@ function renderOverview() {
   kids.push(el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
     key("C", "components"), key("0", "fit"), key("Esc", "back")));
   kids.push(el("p", { class: "foot", text:
-    `Calls are matched by imports, types and names; dashed ones can be wrong. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+    `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
   panel.replaceChildren(...kids);
 }
 
@@ -1901,7 +2242,7 @@ function renderDetail(b) {
   }
   if (b.status === "deleted") {
     // What breaks, right above the removed code.
-    kids.push(el("h2", null, "What breaks", el("span", { class: "ct", text: b.callers.length })));
+    kids.push(el("h2", null, el("span", null, el("span", { class: "sw in", "aria-hidden": "true" }), "What breaks"), el("span", { class: "ct", text: b.callers.length })));
     if (b.callers.length) {
       kids.push(el("p", { class: "more", text: "Each of these lines calls the method this PR removes." }));
       kids.push(...relList(b.callers, "caller"));
@@ -1912,10 +2253,10 @@ function renderDetail(b) {
     const order = (c) => (c.touched ? 0 : 1);
     const code = b.callers.filter(c => !c.test).sort((x, y) => order(x) - order(y));
     const tests = b.callers.filter(c => c.test).sort((x, y) => order(x) - order(y));
-    kids.push(el("h2", null, "Called by", el("span", { class: "ct", text: b.callers.length })));
+    kids.push(el("h2", null, el("span", null, el("span", { class: "sw in", "aria-hidden": "true" }), "Called by"), el("span", { class: "ct", text: b.callers.length })));
     if (code.length) kids.push(...relList(code, "caller"));
     else if (!tests.length) kids.push(el("p", { class: "more", text: b.status === "deleted"
-      ? "Nothing in the new code calls it." : "Nothing in the repo calls it, as far as prmap can tell." }));
+      ? "Nothing in the new code calls it." : "No callers in this repository." }));
     else kids.push(el("p", { class: "more", text: "Only tests call it." }));
     if (tests.length) {
       const inPr = tests.filter(c => c.touched).length;
@@ -1930,13 +2271,14 @@ function renderDetail(b) {
   if (r && r.ends.length) {
     const total = r.ends.length + r.more_entries + r.more_roots;
     kids.push(el("h2", null, "Reached from", el("span", { class: "ct", text: total })));
-    const ul = el("ul", { class: "rel reach" }, r.ends.slice(0, 5).map(e => reachItem(e, b)));
+    const groups = reachGroups(r.ends);
+    const ul = el("ul", { class: "rel reach" }, groups.slice(0, 5).map(g => reachItem(g, b)));
     kids.push(ul);
-    if (r.ends.length > 5) {
+    if (groups.length > 5) {
       const more = el("button", { class: "showall", type: "button", onclick: () => {
-        ul.append(...r.ends.slice(5).map(e => reachItem(e, b)));
+        ul.append(...groups.slice(5).map(g => reachItem(g, b)));
         more.remove();
-      } }, `Show all ${r.ends.length}`);
+      } }, `Show all ${groups.length}`);
       kids.push(more);
     }
     const bits = [`${plural(r.methods, "method")} on the way`];
@@ -1960,7 +2302,7 @@ function renderDetail(b) {
   }
   const diffAt = kids.length;
   if (b.status !== "deleted") {  // a removed method's own calls are not read from the old code
-    kids.push(el("h2", null, b.status === "context" ? "Calls these changed methods" : "Calls",
+    kids.push(el("h2", null, el("span", null, el("span", { class: "sw out", "aria-hidden": "true" }), b.status === "context" ? "Calls these changed methods" : "Calls"),
                  el("span", { class: "ct", text: callees.length })));
     if (callees.length) kids.push(...relList(callees, "callee"));
     else kids.push(el("p", { class: "more", text: "No calls to code in this repo." }));
@@ -1969,6 +2311,7 @@ function renderDetail(b) {
     kids.push(el("p", { class: "lost" }, "No longer calls ",
       b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
   }
+  if (b.behaviour) kids.push(...behaviourSection(b.behaviour));
   if (b.diff && b.diff.length) {
     const block = withContext(diffBlock(b.diff), b);
     const wrapBtn = el("button", { class: "toggle", type: "button", "aria-pressed": String(block.classList.contains("wrap")),
@@ -2005,12 +2348,13 @@ function select(id, reveal) {
       document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", "true"));
       applyFilters();
     }
+    unfoldFor(id);
     renderDetail(b);
-    history.replaceState(null, "", "#" + id);
+    history.replaceState(history.state, "", "#" + id);
     if (reveal) boxEl.get(id).scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
   } else {
     renderOverview();
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   drawFocus();
 }
@@ -2021,6 +2365,7 @@ document.addEventListener("keydown", (ev) => {
     if (typing) { ev.target.blur(); return; }
     if (state.isolate) setIsolate(false);
     else if (state.sel) select(null);
+    else if (state.view === "map" && fromComponents) backToComponents();
     return;
   }
   if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;

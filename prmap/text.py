@@ -106,6 +106,7 @@ def as_text(model: dict) -> str:
                 out.append(f"  -> calls {c['name']}, which this PR removes")
         if b.get("lost_calls"):
             out.append(f"  no longer calls: {', '.join(b['lost_calls'])}")
+        out += _behaviour_lines(b.get("behaviour"))
         out += _diff_lines(b.get("diff") or [])
         out.append("")
 
@@ -222,4 +223,19 @@ def _diff_lines(rows: list) -> list[str]:
             out.append(f"    @@ {r[2] or r[1]}")
         out.append(f"    {'+' if r[0] == 'a' else '-' if r[0] == 'd' else ' '} {r[3][indent:]}".rstrip())
         last, shown = i, shown + 1
+    return out
+
+
+BEHAVIOUR_WORDS = {"raises": ("now raises", "no longer raises"), "returns": ("now returns", "returned before"),
+                   "writes": ("now writes", "no longer writes")}
+
+
+def _behaviour_lines(bh: dict | None) -> list[str]:
+    """What the method does differently, read from its old and new code."""
+    out = []
+    for key, (now, before) in BEHAVIOUR_WORDS.items():
+        g = (bh or {}).get(key)
+        if not g:
+            continue
+        out += [f"  {before}: {x}" for x in g["before"]] + [f"  {now}: {x}" for x in g["now"]]
     return out
