@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import make_repo, run
 
 from prmap.render import render
 
@@ -258,3 +259,38 @@ def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model,
     assert out["firstLine"].strip() == lines[a["start"] - 1 - up].strip()
     assert out["rowsAfterDown"] == out["rowsAfterUp"] + down
     assert out["downBarHidden"] and out["lastLine"].strip() == lines[-1].strip()
+
+
+FOLDS = """
+setTimeout(() => {
+  const out = {};
+  try {
+    const card = document.querySelector('.comp.long');
+    out.long = !!card;
+    out.folded = card ? card.querySelectorAll('.file.folded').length : 0;
+    out.rows = card ? [...card.querySelectorAll('.file-name')].map(n => n.textContent) : [];
+    out.wires = document.querySelectorAll('.wires.base path.wire').length;
+    const shown = () => [...card.querySelectorAll('.box')].filter(b => b.offsetParent).length;
+    out.shownFolded = shown();
+    [...card.querySelectorAll('.file-name')].find(n => n.textContent.includes('core.py')).click();
+    out.shownAfterOpen = shown();
+    out.callersRow = [...card.querySelectorAll('.fold.callers')].map(r => r.textContent);
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement('pre'); pre.id = 'smoke'; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_a_long_card_starts_as_an_index_of_its_files(tmp_path):
+    # 18 changed functions in core.py, each called from its own function in use.py: one card of 36 boxes.
+    core = "".join(f"def f{i}(x):\n    return x + {i}\n\n\n" for i in range(18))
+    use = "from pkg.core import " + ", ".join(f"f{i}" for i in range(18)) + "\n\n\n" + "".join(
+        f"def g{i}(x):\n    return f{i}(x)\n\n\n" for i in range(18))
+    m = run(make_repo(tmp_path / "r", {"pkg/core.py": core, "pkg/use.py": use},
+                      {"pkg/core.py": core.replace("return x + ", "return x * "), "pkg/use.py": use}))
+    out = run_in_browser(render(m), tmp_path, FOLDS)
+    assert "error" not in out, out
+    assert out["long"] and out["folded"] == 2
+    assert out["rows"] == ["▸core.py· 18 changed", "▸use.py· 18 callers"]
+    assert out["shownFolded"] == 0 and out["wires"] == len(m["edges"])  # every line drawn, from the file rows
+    assert out["shownAfterOpen"] == 18
