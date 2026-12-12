@@ -192,6 +192,11 @@ a test (`tests/test_hostile_input.py`).
 - **List view** (`L`, or Map / List in the bar): every method in a table you
   can sort by kind, name, component, size of change, callers, or callers
   outside the PR. Filters and search apply to it too.
+- **Crowded folders split into files**: a component is a folder, and a busy
+  one splits into its subfolders. A flat folder that still holds more than 25
+  changed methods across 4 or more files splits into a card per file, so the
+  map can lay those files out by who calls whom; files that only call into the
+  change stay together under the folder's name.
 - **Long cards fold**: a component with more than 15 boxes starts as an index
   of its files, each folded to one line with what it holds ("_decoders.py ·
   33 changed"); click a file to open it, and its callers outside the PR fold

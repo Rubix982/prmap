@@ -328,6 +328,13 @@ button.file-name { display: flex; align-items: baseline; gap: 2px; width: 100%; 
 button.file-name .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 button.file-name .fn::before, button.file-name .fn::after { content: "\200E"; }
 button.file-name .chev, button.file-name .fc { flex: none; }
+button.comp-name.file-fold { display: flex; align-items: baseline; gap: 4px; width: 100%; padding: 0; border: 0;
+                             background: none; color: inherit; cursor: pointer; text-align: left; }
+button.comp-name.file-fold .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                                 direction: rtl; }
+button.comp-name.file-fold .fn::before, button.comp-name.file-fold .fn::after { content: "\200E"; }
+button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; font-weight: 400; }
+.comp.one-file .file.only { margin-top: 6px; }
 .file-name .chev, .fold .chev { display: inline-block; width: 1.1em; color: var(--ink3); }
 .file-name .fc { color: var(--ink3); }
 .file.folded .file-name { color: var(--ink); }
@@ -1191,9 +1198,13 @@ function boxNode(b) {
     if (n.context) parts.push(parts.length ? `${n.context} outside ${n.context === 1 ? "caller" : "callers"}`
                                            : `${plural(n.context, "caller")} outside this PR`);
     if (tests) parts.push(plural(tests, "test"));
-    const region = el("div", { class: "comp" + (c.test ? " tests" : ""), "data-comp": c.id },
-      el("div", { class: "comp-name", text: compLabel(c.name) }),
-      el("div", { class: "comp-meta", text: parts.join(", ") }));
+    // A component that is one file (a crowded folder split into its files) is named by the file, and its
+    // name folds it, instead of a second line repeating the file's name.
+    const single = c.files.length === 1 && c.files[0].path === c.name;
+    const title = single ? el("button", { class: "comp-name file-fold", type: "button", title: c.name })
+                         : el("div", { class: "comp-name", text: compLabel(c.name) });
+    const region = el("div", { class: "comp" + (c.test ? " tests" : "") + (single ? " one-file" : ""), "data-comp": c.id },
+      title, el("div", { class: "comp-meta", text: parts.join(", ") }));
     const total = c.files.reduce((n, f) => n + f.boxes.length, 0);
     const long = total > LONG_CARD;
     if (long) region.classList.add("long");
@@ -1210,15 +1221,18 @@ function boxNode(b) {
         outer.forEach(id => foldsOf.set(id, [fold]));
         list.append(row, body);
       }
-      // A long card starts as an index: each file folded to its name and what it holds. Small files stay open.
-      const start = long && f.boxes.length > 2;
-      const name = el("button", { class: "file-name", type: "button", title: f.path, "aria-expanded": String(!start) }, f.short);
-      const fold = { row: name, body: list, ids: f.boxes, kind: "file", label: f.short };
+      // A long card starts as an index: each file folded to its name and what it holds. Small files stay open,
+      // and so does a card that is one file: its methods are what it is for.
+      const start = long && f.boxes.length > 2 && !single;
+      const name = single ? title : el("button", { class: "file-name", type: "button", title: f.path }, f.short);
+      name.setAttribute("aria-expanded", String(!start));
+      const fold = { row: name, body: list, ids: f.boxes, kind: "file", label: single ? compLabel(c.name) : f.short };
       name.addEventListener("click", () => toggleFold(fold));
       folds.push(fold);
       f.boxes.forEach(id => foldsOf.set(id, [fold, ...(foldsOf.get(id) || [])]));
       list.hidden = start;
-      region.append(el("div", { class: "file" + (start ? " folded" : ""), "data-file": f.path }, name, list));
+      region.append(el("div", { class: "file" + (start ? " folded" : "") + (single ? " only" : ""), "data-file": f.path },
+                       single ? null : name, list));
     }
     compEl.set(c.id, region);
     colEls[c.rank].append(region);

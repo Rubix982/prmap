@@ -135,3 +135,15 @@ def test_a_refused_fetch_says_how_to_check_the_login():
     sso = gitio._failed("gh pr view 7", "GraphQL: Resource protected by organization SAML enforcement.")
     assert "single sign-on" in str(sso)
     assert "gh auth status" not in str(gitio._failed("git cat-file", "fatal: bad object 4031aa"))
+
+
+def test_a_crowded_flat_folder_splits_into_a_card_per_file():
+    # httpx#3927: one flat package, 67 changed methods in 10 files, was one card. Past 25 changed methods
+    # in at least 4 files, each file with changes becomes its own component; files that only call into the
+    # change stay together under the folder's name. Small changes keep one card per folder.
+    touched = {f"httpx/_m{i}.py": 7 for i in range(5)}
+    comps = analyze.assign_components(touched, ["httpx/_content.py", "httpx/_m0.py"], None)
+    assert {comps[p] for p in touched} == set(touched)
+    assert comps["httpx/_content.py"] == "httpx"
+    small = analyze.assign_components({f"httpx/_m{i}.py": 2 for i in range(5)}, [], None)
+    assert set(small.values()) == {"httpx"}

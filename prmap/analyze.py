@@ -212,6 +212,10 @@ def _auto_depth(dirs: list[list[str]], limit: int) -> int:
 
 
 MAX_COMPONENT_BOXES = 40
+# A component that still holds this many changed methods across this many files, after splitting into
+# subfolders, splits into its files: httpx is one flat folder, and #3927 changed 67 methods in 10 of its files.
+SPLIT_BY_FILE_BOXES = 25
+SPLIT_BY_FILE_FILES = 4
 
 
 def assign_components(touched: dict[str, int], others: list[str], depth: int | None) -> dict[str, str]:
@@ -239,8 +243,16 @@ def assign_components(touched: dict[str, int], others: list[str], depth: int | N
         for p in deeper:
             level[p] += 1
     out = {p: key(p, level[p]) for p in touched}
+    if auto:
+        held: dict[str, list[str]] = defaultdict(list)
+        for p in touched:
+            held[out[p]].append(p)
+        for c, ps in held.items():
+            if sum(touched[p] for p in ps) > SPLIT_BY_FILE_BOXES and len(ps) >= SPLIT_BY_FILE_FILES:
+                for p in ps:
+                    out[p] = p  # the file is its own component; its folder keeps only outside callers
 
-    homes = sorted({c for c in out.values() if c != "(root)"}, key=len, reverse=True)
+    homes = sorted({c for c in out.values() if c != "(root)" and c not in touched}, key=len, reverse=True)
 
     def home(p: str) -> str | None:
         d = "/".join(parts(p))
