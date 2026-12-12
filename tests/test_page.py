@@ -371,3 +371,40 @@ def test_a_busy_map_rests_with_one_line_per_pair_of_cards(tmp_path):
     assert "error" not in out, out
     assert (out["bundles"], out["exact"], out["labels"]) == (1, 0, [str(n)])
     assert out["focusLines"] == 1  # g3 -> f3
+
+
+REALIGN = """
+setTimeout(() => {
+  const out = {};
+  try {
+    const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
+    box.click();
+    const offsets = () => {
+      const board = document.getElementById("board").getBoundingClientRect(), r = box.getBoundingClientRect();
+      const cy = (r.top + r.bottom) / 2 - board.top;
+      return [...document.querySelectorAll(".wires.top path.hot-in")].map(p => {
+        const n = p.getAttribute("d").match(/-?[\\d.]+/g).map(Number);
+        return Math.round(n[n.length - 1] - cy);
+      });
+    };
+    out.before = offsets();
+    // Something above the box in its own card grows, as a late font or a browser feature might make it.
+    const card = box.closest(".comp");
+    card.insertBefore(Object.assign(document.createElement("div"), { style: "height: 24px" }), card.children[1]);
+    setTimeout(() => {
+      out.after = offsets();
+      const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+    }, 400);
+  } catch (e) {
+    out.error = String(e);
+    const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+  }
+}, 1200);
+"""
+
+
+def test_arrows_follow_a_card_that_changes_height(demo_model, tmp_path):
+    out = run_in_browser(render(demo_model), tmp_path, REALIGN)
+    assert "error" not in out, out
+    assert out["before"] and all(d == 0 for d in out["before"])
+    assert out["after"] == out["before"]  # redrawn: still ending at the middle of the box
