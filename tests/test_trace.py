@@ -286,3 +286,22 @@ def test_a_removed_route_is_named_in_the_map_and_the_text(tmp_path):
     text = as_text(m)
     assert ('was an entry point, gone with it: GET /cluster/query-by-code  '
             '(@RequestMapping("cluster") @GetMapping(value = "/query-by-code"))') in text
+
+
+def test_an_inferred_link_says_why_and_a_chain_start_says_what_it_is(tmp_path):
+    lib = ("public interface Store { void put(int x); }\n"
+           "class DiskStore implements Store { public void put(int x) { } }\n"
+           "class CloudStore implements Store { public void put(int x) { } }\n"
+           "public class Api { public void save(Store s) { s.put(1); } }\n")
+    m = run(make_repo(tmp_path / "s", {"src/main/Lib.java": lib},
+                      {"src/main/Lib.java": lib.replace("class DiskStore implements Store { public void put(int x) { } }",
+                                                        "class DiskStore implements Store { public void put(int x) { log(); } }")}))
+    disk = box(m, "DiskStore.put")
+    (caller,) = disk["callers"]
+    assert caller["confidence"] == "likely" and caller["why"] == "1 of 2 implementations of Store.put"
+    (end,) = disk["reach"]["ends"]
+    assert end["label"] is None and end["public"] is True  # Api.save: public, and nothing in the repo calls it
+    text = as_text(m)
+    assert "(inferred: 1 of 2 implementations of Store.put)" in text
+    assert "public API: Api.save" in text
+    assert "probably" not in text and "nothing in the repo calls" not in text

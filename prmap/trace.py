@@ -1,5 +1,6 @@
 """Walk back from a changed method, through the calls prmap resolved across the whole repo, to where outside
-code comes in: a route, a scheduled job, a main, or a method nothing in the repo calls.
+code comes in: a route, a scheduled job, a main, or the top of a chain: a public method nothing in the repo
+calls (in a library, its API) or a private one.
 
 Each chain is the one with the fewest guessed links, then the fewest steps, so a chain of sure links is
 preferred to a shorter one through a guess. Tests are counted but not walked through: a test is not how a
@@ -20,6 +21,20 @@ MAX_NODES = 4000    # methods visited per changed method, so one hub cannot stal
 MAX_ENDS = 12       # chains kept per changed method; the rest are counted
 
 Link = tuple  # (caller Def, confidence, line of the call in the caller, interface it went through or None)
+
+
+def is_public(d: Def) -> bool:
+    """Callable from outside its code: in a library, a public method nothing in the repo calls is its API."""
+    if d.kind == "module" or d.private or d.crate_only:
+        return False
+    if d.lang in ("java", "csharp"):
+        return "public" in d.modifiers
+    if d.lang == "go":
+        return d.name[:1].isupper()
+    name = d.name
+    if name.startswith("__") and name.endswith("__"):  # Python's dunder methods: called by the language
+        return not (d.container or "").startswith("_")
+    return not name.startswith(("_", "#")) and not (d.container or "").startswith("_")
 
 
 def is_test(d: Def) -> bool:
@@ -73,14 +88,17 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
     def chain(nid: int) -> list[dict]:
         steps = []
         while nid != id(start):
-            nxt, (c, conf, line, via) = toward[nid]
+            nxt, link = toward[nid]
+            c, conf, line, via = link[:4]
             steps.append({"name": pretty(c.qual), "path": c.path, "line": c.start, "call_line": line,
-                          "sure": conf == "sure", "via": via})
+                          "sure": conf == "sure", "via": via,
+                          "why": None if conf == "sure" else (link[4] if len(link) > 4 and link[4] else "inferred")})
             nid = nxt
         return steps  # from where it comes in, down to the changed method's direct caller
 
     ends = [{"label": entries.get(n), "sure": best[n][0] == 0, "steps": chain(n),
-             "evidence": evidence(defs[n]) if n in entries else []} for n in [*entries, *roots]]
+             "evidence": evidence(defs[n]) if n in entries else [],
+             "public": is_public(defs[n])} for n in [*entries, *roots]]
     ends.sort(key=lambda e: (e["label"] is None, not e["sure"], len(e["steps"]), e["label"] or "",
                              e["steps"][0]["path"], e["steps"][0]["line"]))
     kept = ends[:MAX_ENDS]

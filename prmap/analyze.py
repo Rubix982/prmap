@@ -567,6 +567,27 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     up: dict[int, dict[int, tuple]] = defaultdict(dict)  # id(method) -> id(caller) -> link, repo-wide (trace.py)
     caller_defs: dict[str, Def] = {}
     typer = Typer(idx)
+
+    def why_inferred(target: Def, call, via: str | None) -> str:
+        """Why a link is inferred rather than proven, in a few words a reviewer can check."""
+        if via:
+            iface, _, name = via.rpartition(".") if "." in via else (via, "", target.name)
+            kids = idx.descendants(target.family, iface) if iface else set()
+            impls = {d.container for d in idx.by_name.get((target.family, name or target.name), [])
+                     if d.container in kids}
+            return f"1 of {len(impls)} implementations of {via}" if len(impls) > 1 else f"through {via}"
+        if call is not None and call.kind == "ctor":
+            n = len(idx.ctors.get((target.family, call.name), []))
+            if n > 1:
+                return f"{n} classes are named {call.name}"
+        same = [d for d in idx.by_name.get((target.family, target.name), [])
+                if d.container == target.container and d.path == target.path]
+        if len(same) > 1:
+            return f"1 of {len(same)} overloads; the arguments fit more than one"
+        receiver = getattr(call, "receiver", None) if call is not None else None
+        if receiver and len(receiver) <= 40:
+            return f"matched by name only ({receiver}.{target.name})"
+        return "matched by name only"
     out_of_time = False
     for d in all_head:
         src_box = box_for(d)
@@ -600,15 +621,17 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                     continue
                 seen = up[id(target)].get(id(d))
                 if seen is None or (conf == "sure" and seen[1] != "sure"):
-                    up[id(target)][id(d)] = (d, conf, call.line, via)
+                    up[id(target)][id(d)] = (d, conf, call.line, via,
+                                             None if conf == "sure" else why_inferred(target, call, via))
                 tbox = box_for(target)
                 if tbox is None and src_box is None:
                     continue
                 if src_box is not None:
                     e = src_box.callees.setdefault(target.key if tbox is None or tbox.status != "deleted" else "old:" + target.key, {
-                        "def": target, "box": tbox, "confidence": conf, "line": call.line, "kind": call.kind})
+                        "def": target, "box": tbox, "confidence": conf, "line": call.line, "kind": call.kind,
+                        "call": call, "via": via})
                     if conf == "sure" and e["confidence"] != "sure":
-                        e.update(confidence="sure", line=call.line, kind=call.kind)
+                        e.update(confidence="sure", line=call.line, kind=call.kind, call=call, via=via)
                 if tbox is not None:
                     info = callers_of[tbox.id].setdefault(d.key, {
                         "def": d, "box": src_box, "confidence": conf, "line": call.line, "kind": call.kind,
@@ -699,7 +722,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         for c in callers.values():
             if c["box"] is not None:
                 edges.append({"from": c["box"].id, "to": tid, "confidence": c["confidence"],
-                              "ref": c["kind"] == "ref"})
+                              "ref": c["kind"] == "ref",
+                              "why": None if c["confidence"] == "sure" else
+                              why_inferred(boxes[tid].d, c.get("call"), c.get("via"))})
     comp_edges = {(boxes[e["from"]].component, boxes[e["to"]].component) for e in edges}
     comps = sorted({b.component for b in boxes.values()})
     rank = rank_components(comps, comp_edges)
@@ -780,6 +805,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
                 "via": c.get("via"),
+                "why": None if c["confidence"] == "sure" else why_inferred(d, c.get("call"), c.get("via")),
                 "touched": bool(cb and cb.status != "context"), "test": is_test_path(c["def"].path),
                 "code": c["def"].code_at(c["line"]),
                 "fit": None if verdict is None else ("ok" if verdict else "breaks"), "fit_reason": why,
@@ -795,6 +821,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                     "new": c["def"].name in b.gained,
                     "removed_target": bool(cb and cb.status == "deleted"),
                     "call_line": c["line"], "code": d.code_at(c["line"]),
+                    "why": None if c["confidence"] == "sure" else why_inferred(c["def"], c.get("call"), c.get("via")),
                 })
         out_boxes.append({
             "id": b.id, "name": d.name, "qual": pretty(d.qual), "container": pretty(d.container or "") or None, "kind": d.kind,
@@ -806,7 +833,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
             "lost_calls": b.lost,
             "base_side": b.status == "deleted",
-            "reach": (reach(d, [(c["def"], c["confidence"], c["line"], c.get("via"))
+            "reach": (reach(d, [(c["def"], c["confidence"], c["line"], c.get("via"),
+                                 None if c["confidence"] == "sure" else why_inferred(d, c.get("call"), c.get("via")))
                                 for c in callers_of.get(b.id, {}).values()], up)
                       if b.status in ("added", "modified") and not is_test_path(d.path) and d.kind != "test" else None),
             # A removed method a framework called: the route or job goes away with it.
@@ -840,9 +868,10 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 sure = [c for c in live if c["confidence"] == "sure"]
                 n = len(sure) or len(live)
                 hints.append({"level": "danger" if sure else "warn", "box": b["id"],
-                              "text": f"{b['qual']} is removed, but {n} "
-                                      f"{'place' if n == 1 else 'places'} {'' if sure else 'probably '}"
-                                      f"still {'calls' if n == 1 else 'call'} it"})
+                              "text": f"{b['qual']} is removed, but {n} {'place' if n == 1 else 'places'} "
+                                      f"still {'calls' if n == 1 else 'call'} it" if sure else
+                                      f"{b['qual']} is removed, and {n} inferred "
+                                      f"{'call' if n == 1 else 'calls'} still point to it"})
     for b in out_boxes:
         if b["sig_changed"]:
             outside = [c for c in b["callers"] if not c["touched"]]
@@ -877,7 +906,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         if (b["status"] == "added" and not b["callers"] and not b["test"] and b["kind"] not in ("constructor", "test")
                 and not b["name"].startswith(("__", "test", "Test")) and b["name"] not in ("main", "init")):
             hints.append({"level": "info", "box": b["id"],
-                          "text": f"{b['qual']} is new, and nothing in the repo calls it yet"})
+                          "text": f"{b['qual']} is new and not called anywhere yet"})
     order = {"danger": 0, "warn": 1, "info": 2}
     hints = sorted(hints, key=lambda h: order[h["level"]])[:14]
 

@@ -43,7 +43,7 @@ def as_text(model: dict) -> str:
     title = f"{meta.get('slug') or meta.get('repo_name', '')}#{meta['pr']}" if meta.get("pr") else meta.get("repo_name", "")
     out = [f"PR {title}: {meta.get('title', '')}".rstrip(": "),
            f"base {meta['base_sha'][:10]}, head {meta['head_sha'][:10]}",
-           "<- X file:N: X calls the method above on line N of file. (probably): prmap guessed that link.",
+           "<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.",
            "BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.",
            "Files are named by their last part; the full path of each is under \"Files named above\" at the end.",
            "Each method's changed lines are under it, and every other changed line outside the tests is under",
@@ -69,7 +69,7 @@ def as_text(model: dict) -> str:
             out.append(f"  {b['note']}")
         live = [c for c in b["callers"] if not c["test"]]
         for c in live[:MAX_CALLERS]:
-            mark = "" if c["confidence"] == "sure" else " (probably" + (f", through {c['via']}" if c.get("via") else "") + ")"
+            mark = "" if c["confidence"] == "sure" else f" (inferred: {c.get('why') or 'matched by name only'})"
             fit = f"  BREAKS: {c['fit_reason']}" if c.get("fit") == "breaks" else ""
             inside = "  [in this PR]" if c["touched"] else ""
             out.append(f"  <- {c['name']} {where(c['path'])}:{c['line']}{mark}{fit}{inside}")
@@ -85,7 +85,7 @@ def as_text(model: dict) -> str:
             ev = r.get("entry_evidence") or []
             out.append(f"  is itself an entry point: {r['entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
         elif not b["callers"] and b["status"] != "deleted":
-            out.append("  nothing in the repo calls it")
+            out.append("  no callers in this repository")
         if b.get("was_entry"):
             ev = b.get("was_entry_evidence") or []
             out.append(f"  was an entry point, gone with it: {b['was_entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
@@ -117,7 +117,8 @@ def as_text(model: dict) -> str:
             if top["name"] == "(top level)":
                 out.append(f"{eid} top-level code in {where(top['path'])}")
             else:
-                out.append(f"{eid} {tree['label'] or 'nothing in the repo calls'}: {top['name']} "
+                start = tree["label"] or ("public API" if tree.get("public") else "not called in this repository")
+                out.append(f"{eid} {start}: {top['name']} "
                            f"{where(top['path'])}:{top['line']}{_mark(top, boxes)}")
             if tree.get("evidence"):
                 out.append(f"  ({' '.join(tree['evidence'])})")
@@ -175,7 +176,8 @@ def _trees(boxes: list[dict]) -> tuple[list[tuple[str, dict]], dict]:
         for e in (b.get("reach") or {}).get("ends") or []:
             steps = e["steps"]
             kids = roots.setdefault(_key(steps[0]), {"label": e["label"], "node": steps[0], "kids": {},
-                                                     "evidence": e.get("evidence") or []})["kids"]
+                                                     "evidence": e.get("evidence") or [],
+                                                     "public": e.get("public")})["kids"]
             for i, st in enumerate(steps):
                 nxt = steps[i + 1] if i + 1 < len(steps) else {"name": b["qual"], "path": b["path"], "line": b["line"]}
                 kids = kids.setdefault((_key(nxt), st["call_line"]), {"node": nxt, "from": st, "kids": {}})["kids"]
@@ -194,7 +196,7 @@ def _mark(node: dict, boxes: list[dict]) -> str:
 def _walk(kids: dict, depth: int, out: list[str], where, boxes: list[dict]):
     for (_, line), child in sorted(kids.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         st, n = child["from"], child["node"]
-        guess = "" if st["sure"] else " (probably" + (f", through {st['via']}" if st.get("via") else "") + ")"
+        guess = "" if st["sure"] else f" (inferred: {st.get('why') or 'matched by name only'})"
         out.append(f"{'  ' * depth}-> {n['name']} {where(st['path'])}:{line}{guess}{_mark(n, boxes)}")
         _walk(child["kids"], depth + 1, out, where, boxes)
 

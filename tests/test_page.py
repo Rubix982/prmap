@@ -259,6 +259,9 @@ def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model,
     assert out["firstLine"].strip() == lines[a["start"] - 1 - up].strip()
     assert out["rowsAfterDown"] == out["rowsAfterUp"] + down
     assert out["downBarHidden"] and out["lastLine"].strip() == lines[-1].strip()
+    # Where outside code reaches the change: one row per route, then the methods on the way down to it.
+    assert sorted(out["reach"]) == ["POST /admin/carts/import bulk_import›OrderService.create_order",
+                                    "POST /checkout checkout›OrderService.create_order"]
 
 
 FOLDS = """

@@ -172,11 +172,13 @@ a test (`tests/test_hostile_input.py`).
   class's path. Code a framework runs around requests is an entry point too:
   Spring interceptors, servlet filters, aspects and controller-wide exception
   handlers, ASP.NET middleware and action filters, Flask's before- and
-  after-request hooks. Where none is found, the chain ends at a method nothing
-  in the repo calls. It walks up to eight steps back, counts tests without following
-  them, and prefers a chain of sure links to a shorter one with a guess. A step
-  through an interface is marked "probably" when the interface has more than
-  one implementation, since prmap cannot know which one runs.
+  after-request hooks. Where none is found, the chain starts at the method at
+  its top, labelled by what it is: "Public API" for a public method nothing in
+  the repo calls (in a library, what its users call), or "Not called in this
+  repository". Starts that share the rest of their path share a row
+  ("AsyncClient.get, .post, .put › AsyncClient.request › …"); each route keeps
+  its own. It walks up to eight steps back, counts tests without following them,
+  and prefers a chain of proven links to a shorter one with an inferred step.
 - **Select a box** to see who calls it, with the calling line itself
   (`order = service.create_order(cart, None)`), what it calls, and its diff,
   coloured by the same parser prmap uses to read the code.
@@ -219,13 +221,14 @@ What the boxes and lines mean:
 - `+` new, `~` changed, `−` removed, dashed box: unchanged code outside the PR
   that calls something the PR changed.
 - Columns run from callers (left) to what they call (right).
-- Solid line: a call prmap is sure about. Dashed: a probable call. Either the
-  receiver's type is unknown (`x.save()`), the call fits two overloads equally,
-  or it goes through an interface or base class and may land in this override
-  (the side panel says "through IRepo.Save"). A call through an interface or
-  abstract method with only one implementation outside the tests is solid: it
-  can only land there. A library's users may add implementations the repo
-  doesn't have, so in a library this can be wrong.
+- Solid line: a call the types prove. Dashed: an inferred call, and the side
+  panel and hover note say why: "matched by name only (x.save)" when the
+  receiver's type is not known, "1 of 2 overloads; the arguments fit more than
+  one", or "1 of 3 implementations of IRepo.Save" for a call through an
+  interface or base class. A call through an interface or abstract method with
+  only one implementation outside the tests is solid: it can only land there. A
+  library's users may add implementations the repo doesn't have, so in a library
+  this can be wrong.
 - Hover or select a box: blue lines are its callers (faint blue, their callers),
   dark lines are what it calls.
 - The chips at the top filter by kind. Tests are hidden at first when there are
@@ -236,7 +239,8 @@ What the boxes and lines mean:
 
 `prmap 123 --text` prints the map as plain text instead of a page: each changed
 method with its signature (and the old one), every caller as `path:line`
-(marked "probably" where prmap guessed, BREAKS where a call no longer fits),
+(marked "inferred" with the reason where the link is not proven, BREAKS where
+a call no longer fits),
 and, once per route or job, the calls from it down to every changed method it
 reaches, with the annotation each route was read from. It also carries the
 change itself: each method's changed lines, and every other changed line
@@ -431,7 +435,7 @@ a lead to check, not a fact.
 - Routes are recognised only from annotations, decorators and the classes a
   handler extends. A handler registered by passing a function to a router call
   (Express, Hono, gin, axum, ASP.NET minimal APIs) or a NestJS controller is not
-  named: its chains end at "nothing in the repo calls it". For an interceptor
+  named: its chains start at the handler, as "Public API". For an interceptor
   the text quotes where it is registered; it does not work out which routes its
   path patterns cover.
 - Only code in the six languages is read. SQL in MyBatis mapper XML, templates

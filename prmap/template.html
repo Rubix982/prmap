@@ -893,7 +893,7 @@ function reviewNotes() {
     const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} ${mdCode(b.qual)}${b.sig_changed ? " (new signature)" : ""}`);
     out.push(`- **${md(compLabel(c.name))}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
   }
-  out.push("", "_Map made with prmap. + new, ~ changed, − removed. Check a \"probably\" before relying on it: its type was not known, two overloads fit, or it goes through an interface._");
+  out.push("", "_Map made with prmap. + new, ~ changed, − removed. A dashed line is an inferred call; the side panel says why (a receiver whose type is not known, overloads the arguments fit equally, or one of several implementations of an interface)._");
   return out.join("\n");
 }
 async function copyText(text) {
@@ -975,7 +975,7 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
   };
   bar.append(el("span", { class: "linekey" },
     el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "probably calls")));
+    el("span", null, sample("likely"), "inferred calls")));
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
     el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
                    title: "Components and the calls between them (C)" }, "Components"),
@@ -1130,9 +1130,7 @@ function edgeTip(e) {
   if (c && c.fit === "breaks") rows.push(el("div", { class: "bad", text: `Breaks: ${c.fit_reason || "the call no longer fits"}` }));
   else if (to.status === "deleted") rows.push(el("div", { class: "bad", text: "Calls a method this PR removes" }));
   else if (c && c.fit === "ok" && to.sig_changed) rows.push(el("div", { class: "ok", text: "Still fits the new signature" }));
-  if (e.confidence === "likely") {
-    rows.push(el("div", { class: "meta", text: c && c.via ? `Probably, through ${c.via}` : "Probably: matched by name, so it can be wrong" }));
-  }
+  if (e.confidence === "likely") rows.push(el("div", { class: "meta", text: `Inferred: ${e.why || (c && c.why) || "matched by name only"}` }));
   return rows;
 }
 
@@ -1800,8 +1798,8 @@ function relItem(c, kind) {
   if (c.fit === "breaks") { tags.unshift(`doesn't fit: ${c.fit_reason}`); tagCls = "tg dead"; }
   else if (c.fit === "ok") { tags.unshift("fits the new signature"); if (!c.touched) tagCls = "tg fits"; }
   if (c.test) tags.push("test");
-  if (c.confidence === "likely") tags.push("probably");
-  if (c.via) tags.push(`through ${c.via}`);
+  if (c.confidence === "likely") tags.push(`inferred: ${c.why || "matched by name only"}`);
+  else if (c.via) tags.push(`through ${c.via}`);
   if (c.ref) tags.push("passed as a value");
   const callLine = kind === "callee" ? c.call_line : c.line;
   const where = kind === "callee" && c.call_line ? `${c.path}:${c.line}, called on line ${c.call_line}` : `${c.path}:${c.line}`;
@@ -1816,19 +1814,48 @@ function relItem(c, kind) {
 
 // One way outside code reaches a changed method: where it comes in (a route, a job, or a method nothing in
 // the repo calls), then each method on the way down. Opens where it comes in: on the map if it is drawn there.
-function reachItem(e, b) {
+// Ways outside code reaches a changed method, one row per path: where it starts (a route, a job, the
+// library's public API, top-level code), each method on the way down, and the changed method in bold. Starts
+// that share the rest of the path share a row ("AsyncClient.get, .post, .put › AsyncClient.request › …").
+function reachKind(e) {
+  if (e.label) return "route";
+  if (e.steps[0].name === "(top level)") return "top";
+  return e.public ? "public" : "private";
+}
+function reachGroups(ends) {
+  const groups = new Map();
+  for (const e of ends) {
+    // Each route keeps its own row; starts that are only methods (public API, private, top-level) share one.
+    const k = (e.label || reachKind(e)) + "|" + e.steps.slice(1).map(s => `${s.path}:${s.call_line}`).join(">") + "|" + e.sure;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  return [...groups.values()];
+}
+function reachItem(group, b) {
+  const e = group[0], kind = reachKind(e);
   const top = e.steps[0];
   const drawn = [...boxes.values()].find(x => x.path === top.path && x.line === top.line && boxEl.has(x.id)
                                              && !boxEl.get(x.id).hidden);
-  const names = [...e.steps.map(s => s.name), b.qual];
   // Lines break after a dot or an arrow, never inside a name: Service.<wbr>method.
   const name = (n) => n.split(".").flatMap((part, i) => i ? [".", el("wbr"), part] : [part]);
-  const chain = el("span", { class: "chain" },
-    names.flatMap((n, i) => [...(i ? [el("i", { text: "›" }), el("wbr")] : []),
-                             i === names.length - 1 ? el("b", null, name(n)) : el("span", null, name(n))]));
-  const loose = top.name === "(top level)" ? "Top-level code, run when its file loads" : "Nothing in the repo calls it";
-  const body = [el("span", { class: e.label ? "nm route" : "nm quiet", text: e.label || loose }),
-                chain, el("span", { class: "tg", text: e.sure ? "" : "probably" })];
+  const owner = (n) => n.includes(".") ? n.slice(0, n.lastIndexOf(".")) : "";
+  const heads = group.map(g => g.steps[0].name);
+  const headEls = heads.flatMap((h, i) => {
+    const short = i && owner(h) && owner(h) === owner(heads[0]) ? h.slice(owner(h).length) : h;
+    return [...(i ? [", ", el("wbr")] : []), el("span", null, name(short))];
+  });
+  const rest = [...e.steps.slice(1).map(s => s.name), b.qual];
+  const chain = el("span", { class: "chain" }, top.name === "(top level)" ? [] : headEls,
+    rest.flatMap((n, i) => [...(i || top.name !== "(top level)" ? [el("i", { text: "›" }), el("wbr")] : []),
+                            i === rest.length - 1 ? el("b", null, name(n)) : el("span", null, name(n))]));
+  const label = kind === "route" ? group.map(g => g.label).join(", ")
+              : kind === "top" ? "Top-level code, run when its file loads"
+              : kind === "public" ? "Public API" : "Not called in this repository";
+  const guess = e.steps.find(s => !s.sure);
+  const tag = guess ? `inferred: ${guess.why || "matched by name only"}` : "";
+  const body = [el("span", { class: kind === "route" ? "nm route" : "nm quiet", text: label }), chain,
+                el("span", { class: "tg" + (tag.length > 28 ? " long" : ""), text: tag })];
   if (drawn) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(drawn.id, true) }, body));
   const url = blobUrl(top.path, top.call_line, false);
   if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
@@ -2015,7 +2042,7 @@ function renderDetail(b) {
     kids.push(el("h2", null, "Called by", el("span", { class: "ct", text: b.callers.length })));
     if (code.length) kids.push(...relList(code, "caller"));
     else if (!tests.length) kids.push(el("p", { class: "more", text: b.status === "deleted"
-      ? "Nothing in the new code calls it." : "Nothing in the repo calls it, as far as prmap can tell." }));
+      ? "Nothing in the new code calls it." : "No callers in this repository." }));
     else kids.push(el("p", { class: "more", text: "Only tests call it." }));
     if (tests.length) {
       const inPr = tests.filter(c => c.touched).length;
@@ -2030,13 +2057,14 @@ function renderDetail(b) {
   if (r && r.ends.length) {
     const total = r.ends.length + r.more_entries + r.more_roots;
     kids.push(el("h2", null, "Reached from", el("span", { class: "ct", text: total })));
-    const ul = el("ul", { class: "rel reach" }, r.ends.slice(0, 5).map(e => reachItem(e, b)));
+    const groups = reachGroups(r.ends);
+    const ul = el("ul", { class: "rel reach" }, groups.slice(0, 5).map(g => reachItem(g, b)));
     kids.push(ul);
-    if (r.ends.length > 5) {
+    if (groups.length > 5) {
       const more = el("button", { class: "showall", type: "button", onclick: () => {
-        ul.append(...r.ends.slice(5).map(e => reachItem(e, b)));
+        ul.append(...groups.slice(5).map(g => reachItem(g, b)));
         more.remove();
-      } }, `Show all ${r.ends.length}`);
+      } }, `Show all ${groups.length}`);
       kids.push(more);
     }
     const bits = [`${plural(r.methods, "method")} on the way`];
