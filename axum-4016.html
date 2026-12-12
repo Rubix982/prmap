@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ycp4XFMXudW4kd0onsX3GOLVsaw9LqIfiOvNbgqrDEo='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zvJEa6IA05FPHmufeBnND1mdTQlF3R9x5O70jcwPEB4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#4016 axum: invoke nested router fallback on missing root/slash path</title>
 <style>
 :root {
@@ -1681,8 +1681,26 @@ function route() {
   drawFocus();
 }
 
+// Before drawing a method's own lines, check that the boxes they join are still where the lines were worked
+// out; if any has moved (a reviewer saw arrows land beside their boxes, a cause we could not reproduce), work
+// them out again first. route() ends by calling drawFocus, with fresh positions.
+function moved(id) {
+  if (!geo || !geo.pos.has(id)) return false;
+  const node = boxEl.get(id);
+  if (!node || node.hidden) return false;
+  const folded = (foldsOf.get(id) || []).find(f => f.body.hidden);
+  const r = (folded ? folded.row : node).getBoundingClientRect(), o = board.getBoundingClientRect();
+  const cy = ((r.top + r.bottom) / 2 - o.top) / zoom, x = (r.left - o.left) / zoom;
+  const was = geo.pos.get(id);
+  return Math.abs(cy - was.cy) > 1.5 || Math.abs(x - was.l) > 1.5;
+}
+let healing = false;
 function drawFocus() {
   const id = state.hover || state.sel;
+  if (id && !healing) {
+    const ends = [id, ...(inEdges.get(id) || []).map(e => e.from), ...(outEdges.get(id) || []).map(e => e.to)];
+    if (ends.some(moved)) { healing = true; try { route(); } finally { healing = false; } return; }
+  }
   topSvg.replaceChildren();
   board.classList.toggle("focusing", !!id);
   document.getElementById("focuskey").hidden = !id || state.view !== "map";
