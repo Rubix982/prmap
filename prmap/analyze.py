@@ -205,7 +205,7 @@ def _auto_depth(dirs: list[list[str]], limit: int) -> int:
     while dirs and all(len(d) > common for d in dirs) and len({d[common] for d in dirs}) == 1:
         common += 1
     best = 1
-    for dd in range(1, 5):
+    for dd in range(1, 9):  # Java packages sit deep: src/main/java/org/apache/x/api/service/impl
         if len({"/".join(d[: common + dd]) for d in dirs}) <= limit:
             best = dd
     return max(1, common + best)
@@ -230,7 +230,11 @@ def assign_components(touched: dict[str, int], others: list[str], depth: int | N
 
     auto = depth is None
     if auto:
-        depth = _auto_depth([parts(p) for p in touched] or [parts(p) for p in others], 8)
+        # The depth comes from the changed code, not its tests: src/main/java and src/test/java share only
+        # `src`, and measuring from there stopped jackson at src/main/java/tools/jackson, one card for every
+        # package. Test files are grouped at the same depth.
+        code = [parts(p) for p in touched if not is_test_path(p)]
+        depth = _auto_depth(code or [parts(p) for p in touched] or [parts(p) for p in others], 8)
     level = {p: depth for p in touched}
     # A crowded component splits into its subfolders (hono v5 put 855 boxes in `src`).
     for _ in range(8 if auto else 0):

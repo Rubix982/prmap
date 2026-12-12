@@ -330,12 +330,24 @@ h1 {
   text-align: left;
 }
 .boxes { display: flex; flex-direction: column; gap: 6px; }
-button.file-name { display: flex; align-items: baseline; gap: 2px; width: 100%; border: 0; background: none;
+button.file-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; width: calc(100% + 8px);
+                   margin: 0 -4px; padding: 3px 4px; border: 0; border-radius: 6px; background: none;
                    cursor: pointer; direction: ltr; text-align: left; }
+button.file-name:hover, button.comp-name.file-fold:hover { background: var(--focus-bg); color: var(--ink); }
+button.file-name .chev, button.comp-name.file-fold .chev {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 6px; flex: none;
+  border: 1px solid var(--ink3); border-radius: 4px; font-size: 9px; line-height: 1; color: var(--ink2);
+}
+button.file-name:hover .chev, button.comp-name.file-fold:hover .chev { border-color: var(--ink); color: var(--ink); }
+button.file-name .fl, button.comp-name.file-fold .fl { display: flex; flex-wrap: wrap; align-items: baseline;
+                                                         column-gap: 8px; min-width: 0; flex: 1; }
+button.file-name .fn, button.comp-name.file-fold .fn { min-width: 0; max-width: 100%; }
+button.file-name .fc, button.comp-name.file-fold .fc { color: var(--ink3); white-space: nowrap; font-weight: 400; }
 button.file-name .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 button.file-name .fn::before, button.file-name .fn::after { content: "\200E"; }
 button.file-name .chev, button.file-name .fc { flex: none; }
-button.comp-name.file-fold { display: flex; align-items: baseline; gap: 4px; width: 100%; padding: 0; border: 0;
+button.comp-name.file-fold { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; width: calc(100% + 8px);
+                             margin-left: -4px; padding: 3px 4px; border: 0; border-radius: 6px;
                              background: none; color: inherit; cursor: pointer; text-align: left; }
 button.comp-name.file-fold .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                                  direction: rtl; }
@@ -851,7 +863,15 @@ function blobUrl(path, line, baseSide) {
 })();
 
 // ---------------------------------------------------------------- actions: theme, copy notes
-const compLabel = (n) => n === "(root)" ? "(repository root)" : n;
+// A component under a JVM source root reads as its package: src/main/java/tools/jackson/databind/deser is
+// tools.jackson.databind.deser, and a module in front of the root stays in front of it.
+const compLabel = (n) => {
+  if (n === "(root)") return "(repository root)";
+  const m = n.match(/^(?:(.*)\/)?src\/(main|test)\/(?:java|kotlin|scala)\/(.+)$/);
+  if (!m || /\.\w+$/.test(m[3])) return n;
+  const pkg = m[3].replace(/\//g, ".") + (m[2] === "test" ? " (tests)" : "");
+  return m[1] ? `${m[1]} · ${pkg}` : pkg;
+};
 const store = {
   get(k, d) { try { return localStorage.getItem("prmap-" + k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem("prmap-" + k, v); } catch { /* storage may be off for files */ } },
@@ -1144,6 +1164,13 @@ function edgeTip(e) {
   return rows;
 }
 
+// An outside caller's name, without its class when the file already says it (Java: OrderService.java holds
+// OrderService), so the method name is what has room.
+function contextName(b) {
+  const file = b.path.split("/").pop().replace(/\.[^.]+$/, "");
+  const owner = (b.container || "").split(".").pop();
+  return owner && owner === file && b.qual.startsWith(b.container + ".") ? b.qual.slice(b.container.length + 1) : b.qual;
+}
 function boxNode(b) {
   const sub = [];
   if (b.status === "context") {
@@ -1172,7 +1199,7 @@ function boxNode(b) {
       onfocus: () => { state.hover = b.id; drawFocus(); },
       onblur: () => { state.hover = null; drawFocus(); } },
     el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
-    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? b.qual : b.name }),
+    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? contextName(b) : b.name }),
       b.status === "context" ? null : sigLine(b), s),
     delta);
   boxEl.set(b.id, node);
@@ -1209,7 +1236,7 @@ function boxNode(b) {
     // A component that is one file (a crowded folder split into its files) is named by the file, and its
     // name folds it, instead of a second line repeating the file's name.
     const single = c.files.length === 1 && c.files[0].path === c.name;
-    const title = single ? el("button", { class: "comp-name file-fold", type: "button", title: c.name })
+    const title = single ? el("button", { class: "comp-name file-fold", type: "button", "aria-label": `${c.name}: show or hide its methods` })
                          : el("div", { class: "comp-name", text: compLabel(c.name) });
     const region = el("div", { class: "comp" + (c.test ? " tests" : "") + (single ? " one-file" : ""), "data-comp": c.id },
       title, el("div", { class: "comp-meta", text: parts.join(", ") }));
@@ -1232,7 +1259,13 @@ function boxNode(b) {
       // A long card starts as an index: each file folded to its name and what it holds. Small files stay open,
       // and so does a card that is one file: its methods are what it is for.
       const start = long && f.boxes.length > 2 && !single;
-      const name = single ? title : el("button", { class: "file-name", type: "button", title: f.path }, f.short);
+      const name = single ? title : el("button", { class: "file-name", type: "button", "aria-label": `${f.path}: show or hide its methods` }, f.short);
+      // The full path in the page's own hover note: the browser's tooltip covered the boxes below it.
+      name.addEventListener("mouseenter", (ev) => showTip(ev, () => [
+        el("div", { class: "tt", text: f.path }),
+        el("div", { class: "meta", text: name.getAttribute("aria-expanded") === "true" ? "Click to fold this file" : "Click to open this file" })]));
+      name.addEventListener("mousemove", trackTip);
+      name.addEventListener("mouseleave", hideTip);
       name.setAttribute("aria-expanded", String(!start));
       const fold = { row: name, body: list, ids: f.boxes, kind: "file", label: single ? compLabel(c.name) : f.short };
       name.addEventListener("click", () => toggleFold(fold));
@@ -1270,10 +1303,9 @@ function labelFolds() {
       const changed = shown.filter(id => boxes.get(id).status !== "context").length;
       const callers = shown.length - changed;
       const what = [changed ? `${changed} changed` : "", callers ? plural(callers, "caller") : ""].filter(Boolean).join(", ");
-      const parts = [el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }),
-                     el("span", { class: "fn", text: f.label })];
-      if (f.body.hidden && what) parts.push(el("span", { class: "fc", text: "· " + what }));
-      f.row.replaceChildren(...parts);
+      const words = el("span", { class: "fl" }, el("span", { class: "fn", text: f.label }));
+      if (f.body.hidden && what) words.append(el("span", { class: "fc", text: what }));
+      f.row.replaceChildren(el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }), words);
     }
   }
 }

@@ -294,7 +294,7 @@ def test_a_long_card_starts_as_an_index_of_its_files(tmp_path):
     out = run_in_browser(render(m), tmp_path, FOLDS)
     assert "error" not in out, out
     assert out["long"] and out["folded"] == 2
-    assert out["rows"] == ["▸core.py· 18 changed", "▸use.py· 18 callers"]
+    assert out["rows"] == ["▸core.py18 changed", "▸use.py18 callers"]
     assert out["shownFolded"] == 0 and out["wires"] == len(m["edges"])  # every line drawn, from the file rows
     assert out["shownAfterOpen"] == 18
 

@@ -194,14 +194,21 @@ a test (`tests/test_hostile_input.py`).
 - **List view** (`L`, or Map / List in the bar): every method in a table you
   can sort by kind, name, component, size of change, callers, or callers
   outside the PR. Filters and search apply to it too.
-- **Crowded folders split into files**: a component is a folder, and a busy
-  one splits into its subfolders. A flat folder that still holds more than 25
+- **Components are folders, and Java's are packages**: the folder depth is
+  worked out from the changed code (not its tests), deep enough for Java's
+  `src/main/java/org/…` paths, and a card under a JVM source root is named by
+  its package (`tools.jackson.databind.deser`, or `dolphinscheduler-api ·
+  org.apache.dolphinscheduler.api`). An outside caller in Java drops the class
+  name its file already gives (`readTree` under `DeserializationContext.java`).
+- **Crowded folders split into files**: a busy component splits into its
+  subfolders. A flat folder that still holds more than 25
   changed methods across 4 or more files splits into a card per file, so the
   map can lay those files out by who calls whom; files that only call into the
   change stay together under the folder's name.
 - **Long cards fold**: a component with more than 15 boxes starts as an index
   of its files, each folded to one line with what it holds ("_decoders.py ·
-  33 changed"); click a file to open it, and its callers outside the PR fold
+  33 changed"); click a file's row (the box beside its name shows ▸ folded,
+  ▾ open) to open it, and its callers outside the PR fold
   into one more row. Every line is still drawn, from the folded row. Search
   marks a folded file that holds a match, and choosing a method opens its file.
 - **Mini-map**: when the map is bigger than the window, a small overview
