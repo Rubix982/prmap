@@ -85,8 +85,8 @@ setTimeout(() => {
     qa(".chip")[0].click();
     qa(".box").find(b => b.querySelector(".n").textContent === "create_order").click();
     out.selected = document.querySelector(".pname").textContent;
-    out.hotIn = qa(".wires.top .hot-in").length;
-    out.hotOut = qa(".wires.top .hot-out").length;
+    out.hotIn = qa(".wires.over .hot-in").length;
+    out.hotOut = qa(".wires.over .hot-out").length;
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "f" }));
     out.isolatedShown = shown();
     out.bannerShown = document.getElementById("isolated").offsetParent !== null;
@@ -350,7 +350,7 @@ setTimeout(() => {
     const open = [...document.querySelectorAll('.file-name, .comp-name.file-fold')].find(n => n.getAttribute('aria-expanded') === 'false' && n.textContent.includes('core'));
     if (open) open.click();
     [...document.querySelectorAll('.box')].find(b => b.querySelector('.n')?.textContent === 'f3').click();
-    out.focusLines = document.querySelectorAll('.wires.top path.wire').length;
+    out.focusLines = document.querySelectorAll('.wires.over path.wire').length;
   } catch (e) { out.error = String(e); }
   const pre = document.createElement('pre'); pre.id = 'smoke'; pre.textContent = JSON.stringify(out); document.body.append(pre);
 }, 1200);
@@ -382,7 +382,7 @@ setTimeout(() => {
     const offsets = () => {
       const board = document.getElementById("board").getBoundingClientRect(), r = box.getBoundingClientRect();
       const cy = (r.top + r.bottom) / 2 - board.top;
-      return [...document.querySelectorAll(".wires.top path.hot-in")].map(p => {
+      return [...document.querySelectorAll(".wires.over path.hot-in")].map(p => {
         const n = p.getAttribute("d").match(/-?[\\d.]+/g).map(Number);
         return Math.round(n[n.length - 1] - cy);
       });
@@ -421,7 +421,7 @@ setTimeout(() => {
     box.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
     const board = document.getElementById("board").getBoundingClientRect(), r = box.getBoundingClientRect();
     const cy = (r.top + r.bottom) / 2 - board.top;
-    out.offsets = [...document.querySelectorAll(".wires.top path.hot-in")].map(p => {
+    out.offsets = [...document.querySelectorAll(".wires.over path.hot-in")].map(p => {
       const n = p.getAttribute("d").match(/-?[\\d.]+/g).map(Number);
       return Math.round(n[n.length - 1] - cy);
     });
@@ -435,3 +435,42 @@ def test_a_hovered_method_draws_its_lines_where_its_boxes_are_now(demo_model, tm
     out = run_in_browser(render(demo_model), tmp_path, SHIFT_THEN_HOVER)
     assert "error" not in out, out
     assert out["offsets"] and all(d == 0 for d in out["offsets"])
+
+
+
+ORIGIN = """
+setTimeout(() => {
+  const out = {};
+  try {
+    const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
+    box.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    const svg = document.querySelector("svg.wires.over"), board = document.getElementById("board").getBoundingClientRect();
+    const dot = (x, y) => {
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 1); svg.append(c);
+      const q = c.getBoundingClientRect(); c.remove();
+      return [Math.round((q.left + q.right) / 2 - board.left), Math.round((q.top + q.bottom) / 2 - board.top)];
+    };
+    out.origin = dot(0, 0);
+    out.far = dot(300, 400);
+    // Where each of the hovered method's arrows ends on screen, against the middle of its box.
+    const r = box.getBoundingClientRect(), cy = (r.top + r.bottom) / 2;
+    out.ends = [...svg.querySelectorAll("path.hot-in")].map(p => {
+      const pt = p.getPointAtLength(p.getTotalLength());
+      return dot(pt.x, pt.y)[1] - Math.round(cy - board.top);
+    });
+    out.display = getComputedStyle(svg).display;
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_the_focus_layer_draws_one_to_one_from_the_boards_corner(demo_model, tmp_path):
+    # The layer used to be classed "top", the page header's class, and took its padding: a hovered method's
+    # arrows were drawn 2.5% smaller and centred, landing up to 20 px below their boxes.
+    out = run_in_browser(render(demo_model), tmp_path, ORIGIN)
+    assert "error" not in out, out
+    assert out["origin"] == [0, 0] and out["far"] == [300, 400]
+    assert out["ends"] and all(abs(d) <= 1 for d in out["ends"])
+    assert out["display"] != "none"
