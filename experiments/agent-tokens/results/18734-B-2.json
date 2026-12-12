@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "B",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.030950200000000004,
+ "wall_s": 22,
+ "input": 10,
+ "cache_write": 5400,
+ "cache_read": 19302,
+ "output": 1550,
+ "prompt_chars": 4291,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 26262,
+ "answer": "The PR changes one method, `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion`. I read the diff and the controller and searched the main sources for callers. I did not run the tests.\n\n1. **Endpoint.** `WorkflowDefinitionController` is mapped at `projects/{projectCode}/workflow-definition`. The method at line 322 has `@GetMapping(\"/{code}/versions/{version}\")` and calls the service at line 326. It is the only caller in main code, so it is the only endpoint that reaches the change.\n\n2. **At risk.** The only call outside the changed code is the controller call at `WorkflowDefinitionController.java:326`. It now behaves differently for these reasons:\n   - The task relations now come from the target version's relation log, not from the current `queryWorkflowTaskRelationsByWorkflowDefinitionCode` lookup.\n   - The task-definition query is skipped when the target version has no relations. The datasource and sub-workflow permission checks and the lineage save then run on an empty list.\n\n   The method signature is unchanged, so nothing fails to compile.\n\n   `WorkflowDefinitionServiceTest.java:606` is not at risk. That test throws on the write-permission check before reaching the changed code. I did not open `WorkflowDefinitionControllerTest`, so I can't rule out a mock-based call there. A mocked service would not run the changed code anyway.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:326",
+ "stderr": ""
+}

@@ -1,0 +1,71 @@
+PR apache/dolphinscheduler#18797: [Improvement-18796][API] Generate access tokens using SecureRandom
+base 0eb8f3dbd1, head cb007c1f0b
+Lines starting <- call the method above them, at that path:line. (probably) marks a link prmap
+guessed. BREAKS marks a call that no longer fits the new signature. Reached from: the routes, jobs
+and other entry points whose calls lead to the method, each chain read from the entry point down.
+
+CHANGED AccessTokenController.generateToken  generateToken(): Result<String>  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:100-106  (+2 -5)
+  was generateToken(@RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam(value = "userId") int userId, @RequestParam(value = "expireTime") String expireTime): Result<String>
+  is itself an entry point: POST /access-tokens/generate
+
+CHANGED AccessTokenService.generateToken  generateToken(): String  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/AccessTokenService.java:63-63  (+1 -1)
+  was generateToken(User loginUser, int userId, String expireTime): String
+  <- AccessTokenController.generateToken AccessTokenController.java:104  [changed in this PR]
+  reached from (1 entry point, 1 method on the way):
+    POST /access-tokens/generate: AccessTokenController.generateToken AccessTokenController.java:104
+
+CHANGED AccessTokenServiceImpl.createToken  createToken(User loginUser, int userId, String expireTime, String token): AccessToken  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java:109-141  (+1 -1)
+  <- AccessTokenController.createToken AccessTokenController.java:91 (probably) through AccessTokenService.createToken
+  tests calling it: 2 (AccessTokenServiceTest.testCreateToken AccessTokenServiceTest.java:115, AccessTokenServiceTest.testCreateTokenForOtherUserDeniedForGeneralUser AccessTokenServiceTest.java:150)
+  reached from (1 entry point, 1 method on the way; 2 tests not followed):
+    POST /access-tokens: AccessTokenController.createToken AccessTokenController.java:91 (probably)
+  -> now calls AccessTokenServiceImpl.generateToken dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java:148
+  no longer calls: currentTimeMillis, getMd5
+
+CHANGED AccessTokenServiceImpl.generateToken  generateToken(): String  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java:148-153  (+4 -2)
+  was generateToken(User loginUser, int userId, String expireTime): String
+  <- AccessTokenController.generateToken AccessTokenController.java:104 (probably) through AccessTokenService.generateToken  [changed in this PR]
+  <- AccessTokenServiceImpl.createToken AccessTokenServiceImpl.java:124  [changed in this PR]
+  <- AccessTokenServiceImpl.updateToken AccessTokenServiceImpl.java:205  [changed in this PR]
+  tests calling it: 1 (AccessTokenServiceTest.testGenerateToken AccessTokenServiceTest.java:156)
+  reached from (3 entry points, 5 methods on the way; 5 tests not followed):
+    POST /access-tokens/generate: AccessTokenController.generateToken AccessTokenController.java:104 (probably)
+    POST /access-tokens: AccessTokenController.createToken AccessTokenController.java:91 (probably) > AccessTokenServiceImpl.createToken AccessTokenServiceImpl.java:124
+    PUT /access-tokens/{id}: AccessTokenController.updateToken AccessTokenController.java:204 (probably) > AccessTokenServiceImpl.updateToken AccessTokenServiceImpl.java:205
+  no longer calls: currentTimeMillis, getMd5
+
+CHANGED AccessTokenServiceImpl.updateToken  updateToken(User loginUser, int id, int userId, String expireTime, String token): AccessToken  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java:189-218  (+1 -1)
+  <- AccessTokenController.updateToken AccessTokenController.java:204 (probably) through AccessTokenService.updateToken
+  tests calling it: 2 (AccessTokenServiceTest.testUpdateToken AccessTokenServiceTest.java:204, AccessTokenServiceTest.testUpdateTokenToOtherUserDeniedForGeneralUser AccessTokenServiceTest.java:238)
+  reached from (1 entry point, 1 method on the way; 2 tests not followed):
+    PUT /access-tokens/{id}: AccessTokenController.updateToken AccessTokenController.java:204 (probably)
+  -> now calls AccessTokenServiceImpl.generateToken dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java:148
+  no longer calls: currentTimeMillis, getMd5
+
+CHANGED generateToken  generateToken(): any  dolphinscheduler-ui/src/service/modules/token/index.ts:61-66  (+2 -3)
+  was generateToken(data: TokenReq): any
+  <- useModal use-modal.ts:103  [changed in this PR]
+  reached from (0 entry points, 2 methods on the way):
+    top-level code at token-modal.tsx:61: useModal use-modal.ts:103
+    (no route, job or main found on the way)
+
+CHANGED useModal  useModal(props: any, ctx: SetupContext<('cancelModal' | 'confirmModal')[]>)  dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:32-161  (+1 -6)
+  <- (top level) token-modal.tsx:61
+  reached from (0 entry points, 1 method on the way):
+    top-level code at token-modal.tsx:61
+    (no route, job or main found on the way)
+
+TESTS touched: 6
+  changed AccessTokenControllerTest.testGenerateToken dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/AccessTokenControllerTest.java:98
+  new AccessTokenControllerTest.testGenerateTokenWithoutAuthentication dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/AccessTokenControllerTest.java:110
+  new AccessTokenControllerTest.testGenerateTokenWithLegacyParameters dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/AccessTokenControllerTest.java:116
+  changed AccessTokenServiceTest.testCreateToken dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AccessTokenServiceTest.java:107
+  changed AccessTokenServiceTest.testGenerateToken dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AccessTokenServiceTest.java:154
+  changed AccessTokenServiceTest.testUpdateToken dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AccessTokenServiceTest.java:198
+
+Files named above:
+  AccessTokenController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java
+  AccessTokenServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java
+  AccessTokenServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AccessTokenServiceTest.java
+  token-modal.tsx = dolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx
+  use-modal.ts = dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts

@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "A",
+ "rep": "1",
+ "turns": 5,
+ "cost": 0.046845200000000004,
+ "wall_s": 20,
+ "input": 12,
+ "cache_write": 10105,
+ "cache_read": 26787,
+ "output": 1888,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 38792,
+ "answer": "The PR changes one method, `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion` (around lines 1694\u20131710). It now reads the target version's task relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion`. It used to read them with `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode`. It also skips the `taskDefinitionLogMapper.queryByTaskDefinitions` query when there are no task codes. I only read the code and did not run the tests.\n\n**1. Endpoints**\n\n`switchWorkflowDefinitionVersion` has one caller outside the tests: `WorkflowDefinitionController.java:326`. That method is mapped with `@GetMapping(\"/{code}/versions/{version}\")` under the class-level `@RequestMapping(\"projects/{projectCode}/workflow-definition\")`. It is the only endpoint that reaches the changed code. `TaskDefinitionController` calls a different `switchVersion` and is not affected.\n\n**2. At risk**\n\nNothing outside the changed method calls it except the controller. The other risks are calls inside the method that now get different input:\n\n- `WorkflowDefinitionController.java:326` now gets different behavior from the endpoint:\n  - The relations now come from the log table for the target version, instead of the live `t_ds_workflow_task_relation` table. Before, the permission checks ran against the current relations, not the version being switched to.\n  - A target version with no relations now skips the task-definition query. It then goes on to `processService.switchVersion` instead of querying with an empty list.\n- `WorkflowDefinitionServiceImpl.java:1715` is `processService.switchVersion(...)` (`ProcessServiceImpl.java:367`). It still rebuilds the live relations from the log table. The permission checks now see the same relation data that it will apply.\n- The two permission checks now receive a different `taskDefinitionLogList`: `taskDatasourcePermissionChecker.checkPermission` and `taskSubWorkflowPermissionChecker.checkPermission`, both in `WorkflowDefinitionServiceImpl.java` just before line 1715. An empty list is now possible.\n- `WorkflowDefinitionServiceImpl.java:1724` is `saveWorkflowLineage(...)`, which now gets the target version's task list. The lineage it writes could therefore differ from before.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:326\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1715\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1724",
+ "stderr": ""
+}

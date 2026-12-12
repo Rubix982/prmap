@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "B",
+ "rep": "1",
+ "turns": 5,
+ "cost": 0.0445724,
+ "wall_s": 29,
+ "input": 10,
+ "cache_write": 11600,
+ "cache_read": 26924,
+ "output": 1286,
+ "prompt_chars": 8014,
+ "is_error": false,
+ "subtype": "success",
+ "total_tokens": 39820,
+ "answer": "ENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx:214",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "note": "Pilot run on 2026-12-10 with the same prompt, model and settings; its scratch folder was wiped before the answer was saved, so only the measurements and the two final lists (copied from the session) remain."
+}

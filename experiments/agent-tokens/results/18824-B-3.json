@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "B",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0124595,
+ "wall_s": 14,
+ "input": 8,
+ "cache_write": 0,
+ "cache_read": 13335,
+ "output": 1111,
+ "prompt_chars": 3675,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14454,
+ "answer": "The PR changes one condition in `UsersServiceImpl.updateUser`, at line 357. A user name that equals the user's current name now skips the validation and duplicate-name check. A different name is checked as before. I read the controller and service code but did not run the tests or confirm the class-level `/users` mapping.\n\n**Endpoints.** `UsersController.updateUser` (line 138, `@PostMapping(\"/update\")`) calls the changed method directly at line 148. prmap marked that link \"probably\", but I confirmed it. No other controller reaches the changed code. The two `PythonGateway` methods are Py4J gateway methods, not HTTP routes. They reach the change through `createUserIfNotExists`, so I left them out of ENDPOINTS and listed them under AT RISK.\n\n**At risk.** `UsersServiceImpl.createUserIfNotExists` (line 993) calls `updateUser(user, user.getId(), userName, \u2026)`. It always passes the name of the user it just looked up, so the name always equals the current one. The old code ran the duplicate-name check on that path. The new code skips it, so this call behaves differently. The two `PythonGateway` methods at lines 456 and 469 reach that call. The other `updateUser` overload, `updateUser(User)`, is unchanged. Its caller, `OidcAuthenticator.java:150`, is not affected.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469",
+ "stderr": ""
+}

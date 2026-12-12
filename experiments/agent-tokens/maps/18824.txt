@@ -1,0 +1,26 @@
+PR apache/dolphinscheduler#18824: [Fix-18823][API] Allow user updates with an unchanged username
+base 28c39ed599, head 557fb144e2
+Lines starting <- call the method above them, at that path:line. (probably) marks a link prmap
+guessed. BREAKS marks a call that no longer fits the new signature. Reached from: the routes, jobs
+and other entry points whose calls lead to the method, each chain read from the entry point down.
+
+CHANGED UsersServiceImpl.updateUser #2  updateUser(User loginUser, Integer userId, String userName, String userPassword, String email, Integer tenantId, String phone, String queue, int state, String timeZone): User  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:326-411  (+1 -1)
+  <- UsersController.updateUser UsersController.java:148 (probably) through UsersService.updateUser #2
+  <- UsersServiceImpl.createUserIfNotExists UsersServiceImpl.java:993
+  tests calling it: 1 (UsersServiceTest.testUpdateUser UsersServiceTest.java:277)
+  reached from (1 entry point, 4 methods on the way; 2 tests not followed):
+    POST /users/update: UsersController.updateUser UsersController.java:148 (probably)
+    nothing in the repo calls: PythonGateway.createUser PythonGateway.java:456 (probably) > UsersServiceImpl.createUserIfNotExists UsersServiceImpl.java:993
+    nothing in the repo calls: PythonGateway.updateUser PythonGateway.java:469 (probably) > UsersServiceImpl.createUserIfNotExists UsersServiceImpl.java:993
+
+TESTS touched: 3
+  new UsersControllerTest.testUpdateTenantWithUnchangedEmailUsername dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java:105
+  new UsersControllerTest.testUpdateUserRejectsChangedEmailUsername dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java:124
+  new UsersControllerTest.userUpdateParams dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java:138
+
+Files named above:
+  PythonGateway.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java
+  UsersController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java
+  UsersControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java
+  UsersServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java
+  UsersServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java

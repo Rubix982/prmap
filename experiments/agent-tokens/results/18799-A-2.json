@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "A",
+ "rep": "2",
+ "turns": 9,
+ "cost": 0.0977156,
+ "wall_s": 37,
+ "input": 18,
+ "cache_write": 17737,
+ "cache_read": 86271,
+ "output": 4471,
+ "prompt_chars": 765,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 108497,
+ "answer": "Two code paths changed: `copyWorkflowDefinitions` and `WorkflowLineageServiceImpl.taskDependentMsg`. I traced callers by reading the code and did not run anything.\n\n**Copy path**\n- `WorkflowDefinitionServiceImpl.copyWorkflowDefinitions` now remaps DEPENDENT self-references when copying a workflow.\n- The only caller is `batchCopyWorkflowDefinition`. Its only HTTP route is `POST /projects/{projectCode}/workflow-definition/batch-copy`.\n\n**`taskDependentMsg` path**\n- When `taskCode == 0`, it now does these things:\n  - It looks up the workflow and throws `WORKFLOW_DEFINITION_NOT_EXIST` if it is missing.\n  - It throws `PROJECT_WORKFLOW_NOT_MATCH` if the workflow is not in the given project.\n  - It queries dependents across all projects (`DEFAULT_PROJECT_CODE`, which the mapper treats as no project filter).\n  - It skips dependents that are the workflow itself.\n- When `taskCode != 0`, behavior is unchanged.\n- The callers are:\n  - `WorkflowDefinitionServiceImpl.java:948`, in `deleteWorkflowDefinitionByCode`, which passes 0.\n  - `WorkflowDefinitionServiceImpl.java:765`, in `taskUsedInOtherTaskValid`, which passes `getPostTaskCode()`. That is normally nonzero, so this call is unaffected.\n  - `WorkflowLineageController.java:137`, `verifyTaskCanDelete`, which passes the request's `taskCode`. Only `taskCode=0` changes behavior.\n- `deleteWorkflowDefinitionByCode` is reached from the single-delete controller (`WorkflowDefinitionController.java:627`) and from `batchDeleteWorkflowDefinitionByCodes` (line 918 of the service impl).\n\n**Callers I excluded**\n- `PUT /{code}` (update) reaches `taskDependentMsg` only with a nonzero post-task code, so it is not affected.\n- `PythonGateway.java:261` also calls `updateWorkflowDefinition`. It is not an HTTP endpoint and is not affected.\n\n**Risks outside the changed code**\n- `WorkflowDefinitionServiceImpl.java:948` (delete):\n  - Deleting a workflow that is depended on from another project is now blocked. Before, only the same project was checked.\n  - A workflow that depends only on itself, including copies produced by the fix, no longer blocks its own deletion.\n  - A missing workflow, or one in a different project, now throws from `taskDependentMsg` before the delete's own checks.\n- `WorkflowDefinitionServiceImpl.java:918` (batch delete):\n  - It calls `deleteWorkflowDefinitionByCode`, so it gets the same changes.\n  - A cross-project dependent now makes that workflow's deletion fail, and the batch result changes with it.\n- `WorkflowLineageController.java:137` (`/tasks/verify-delete`): a request with `taskCode=0` now gets the new validation, the cross-project scope and the self-dependency skip.\n- `WorkflowDefinitionServiceImpl.java:765` is not affected unless a relation's post-task code is 0.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:918\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137",
+ "stderr": ""
+}

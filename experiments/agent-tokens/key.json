@@ -1,0 +1,21 @@
+{
+ "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key.",
+ "18845": ["DELETE /projects/{projectCode}/workflow-definition/{code}",
+           "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
+           "GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}",
+           "POST /projects/{projectCode}/lineages/tasks/verify-delete",
+           "POST /projects/{projectCode}/workflow-definition",
+           "POST /projects/{projectCode}/workflow-definition/batch-copy",
+           "POST /projects/{projectCode}/workflow-definition/batch-delete",
+           "PUT /projects/{projectCode}/workflow-definition/{code}",
+           "PUT /projects/{projectCode}/workflow-instances/{id}",
+           "GET /projects/{projectCode}/lineages/list"],
+ "18797": ["POST /access-tokens", "POST /access-tokens/generate", "PUT /access-tokens/{id}"],
+ "18824": ["POST /users/update"],
+ "18799": ["DELETE /projects/{projectCode}/workflow-definition/{code}",
+           "POST /projects/{projectCode}/lineages/tasks/verify-delete",
+           "POST /projects/{projectCode}/workflow-definition/batch-copy",
+           "POST /projects/{projectCode}/workflow-definition/batch-delete",
+           "PUT /projects/{projectCode}/workflow-definition/{code}"],
+ "18734": ["GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}"]
+}

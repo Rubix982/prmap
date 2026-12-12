@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "B",
+ "rep": "1",
+ "turns": 6,
+ "cost": 0.047059699999999996,
+ "wall_s": 23,
+ "input": 12,
+ "cache_write": 7921,
+ "cache_read": 25832,
+ "output": 2465,
+ "prompt_chars": 4291,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 36230,
+ "answer": "The PR changes one method, `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion`, and only one controller route reaches it. I read the diff and the surrounding code but did not run the tests.\n\n**What changed.** The method now reads the target version's relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion`. Before, it called `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode`. It converts each log row with `new WorkflowTaskRelation(log)`. It also skips `taskDefinitionLogMapper.queryByTaskDefinitions` when there are no task codes. The `WorkflowTaskRelationLogMapper` field already exists at line 189.\n\n**Endpoint.** The controller is mapped at `projects/{projectCode}/workflow-definition`, and the method is `@GetMapping(\"/{code}/versions/{version}\")`. It calls the service at `WorkflowDefinitionController.java:326`. This is a direct call through the `WorkflowDefinitionService` interface (declared at line 194), so the prmap \"probably\" tag on it doesn't matter. Nothing else in main code calls the method.\n\n**At risk.** These calls sit in the same method and consume the new task list. The list now comes from the target version's relation log, so it can differ from before. Before, the old DAO lookup also took the version. It is unclear whether the old DAO query filtered by the target version or returned the current relations. That is the bug the PR fixes. When the target version has no relations, the list is now empty instead of being queried.\n- `WorkflowDefinitionServiceImpl.java:1712` `taskDatasourcePermissionChecker.checkPermission`: it now checks the target version's tasks, and gets an empty list if that version has no relations.\n- `WorkflowDefinitionServiceImpl.java:1713` `taskSubWorkflowPermissionChecker.checkPermission`: same change in its input.\n- `WorkflowDefinitionServiceImpl.java:1724` `saveWorkflowLineage`: lineage is rebuilt from the new task list, so an empty list now clears the workflow's lineage.\n\nI left out `processService.switchVersion` (line 1715) and `schedulerService.offlineSchedulerByWorkflowCode` (line 1722). Neither takes the task or relation list, so the diff doesn't change what they receive.\n\nFive tests in `WorkflowDefinitionServiceTest` call the method (lines 606, 1126, 1157, 1185 and a fifth). Four of them are touched by the PR. I didn't check that the fifth, `testReadOnlyUserCannotSwitchOrReleaseWorkflowDefinition` (line 606), still passes with the new mapper call. Its mocks may not stub `workflowTaskRelationLogMapper`.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1712\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1713\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1724\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java:606",
+ "stderr": ""
+}

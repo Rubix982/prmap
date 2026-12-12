@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "A",
+ "rep": "2",
+ "turns": 7,
+ "cost": 0.0485694,
+ "wall_s": 23,
+ "input": 14,
+ "cache_write": 7467,
+ "cache_read": 48539,
+ "output": 2502,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 58522,
+ "answer": "The PR changes only `WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion` (plus its tests). I traced the callers and callees by reading the code. I did not run the tests.\n\n**What changed.** The method now reads the target version's task relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion(code, version)`. It converts each row with `new WorkflowTaskRelation(log)`. Before, it read `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode(code, version)`.\n\nThe method also skips `taskDefinitionLogMapper.queryByTaskDefinitions` when the task list is empty. The mapper's XML only adds its `WHERE` filter when the list is non-empty. So an empty list previously queried every task definition log.\n\n**Question 1: endpoints**\n- `WorkflowDefinitionController.switchWorkflowDefinitionVersion` (line 322) is the only caller of the service method. It is mapped by `@GetMapping(\"/{code}/versions/{version}\")` under `@RequestMapping(\"projects/{projectCode}/workflow-definition\")`.\n- `TaskDefinitionController.switchVersion` calls a different service, `TaskDefinitionService.switchVersion`. It does not reach the changed code.\n- No other main-code caller of the changed method exists.\n\n**Question 2: calls outside the changed code that may behave differently**\n\nAll of these are inside `switchWorkflowDefinitionVersion` and receive different input:\n- `WorkflowDefinitionServiceImpl.java:1702` \u2014 `getTaskCodeVersionDtos`. It now gets relations from the log table, so the task code and version list can differ from the live relation table. It can also be empty.\n- `WorkflowDefinitionServiceImpl.java:1712` \u2014 `taskDatasourcePermissionChecker.checkPermission`. It now sees only the target version's task definition logs. Before, an empty relation list meant it saw all logs.\n- `WorkflowDefinitionServiceImpl.java:1713` \u2014 `taskSubWorkflowPermissionChecker.checkPermission`. This is the same change. It returns early on an empty list.\n- `WorkflowDefinitionServiceImpl.java:1724` \u2014 `saveWorkflowLineage` (defined at line 326). It now gets the target version's task definition logs, so the lineage written is for the correct tasks.\n\n`processService.switchVersion` (line 1715, implemented at `ProcessServiceImpl.java:367`) is not affected. It takes the same arguments as before and does not use the list this PR changes.\n\nThe other `checkPermission` calls (lines 287, 763 and 1975) are separate code paths and are not affected.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1702\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1712\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1713\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1724",
+ "stderr": ""
+}

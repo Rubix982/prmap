@@ -1,0 +1,76 @@
+"""Does prmap's text save an agent tokens? The same review question to a headless Claude Code session, without
+(arm A) and with (arm B) the map's text in the prompt.
+
+Fixed before any run (2026-12-10): the five PRs in make_maps.py; Sonnet 5.5; Claude Code in bare mode (no
+CLAUDE.md, memory, plugins or MCP servers); read-only tools; the same prompt in both arms, arm B adding the
+text after it; three runs per PR and arm. Measured from Claude Code's own JSON result: tokens, cost, turns
+and time. Graded afterwards, by reading the code: the endpoints each answer names.
+
+    python experiments/agent-tokens/run.py CHECKOUTS_DIR 18797:A:2 18797:B:2 ...
+
+CHECKOUTS_DIR holds ds-<pr>, a checkout of each PR's head (refs/prmap/pr-<pr>/head) sharing the objects of
+prmap's cached clone, so the PR's base commit is there too.
+"""
+import json, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RESULTS = HERE / "results"
+
+QUESTION = """You are reviewing pull request apache/dolphinscheduler#{n}: "{title}".
+The repository is checked out at the PR's head in the current directory. The PR's changes are `git diff {base} HEAD`.
+
+Answer two questions for the reviewer:
+1. Which HTTP endpoints (METHOD /path, as the Spring controllers define them) reach code that this PR changes, directly or through other methods?
+2. Which calls outside the PR's changed code might break or behave differently because of this change? Give file:line for each.
+
+Be complete and precise: a wrong item costs as much as a missing one. End your answer with two lists under the headings ENDPOINTS and AT RISK, one item per line."""
+
+WITH_MAP = """
+
+prmap, a static analysis tool, produced this map of the PR: the callers of each changed method and the chains of calls back to entry points such as routes. Links marked (probably) are guesses. Use it as a starting point and check what you need to.
+
+<prmap>
+{text}</prmap>"""
+
+TOOLS = ["Read", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)", "Bash(git ls-files:*)",
+         "Bash(grep:*)", "Bash(rg:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
+         "Bash(sed -n:*)", "Bash(sort:*)", "Bash(uniq:*)", "Bash(cut:*)"]
+
+
+def prompt_for(n: str, arm: str, checkout: Path) -> str:
+    text = (HERE / "maps" / f"{n}.txt").read_text()
+    title = text.split("\n", 1)[0].split(": ", 1)[1]
+    base = subprocess.run(["git", "merge-base", f"refs/prmap/pr-{n}/base", "HEAD"], cwd=checkout,
+                          capture_output=True, text=True, check=True).stdout.strip()
+    prompt = QUESTION.format(n=n, title=title, base=base)
+    return prompt + WITH_MAP.format(text=text) if arm == "B" else prompt
+
+
+def run(checkouts: Path, n: str, arm: str, rep: str) -> dict:
+    checkout = checkouts / f"ds-{n}"
+    prompt = prompt_for(n, arm, checkout)
+    cmd = ["claude", "-p", "--bare", "--strict-mcp-config", "--no-session-persistence", "--model", "sonnet",
+           "--max-budget-usd", "3", "--output-format", "json", "--disallowedTools", "Edit", "Write", "NotebookEdit",
+           "--allowedTools", *TOOLS, "--", prompt]
+    t = time.time()
+    proc = subprocess.run(cmd, cwd=checkout, capture_output=True, text=True, timeout=1800)
+    d = json.loads(proc.stdout)
+    u = d.get("usage", {})
+    row = {"pr": n, "arm": arm, "rep": rep, "turns": d.get("num_turns"), "cost": d.get("total_cost_usd"),
+           "wall_s": round(time.time() - t), "input": u.get("input_tokens", 0),
+           "cache_write": u.get("cache_creation_input_tokens", 0), "cache_read": u.get("cache_read_input_tokens", 0),
+           "output": u.get("output_tokens", 0), "prompt_chars": len(prompt), "is_error": d.get("is_error"),
+           "subtype": d.get("subtype"), "model": list((d.get("modelUsage") or {}).keys())}
+    row["total_tokens"] = row["input"] + row["cache_write"] + row["cache_read"] + row["output"]
+    RESULTS.mkdir(exist_ok=True)
+    (RESULTS / f"{n}-{arm}-{rep}.json").write_text(json.dumps({**row, "answer": d.get("result") or "",
+                                                               "stderr": proc.stderr.strip()[:2000]}, indent=1))
+    return row
+
+
+if __name__ == "__main__":
+    checkouts = Path(sys.argv[1])
+    for job in sys.argv[2:]:
+        n, arm, rep = job.split(":")
+        print(json.dumps(run(checkouts, n, arm, rep)), flush=True)

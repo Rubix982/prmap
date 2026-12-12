@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "A",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.043481700000000005,
+ "wall_s": 32,
+ "input": 10,
+ "cache_write": 10271,
+ "cache_read": 16242,
+ "output": 1616,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "total_tokens": 28139,
+ "answer": "ENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:91\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:204",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "note": "Pilot run on 2026-12-10 with the same prompt, model and settings; its scratch folder was wiped before the answer was saved, so only the measurements and the two final lists (copied from the session) remain."
+}

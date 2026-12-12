@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "B",
+ "rep": "1",
+ "turns": 8,
+ "cost": 0.0745011,
+ "wall_s": 29,
+ "input": 18,
+ "cache_write": 13185,
+ "cache_read": 92226,
+ "output": 3228,
+ "prompt_chars": 9585,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 108657,
+ "answer": "The PR changes two things. `copyWorkflowDefinitions` now remaps DEPENDENT-task references that point back to the workflow being copied. `taskDependentMsg` now handles workflow-level checks (`taskCode == 0`) differently. I read the diff and the call sites. I did not run any code or tests.\n\n**Endpoint reasoning**\n- **`POST /projects/{projectCode}/workflow-definition/batch-copy`:** `WorkflowDefinitionController.java:162` calls `batchCopyWorkflowDefinition`, which calls the changed `copyWorkflowDefinitions` at `WorkflowDefinitionServiceImpl.java:1375`. This is the only route into the new `replaceSelfReferencesForDependentTaskParams`.\n- **`POST /projects/{projectCode}/lineages/tasks/verify-delete`:** `WorkflowLineageController.java:137` calls `taskDependentMsg` directly. The class mapping is `projects/{projectCode}/lineages` plus `/tasks/verify-delete`.\n- **`PUT /projects/{projectCode}/workflow-definition/{code}`:** `updateWorkflowDefinition` calls `updateDagDefine` at line 742. That calls `taskUsedInOtherTaskValid` at line 845, which calls `taskDependentMsg` at line 765.\n- **`DELETE /projects/{projectCode}/workflow-definition/{code}`:** `deleteWorkflowDefinitionByCode` calls `workflowDefinitionUsedInOtherTaskValid` at line 970. That calls `taskDependentMsg` at line 948.\n- **`POST /projects/{projectCode}/workflow-definition/batch-delete`:** `batchDeleteWorkflowDefinitionByCodes` calls `deleteWorkflowDefinitionByCode` at line 918, so it reaches the same check.\n\n**Risk reasoning**\n- **Workflow-level delete check (`taskCode == 0`, line 948):** it now queries dependents across all projects. It now throws if the workflow doesn't exist or belongs to a different project than the `projectCode` passed in. It also skips lineage rows where the workflow depends on itself, so a self-dependent workflow can now be deleted.\n- **Task-level checks (lines 765 and 137):** the query is unchanged, but the self-lineage handling changed. A new test, `testTaskDependentMsgKeepsSelfLineageForTaskDeletion`, covers that case.\n- **Copy (line 1375):** copied workflows with DEPENDENT tasks now get rewritten params, so their saved lineage differs from before.\n- **`PythonGateway.java:261`:** it reaches the changed check indirectly through `updateWorkflowDefinition`, so its behavior can also change. I left it off the list because it isn't a direct caller.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nPUT /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:765\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1375",
+ "stderr": ""
+}

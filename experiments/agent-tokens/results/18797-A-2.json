@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "A",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0289332,
+ "wall_s": 18,
+ "input": 10,
+ "cache_write": 3741,
+ "cache_read": 24107,
+ "output": 1715,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 29573,
+ "answer": "The PR changes token generation in `AccessTokenServiceImpl`. `generateToken` now returns 32 random hex characters from `SecureRandom`, and `createToken` and `updateToken` call it when no token is supplied. The `POST /access-tokens/generate` endpoint also loses its `userId` and `expireTime` parameters and no longer needs a login user. I haven't compiled or run anything.\n\n**1. Endpoints**\n- `POST /access-tokens/generate` is the changed controller method itself.\n- `POST /access-tokens` reaches `AccessTokenServiceImpl.createToken`, which now calls the new `generateToken()` when the token is blank.\n- `PUT /access-tokens/{id}` reaches `AccessTokenServiceImpl.updateToken`, which also calls `generateToken()` when the token is blank.\n- The other `AccessTokenController` endpoints (`GET /access-tokens`, `GET /access-tokens/user/{userId}`, `DELETE /access-tokens/{id}`) don't touch the changed code.\n\n**2. At risk**\n- `AccessTokenController.java:91` calls `createToken`. A blank token is now a random 32-character hex string instead of an MD5 of `userId + expireTime + currentTimeMillis`. The format is the same length, but the value no longer depends on user or expiry.\n- `AccessTokenController.java:204` calls `updateToken` and has the same change in how a blank token is generated.\n- `token-modal.tsx:214` has `onClick={() => getToken()}`, and `getToken` is the function the PR edits in `use-modal.ts`. It now sends no `userId` or `expireTime`, so the generated token ignores the user and expiry chosen in the modal. The call still works.\n- Any external API client that posts `userId` and `expireTime` to `/access-tokens/generate` still gets a token. Spring ignores the extra parameters, and the PR's `testGenerateTokenWithLegacyParameters` covers this. The endpoint no longer reads the session user. The PR's new test expects 401 without a session, which suggests the interceptor still enforces login. I didn't check how the interceptor handles this path.\n\nENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:91\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:204\ndolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx:214",
+ "stderr": ""
+}

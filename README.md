@@ -215,6 +215,23 @@ What the boxes and lines mean:
   more than 12 of them.
 - `Esc` goes back to the overview. A selected box's link (`…html#b12`) reopens it.
 
+## For an AI agent
+
+`prmap 123 --text` prints the map as plain text instead of a page: each changed
+method with its signature (and the old one), every caller as `path:line`
+(marked "probably" where prmap guessed, BREAKS where a call no longer fits),
+and the chains back to the routes and jobs that reach it. An agent such as
+Claude Code can run it itself, or you can paste it into a prompt.
+
+In a test on five Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet
+5.5) answered "which endpoints reach this change, and what might break?" three
+times with and three times without the text. With it, it found the same
+endpoints and used 12% fewer tokens, 23% less money and 31% fewer turns over
+the 30 runs. On one PR it used 59% fewer tokens. On the largest PR, whose text
+is 43 KB, it used 13% more, because the text is re-read on every turn. The
+setup, every answer and what the test does not show are in
+[experiments/agent-tokens](experiments/agent-tokens/README.md).
+
 ## Tests
 
 ```bash
@@ -390,6 +407,9 @@ a lead to check, not a fact.
   registered by passing a function to a router call (Express, Hono, gin, axum,
   ASP.NET minimal APIs) or a NestJS controller is not named: its chains end at
   "nothing in the repo calls it".
+- Only code in the six languages is read. SQL in MyBatis mapper XML, templates
+  and config are not, so a route that reaches a changed query is not traced
+  (one such endpoint in the agent test above).
 - No links between languages (a TS frontend calling a Python API).
 - Changes outside any method (imports, constants, config) aren't boxes; those
   files are listed under "Changed files not on the map".

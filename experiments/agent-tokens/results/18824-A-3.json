@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "A",
+ "rep": "3",
+ "turns": 5,
+ "cost": 0.0357634,
+ "wall_s": 19,
+ "input": 12,
+ "cache_write": 6623,
+ "cache_read": 26519,
+ "output": 1653,
+ "prompt_chars": 756,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 34807,
+ "answer": "The PR changes one condition in `UsersServiceImpl.updateUser(User loginUser, Integer userId, String userName, \u2026)`. That method now skips the username checks (`checkUserName`, the duplicate-name lookup and `setUserName`) when the submitted username equals the stored one. The other changes in the diff are tests.\n\n**Question 1: endpoints**\n\n- `UsersController` is mapped at `/users`. Its `updateUser` method (`@PostMapping(\"/update\")`, line 148) calls the changed method directly, so `POST /users/update` is affected.\n- The only other caller is `createUserIfNotExists` (`UsersServiceImpl.java:993`). Its only callers are the two Python gateway methods, which are py4j calls and not Spring HTTP endpoints.\n- The single-argument `updateUser(User)` overload, used by `OidcAuthenticator.java:150`, is a separate method and is not changed.\n\n**Question 2: what could behave differently**\n\n- `UsersServiceImpl.java:993` is `createUserIfNotExists`, which calls `updateUser(user, user.getId(), userName, \u2026)` for an existing user. `userName` is the one it just used to look the user up, so it always equals the stored name. Before the PR, this path re-ran `checkUserName` and the duplicate-name query on every call. After it, it skips both. An existing user whose name fails `checkUserName`, such as an email-style name, previously threw `REQUEST_PARAMS_NOT_VALID_ERROR` here and now updates normally.\n- `PythonGateway.java:456` (`createOrUpdateUser`) goes through `createUserIfNotExists`, so it behaves differently in the same way.\n- `PythonGateway.java:469` (`updateUser`) does the same.\n- `UsersController.java:148` is the HTTP call. A client that resubmits an unchanged username that fails `checkUserName` used to get an error and now succeeds. A changed username is still validated.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:148",
+ "stderr": ""
+}

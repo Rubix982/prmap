@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "A",
+ "rep": "1",
+ "turns": 13,
+ "cost": 0.1393218,
+ "wall_s": 47,
+ "input": 28,
+ "cache_write": 25558,
+ "cache_read": 212408,
+ "output": 5413,
+ "prompt_chars": 765,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 243407,
+ "answer": "The PR changes two things. Workflow copy now remaps DEPENDENT self-references. `taskDependentMsg` now handles the workflow-level case (`taskCode == 0`) differently. I traced callers by reading the code and did not run any tests.\n\n**Endpoints**\n- Copy goes through `WorkflowDefinitionController.copyWorkflowDefinition` (line 157) \u2192 `batchCopyWorkflowDefinition` \u2192 `copyWorkflowDefinitions`, which now remaps the self-references.\n- Delete reaches `taskDependentMsg` with `taskCode` 0:\n  - `DELETE /{code}` calls `deleteWorkflowDefinitionByCode`, which calls `workflowDefinitionUsedInOtherTaskValid`.\n  - `POST /batch-delete` calls `batchDeleteWorkflowDefinitionByCodes`, which calls `deleteWorkflowDefinitionByCode` (line 918).\n- `POST /projects/{projectCode}/lineages/tasks/verify-delete` calls `taskDependentMsg` directly (controller line 137). With `taskCode=0` it gets the new workflow-level behavior.\n- `PUT /{code}` calls `updateWorkflowDefinition` \u2192 `updateDagDefine` \u2192 `taskUsedInOtherTaskValid` (line 845) \u2192 `taskDependentMsg`. It only passes a non-zero `taskCode`, so its result is unchanged.\n- The Python gateway also calls `updateWorkflowDefinition`, but it is not an HTTP endpoint, so I left it out of the list.\n\n**At risk (outside the changed code)**\n- `WorkflowDefinitionServiceImpl.java:948`: `workflowDefinitionUsedInOtherTaskValid` calls `taskDependentMsg(..., 0)`. Delete now sees dependents from every project, because the query uses `DEFAULT_PROJECT_CODE`. It ignores the workflow's own self-lineage. It also throws `WORKFLOW_DEFINITION_NOT_EXIST` or `PROJECT_WORKFLOW_NOT_MATCH` if the workflow is missing or in a different project. Deleting a workflow with a self-dependent task used to be blocked by that self-reference, and it is now allowed. Deleting a workflow that a task in another project depends on is now blocked.\n- `WorkflowDefinitionServiceImpl.java:918`: batch delete wraps any exception from the delete path in `DELETE_WORKFLOW_DEFINE_ERROR`. The new cross-project blocking and the new exceptions will surface through this wrapper.\n- `WorkflowLineageController.java:137`: `verify-delete` with `taskCode=0` now returns different results. It can return the new not-exist or not-match errors, and it includes dependents from other projects.\n- `WorkflowDefinitionServiceImpl.java:765` (`taskUsedInOtherTaskValid`, used by update and the Python gateway) passes a non-zero `taskCode`, so the new branches don't run. It is not really at risk.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nPUT /projects/{projectCode}/workflow-definition/{code}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:918\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137",
+ "stderr": ""
+}

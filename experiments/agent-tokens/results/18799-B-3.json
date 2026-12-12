@@ -1,0 +1,21 @@
+{
+ "pr": "18799",
+ "arm": "B",
+ "rep": "3",
+ "turns": 6,
+ "cost": 0.0687548,
+ "wall_s": 29,
+ "input": 14,
+ "cache_write": 12083,
+ "cache_read": 67393,
+ "output": 3178,
+ "prompt_chars": 9585,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 82668,
+ "answer": "The PR changes behaviour in two places: workflow copy, and the workflow-level dependency check in `WorkflowLineageServiceImpl.taskDependentMsg`. I traced the callers in the source rather than relying only on the prmap chains.\n\n**Endpoints**\n- **Copy:** `POST /projects/{projectCode}/workflow-definition/batch-copy` runs `batchCopyWorkflowDefinition`. That calls `copyWorkflowDefinitions` at line 1375, which now calls `replaceSelfReferencesForDependentTaskParams`.\n- **Single delete:** `DELETE /projects/{projectCode}/workflow-definition/{code}` runs `deleteWorkflowDefinitionByCode`. That reaches `workflowDefinitionUsedInOtherTaskValid` at line 970 and then `taskDependentMsg` at line 948 with `taskCode=0`.\n- **Batch delete:** `POST /projects/{projectCode}/workflow-definition/batch-delete` calls `deleteWorkflowDefinitionByCode` at line 918, so it takes the same path.\n- **Update:** `PUT /projects/{projectCode}/workflow-definition/{code}` runs `updateWorkflowDefinition`, then `updateDagDefine` at line 845 and `taskUsedInOtherTaskValid`. That calls `taskDependentMsg` at line 765 with a non-zero task code. The method is reached, but the new `taskCode == 0` branches don't run.\n- **Verify delete:** `POST /projects/{projectCode}/lineages/tasks/verify-delete` calls `taskDependentMsg` directly. Its `taskCode` is a required parameter, so the new branches only run if a client sends `taskCode=0`.\n- `PythonGateway.createOrUpdateWorkflow` also reaches the update path. It is not an HTTP endpoint, so I left it out of the list.\n\n**At risk**\n- The new behaviour is limited to `taskCode == 0`. Only the delete path at `WorkflowDefinitionServiceImpl.java:948` passes 0. It now looks up dependents across all projects. It skips lineage rows that belong to the workflow itself, so a self-dependent workflow can now be deleted. It also throws `WORKFLOW_DEFINITION_NOT_EXIST` or `PROJECT_WORKFLOW_NOT_MATCH` if the workflow is missing or in another project.\n- `WorkflowDefinitionServiceImpl.java:970` calls `workflowDefinitionUsedInOtherTaskValid`, the method containing line 948. This is the single-delete route.\n- `WorkflowDefinitionServiceImpl.java:918` calls `deleteWorkflowDefinitionByCode`. Batch delete wraps any new exception from the delete check in `DELETE_WORKFLOW_DEFINE_ERROR`.\n- `WorkflowLineageController.java:137` is the verify-delete call. It behaves differently only for `taskCode=0`.\n- `WorkflowDefinitionServiceImpl.java:765` should behave as before, because the task code is non-zero there. I list it only because it calls the changed method.\n\nENDPOINTS\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPUT /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:948\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:970\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:918\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowLineageController.java:137\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:765",
+ "stderr": ""
+}

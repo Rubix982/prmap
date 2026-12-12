@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "B",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0247348,
+ "wall_s": 17,
+ "input": 10,
+ "cache_write": 3129,
+ "cache_read": 17423,
+ "output": 1515,
+ "prompt_chars": 3675,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22077,
+ "answer": "The PR makes one change. In `UsersServiceImpl.updateUser` (10-argument overload), the username block now runs only when `userName` is non-empty and differs from the stored `user.getUserName()`. For an unchanged username, that skips the `CheckUtils.checkUserName` format check, the duplicate-name lookup and the `setUserName` call. Nothing else in the PR's main code changes.\n\n**Endpoints**\n- `POST /users/update` is the only HTTP route. `UsersController.updateUser` (class-level `/users` plus `@PostMapping(\"/update\")`) calls the changed method directly at line 148. prmap marked this link \"probably\", but I confirmed it.\n- `PythonGateway.createUser` and `PythonGateway.updateUser` also reach the change through `createUserIfNotExists`. They are Py4J gateway methods, not Spring routes, so I left them out of ENDPOINTS.\n- `UsersService.updateUser(User)`, the single-argument overload that `OidcAuthenticator` calls, is a different method and is not affected.\n\n**At risk**\n- `UsersServiceImpl.java:993`: `createUserIfNotExists` passes the existing user's own name into `updateUser`. It used to re-validate that name and could throw `REQUEST_PARAMS_NOT_VALID_ERROR` for a legacy name that fails the format check. It now skips the check, so the call succeeds. The duplicate-name query is also skipped.\n- `PythonGateway.java:456` (`createUser`) and `PythonGateway.java:469` (`updateUser`) both call `createUserIfNotExists`, so the Python SDK updating an existing user takes this changed path.\n- `UsersServiceTest.java:277` (`testUpdateUser`) calls the changed method. Any case in it that passes the user's existing name and expects a validation or duplicate-name error will now behave differently.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java:277",
+ "stderr": ""
+}

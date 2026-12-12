@@ -1,0 +1,33 @@
+"""Map the experiment's five PRs with this checkout of prmap: the text each agent in arm B was given goes to
+maps/<pr>.txt; the full analysis goes to the scratch folder given (it carries whole files, so it stays out of git).
+
+    python experiments/agent-tokens/make_maps.py SCRATCH_DIR
+"""
+import contextlib, io, json, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "scripts"))
+from check_links import refs  # noqa: E402
+from prmap.analyze import analyze  # noqa: E402
+from prmap.text import as_text  # noqa: E402
+
+SLUG = "apache/dolphinscheduler"
+# Picked on 2026-12-10 by a rule fixed before looking at any map: the newest merged PRs changing 2-15 files and
+# 40-800 lines, with at least one changed Java file under dolphinscheduler-api/src/main/java/**/service/.
+PRS = [18845, 18797, 18824, 18799, 18734]
+
+if __name__ == "__main__":
+    scratch = Path(sys.argv[1])
+    scratch.mkdir(parents=True, exist_ok=True)
+    for n in PRS:
+        repo, base, head = refs(SLUG, n)
+        title = json.loads(subprocess.run(["gh", "pr", "view", str(n), "-R", SLUG, "--json", "title"],
+                                          capture_output=True, text=True, check=True).stdout)["title"]
+        t = time.time()
+        with contextlib.redirect_stderr(io.StringIO()):
+            m = analyze(repo, base, head, {"title": title, "pr": n, "slug": SLUG, "repo_name": SLUG})
+        (scratch / f"{n}.json").write_text(json.dumps(m))
+        text = as_text(m)
+        (HERE / "maps" / f"{n}.txt").write_text(text)
+        print(f"#{n}: {time.time() - t:.0f}s, text {len(text):,} B", file=sys.stderr)

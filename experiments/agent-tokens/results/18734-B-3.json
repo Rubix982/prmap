@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "B",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.027153500000000004,
+ "wall_s": 21,
+ "input": 8,
+ "cache_write": 4507,
+ "cache_read": 11800,
+ "output": 1469,
+ "prompt_chars": 4291,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 17784,
+ "answer": "The only endpoint that reaches the change is the switch-version GET route. The controller is the method's only non-test caller.\n\n**Endpoint.** `WorkflowDefinitionController` has the class-level mapping `projects/{projectCode}/workflow-definition`. Its method `switchWorkflowDefinitionVersion` is mapped with `@GetMapping(\"/{code}/versions/{version}\")`. It calls `workflowDefinitionService.switchWorkflowDefinitionVersion` at line 326. I confirmed this reaches the changed `WorkflowDefinitionServiceImpl` method. The prmap marked the link \"(probably)\", but it holds. `TaskDefinitionController.switchVersion` calls a different method, `taskDefinitionService.switchVersion`, so it is not affected.\n\n**At risk.**\n- **Controller, line 326.** The signature is unchanged, so it still compiles. At runtime the method now reads the target version's relations from the relation log table instead of the current relation table. It also skips the task-definition query when the target version has no relations.\n- **Test, `WorkflowDefinitionServiceTest.java:606`.** `testReadOnlyUserCannotSwitchOrReleaseWorkflowDefinition` calls the method outside the PR's changed tests. It probably still passes, because the permission check throws before the new code runs. Mockito's default empty list also covers the case where it doesn't. I did not run it.\n\nNeither of the other two calls the method uses inside this flow is changed by this PR: `processService.switchVersion` and `saveWorkflowLineage`. I did not check whether they behave differently with the new inputs. I also did not confirm that a `WorkflowTaskRelation(WorkflowTaskRelationLog)` constructor exists. The diff uses `WorkflowTaskRelation::new` on the log entries.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:326\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java:606",
+ "stderr": ""
+}

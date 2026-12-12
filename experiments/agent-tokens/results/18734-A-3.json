@@ -1,0 +1,21 @@
+{
+ "pr": "18734",
+ "arm": "A",
+ "rep": "3",
+ "turns": 5,
+ "cost": 0.036037299999999994,
+ "wall_s": 20,
+ "input": 10,
+ "cache_write": 5736,
+ "cache_read": 21273,
+ "output": 1955,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 28974,
+ "answer": "The PR changes only `switchWorkflowDefinitionVersion` in `WorkflowDefinitionServiceImpl`. The only production caller is `WorkflowDefinitionController.switchWorkflowDefinitionVersion` (line 326). The controller is mapped under `projects/{projectCode}/workflow-definition`, and the method is `@GetMapping(\"/{code}/versions/{version}\")`. I read the diff and grepped for callers. I did not run the tests.\n\n**What changed:** the method now reads the target version's task relations from `workflowTaskRelationLogMapper.queryByWorkflowCodeAndVersion`, which is the log table. Before, it called `workflowTaskRelationDao.queryWorkflowTaskRelationsByWorkflowDefinitionCode(code, version)`. It also skips `taskDefinitionLogMapper.queryByTaskDefinitions` when the relation list is empty.\n\n**Downstream calls that now get different input:** the resulting `taskDefinitionLogList` feeds the three calls below. It now comes from the target version's log relations, and it is an empty list when that version has no relations.\n- `taskDatasourcePermissionChecker.checkPermission` (line 1712) and `taskSubWorkflowPermissionChecker.checkPermission` (line 1713) now check the target version's tasks, and they receive an empty list in the no-relations case.\n- `saveWorkflowLineage` (line 1724) now saves lineage from the target version's tasks, and from an empty list in the no-relations case.\n\nI left out `processService.switchVersion` (line 1716). It does not use the changed list, so it behaves as before.\n\nI also left out the sibling uses at lines 287\u2013288, 763\u2013764, 1975\u20131976 and `getTaskCodeVersionDtos` (1731). They are not reached from this endpoint, or they are unchanged.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1712\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1713\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1724",
+ "stderr": ""
+}

@@ -1,0 +1,21 @@
+{
+ "pr": "18824",
+ "arm": "A",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.029978900000000003,
+ "wall_s": 18,
+ "input": 10,
+ "cache_write": 4727,
+ "cache_read": 16714,
+ "output": 1647,
+ "prompt_chars": 756,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 23098,
+ "answer": "The PR changes one condition in `UsersServiceImpl.updateUser(User loginUser, Integer userId, String userName, \u2026)`. The username format and uniqueness checks now run only when the submitted `userName` differs from the stored one. I checked every non-test caller of `updateUser(` and `createUserIfNotExists` in the repo.\n\n**Question 1: endpoints**\n- `POST /users/update` is the only HTTP endpoint that reaches the changed code. `UsersController.updateUser` at line 148 calls it directly.\n- `PythonGateway.createUserIfNotExists` and `PythonGateway.updateUser` reach it through `UsersServiceImpl.createUserIfNotExists`, but they are Py4J gateway methods. No Spring controller maps to them, so they are not HTTP endpoints.\n- The one-argument overload `updateUser(User)`, used by `OidcAuthenticator` at line 150, is a different method. It is not affected.\n\n**Question 2: calls outside the changed code that behave differently**\n- `UsersController.java:148` is the `/users/update` call. Resubmitting an unchanged username now skips `CheckUtils.checkUserName` and the duplicate lookup. Before, an existing user whose name fails the check, such as an email address, was rejected with `REQUEST_PARAMS_NOT_VALID_ERROR`. That is the intended fix. A changed username is still validated.\n- `UsersServiceImpl.java:993` is `createUserIfNotExists`. It calls `updateUser(user, user.getId(), userName, \u2026)` with the stored username. This path previously re-validated the name and now skips that, so updating an existing user with a legacy or invalid name no longer fails.\n- `PythonGateway.java:456` calls `createUserIfNotExists` and reaches line 993 above when the user already exists.\n- `PythonGateway.java:469` is `PythonGateway.updateUser`, which also calls `createUserIfNotExists` and reaches line 993 in the same way.\n\nENDPOINTS\nPOST /users/update\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:148\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:993\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:456\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:469",
+ "stderr": ""
+}

@@ -1,0 +1,21 @@
+{
+ "pr": "18797",
+ "arm": "B",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.0398626,
+ "wall_s": 18,
+ "input": 8,
+ "cache_write": 9559,
+ "cache_read": 13091,
+ "output": 1464,
+ "prompt_chars": 8014,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 24122,
+ "answer": "Nothing outside the changed code looks likely to break, and I found no remaining callers of the old three-argument `generateToken`. I only grepped, and I didn't build or run anything. I checked the diff and searched the repo for `generateToken` and `access-tokens/generate`. The Java hits were in the controller, the service interface and its implementation, plus tests. The TypeScript hits were in `index.ts` and `use-modal.ts`.\n\n**What changed**\n- `AccessTokenServiceImpl.generateToken()` now takes no arguments and returns a random 32-character hex string from `SecureRandom`.\n- `createToken` and `updateToken` call it when no token is supplied. Before, they built an MD5 hash of the user id, expire time and current time.\n- The `POST /access-tokens/generate` controller method no longer takes `userId` or `expireTime`. The UI service and `use-modal.ts` stop sending them.\n\n**Endpoints reached**\n- `POST /access-tokens/generate` is changed directly.\n- `POST /access-tokens` reaches `createToken`, which now calls the new `generateToken()` when the token is blank.\n- `PUT /access-tokens/{id}` reaches `updateToken`, which does the same.\n- prmap marked the last two links as guesses. I confirmed the mappings (`@PostMapping()` and `@PutMapping(\"/{id}\")` under `/access-tokens`).\n\n**At risk**\n- `AccessTokenServiceTest.java:115` and `:150` (`createToken` tests) are listed in the map as calling changed methods. They only break if they stub or assert the old MD5 token. I didn't open them.\n- `AccessTokenServiceTest.java:156` calls `generateToken` and has already been updated in the PR.\n- `use-modal.ts:22` and `:30` look like now-unused imports of `format` and `UserInfoRes`, though both are still used elsewhere in the file (`:127`, `:43`). I didn't check `useUserStore`.\n- Any external client that still sends `userId` and `expireTime` to `/access-tokens/generate` is unaffected, because Spring ignores the extra parameters. The PR adds `testGenerateTokenWithLegacyParameters` for this.\n\nENDPOINTS\nPOST /access-tokens/generate\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AccessTokenServiceTest.java:115\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AccessTokenServiceTest.java:150",
+ "stderr": ""
+}
