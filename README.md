@@ -361,6 +361,18 @@ naming a line. prmap does not judge them; it records them and draws them on
 the map, on the caller's row and its line. Signature changes are not asked
 about: prmap checks those itself.
 
+On httpx #3927, which hardens header, URL and decompression handling, it asks
+21 questions; Claude Haiku answered all of them for under a cent ($0.009) in
+36 seconds. The first version of the questions drew one false alarm and six
+"unclear"s. The false alarm was a new `ValueError` that rejects header
+injection, which is meant to fail the request. Each question now also carries
+the PR's title and the code of any method the change newly calls. With those,
+the same 21 drew 18 "copes" and 3 "unclear", and checked against the code the
+"copes" answers cite the right lines. That PR has no caller that really
+mishandles its change, so it shows false alarms, not misses. On the small repo
+in the tests, where two of three callers let a new exception escape, Haiku
+named both and cleared the third.
+
 ### A referee for review comments
 
 `prmap referee 123` reads the comments AI reviewers left on a PR (Claude,
@@ -618,8 +630,8 @@ a lead to check, not a fact.
   run code in your browser through it.
 - The review commands are new. `prmap mcp` has been started and connected to
   by Claude Code, but no paid review session has used it yet, and it has not
-  been tried with Codex. `prmap checks --ask` has only run with a stand-in
-  command in the tests, not with a real model.
+  been tried with Codex. `prmap checks --ask` has been run with Claude Haiku
+  on one real PR and the test repo, so far.
 - `prmap referee` reads claims only where comments write code names in
   backticks or as calls, and only a few phrasings ("calls", "is called from",
   "is never called", "has no callers", "throws"). A raise it cannot see in a

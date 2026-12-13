@@ -22,6 +22,7 @@ from .text import _diff_lines
 MAX_PER_METHOD = 20
 MAX_PACKETS = 60
 WHOLE_CALLER = 60      # a caller this many lines or shorter is shown whole
+NEW_CALLEE_LINES = 25  # each method the change newly calls is shown up to this many lines, two at most
 ABOVE, BELOW = 25, 12  # otherwise, lines around the call
 VERDICTS = ("ok", "problem", "unclear")
 DEFAULT_ASK = 'claude -p --model haiku --tools "" --strict-mcp-config --no-session-persistence'
@@ -81,6 +82,19 @@ def packets(g: Graph, only: str | None = None) -> list[dict]:
         hit = g._hit(d, b) if d is not None else g._hit(box=b)
         callers = [c for c in g.callers(hit) if not c["test"] and not c.get("touched")][:MAX_PER_METHOD]
         diff = _diff_lines(b.get("diff") or [])
+        # What a person would also look at: the methods the change now calls ("returns validate(raw)" says
+        # little without validate), and what the PR says it is for.
+        helpers = []
+        for callee in [x for x in b.get("callees", []) if x.get("new")][:2]:
+            hd = g.def_at(callee["path"], callee["line"]) if g.full else None
+            if hd is not None:
+                body = hd.text.split("\n")
+                helpers += [f"{callee['name']} ({hd.path}:{hd.start}), which it now calls:",
+                            *[f"   {n:>5}  {t}" for n, t in enumerate(body[:NEW_CALLEE_LINES], hd.start)]]
+                if len(body) > NEW_CALLEE_LINES:
+                    helpers.append(f"   … {len(body) - NEW_CALLEE_LINES} more lines")
+                helpers.append("")
+        title = (g.model.get("meta") or {}).get("title") or ""
         for c in callers:
             d = c.get("def")
             if d is None:
@@ -95,13 +109,15 @@ def packets(g: Graph, only: str | None = None) -> list[dict]:
                 "writes": f"Does {c['name']} rely on what {b['qual']} no longer sets?",
             }
             prompt = "\n".join([
-                f"A pull request changed {b['qual']} ({b['path']}:{b['line']}). What it does differently, read from its"
+                *([f"The pull request is titled \"{title}\"."] if title else []),
+                f"{'It' if title else 'A pull request'} changed {b['qual']} ({b['path']}:{b['line']}). What it does differently, read from its"
                 " old and new code:",
                 *[f"- {s}" for _, s in changes],
                 "",
                 "Its changed lines:",
                 *diff,
                 "",
+                *helpers,
                 f"{c['name']} ({d.path}:{d.start}) calls it on the line marked >>. The pull request does not change"
                 f" {c['name']}." + (f" {c['name']} is itself an entry point: {entry}." if entry else ""),
                 "",

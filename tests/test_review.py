@@ -187,6 +187,7 @@ def test_caller_checks_go_out_as_packets_and_come_back_as_answers_on_the_map(use
     assert "show is itself an entry point: GET /users/<uid>." in text
     assert ">>    10      user = load_user(DB, uid)" in text
     assert "Does show cope when load_user raises UserMissing?" in text
+    assert 'The pull request is titled "t".\nIt changed load_user (app/users.py:5).' in text
     text, err = call(s, "record_check", id="C3", verdict="ok", reason="line 17 catches UserMissing")
     assert not err and text == "Recorded C3: ok. 2 questions left unanswered."
     text, err = call(s, "record_check", id="C1", verdict="maybe", reason="x")
