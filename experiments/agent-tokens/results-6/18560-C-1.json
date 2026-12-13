@@ -1,0 +1,39 @@
+{
+ "pr": "18560",
+ "arm": "C",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.0283975,
+ "wall_s": 27,
+ "input": 8,
+ "cache_write": 5916,
+ "cache_read": 15015,
+ "output": 1209,
+ "prompt_chars": 1191,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22148,
+ "answer": "Only one endpoint reaches the changed code. I read the PR map and checked the `queryEnabledUsers` callers and the `User.java` and `UserMapper.xml` diffs. I did not run any tests.\n\n**Endpoints**\n- **`GET /users/list-all`** is the only endpoint that reaches the changed code. `UsersController.listAll` now returns `List<UserSimpleInfoVO>` (`id` and `userName` only) instead of `List<User>`. It calls `UsersService.queryUserList`, which now rejects non-admins through `isAdmin` rather than `canOperatorPermissions`.\n- `UserMapper.queryEnabledUsers` now selects only `id, user_name`. In the main code, `UsersServiceImpl.java:806` is its only caller, so no other endpoint is affected by the mapper change.\n- The `@JsonIgnore` on `User.userPassword` can also change the JSON of other endpoints that return `User`. prmap lists these as `GET /users/get-user-info`, `GET /users/list`, `POST /users/create`, `POST /users/update`, `POST /users/register` and `POST /users/activate`. I did not trace them as reaching changed methods, so I left them out of ENDPOINTS.\n\n**At risk**\n- **`UsersController.java:301`** (`listAll`) is the only caller of `queryUserList`. Its response shape changes. Any client that reads other fields, such as email, phone, tenant or state, from `/users/list-all` will break. The PR updates `dolphinscheduler-ui/src/service/modules/users/types.ts` to match.\n- **Permission change at `UsersServiceImpl.java:800-809`:** the check moved from `canOperatorPermissions(... ACCESS_TOKEN, USER_MANAGER)` to `isAdmin`. Non-admin users who held the `USER_MANAGER` permission now get `USER_NO_OPERATION_PERM`.\n- **`User.java`, `@JsonIgnore` on `userPassword`:** this applies wherever a `User` is serialized or deserialized with Jackson, not only on these routes. I did not find specific call sites outside the PR's changed code.\n\nENDPOINTS\nGET /users/list-all\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:301",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "ffeba8f906e1dd6e2e459c41d4d6a932e93a24da..HEAD"
+   },
+   "result_chars": 9089,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f HEAD -- dolphinscheduler-dao/src/main/java dolphinscheduler-dao/src/main/resources | head -60; grep -rn \"queryEnabledUsers\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 2372,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

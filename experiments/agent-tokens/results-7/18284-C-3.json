@@ -1,0 +1,31 @@
+{
+ "pr": "18284",
+ "arm": "C",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.020584099999999998,
+ "wall_s": 29,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 25721,
+ "output": 1800,
+ "prompt_chars": 1233,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 27527,
+ "answer": "The map shows only changed code or its direct callers in this PR. I did not open the source files myself.\n\n**1. Endpoints that reach changed code**\n\n- The five lineage endpoints and the two workflow-definition list endpoints are changed controller methods. Each now passes `loginUser` to its service call, and the service performs a project permission check.\n- `POST /projects/{projectCode}/lineages/tasks/verify-delete` reaches `taskDependentMsg`. That method now raises `ServiceException(PROJECT_NOT_FOUND)` when the project is missing, and it checks project permission.\n- The other workflow-definition endpoints reach changed private methods. The delete, batch-delete, batch-copy, batch-move and update endpoints run `deleteWorkflowDefinitionByCode` or `updateDagDefine`, which now call `taskDependentMsg` with the login user. They therefore do the new project lookup and permission check.\n- `PythonGateway.createOrUpdateWorkflow` is a public API, not an HTTP endpoint. It reaches the same code through `updateWorkflowDefinition`.\n\n**2. Calls outside the changed code that may behave differently**\n\nNone of these calls has a signature mismatch. Their behaviour changes because the code beneath them now does a project lookup and permission check, and it can now throw.\n\n- `WorkflowDefinitionServiceImpl.java:656`: `updateWorkflowDefinition` calls `updateDagDefine`, which now checks project permission and can throw `PROJECT_NOT_FOUND`.\n- `WorkflowDefinitionServiceImpl.java:1415`: `doBatchOperateWorkflowDefinition` calls `updateDagDefine`, which now checks project permission and can throw.\n- `WorkflowDefinitionServiceImpl.java:822`: `batchDeleteWorkflowDefinitionByCodes` calls `deleteWorkflowDefinitionByCode`, which now checks project permission and can throw.\n- `WorkflowDefinitionController.java:608`: the delete endpoint calls `deleteWorkflowDefinitionByCode`, which now checks project permission and can throw.\n- `PythonGateway.java:261`: `createOrUpdateWorkflow` calls `updateWorkflowDefinition`, which reaches `updateDagDefine`. The Python gateway's user can now be rejected by the project permission check.\n\nENDPOINTS\nGET /projects/{projectCode}/lineages/list\nGET /projects/{projectCode}/lineages/query-by-name\nGET /projects/{projectCode}/lineages/query-dependent-tasks\nGET /projects/{projectCode}/lineages/{workFlowCode}\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nGET /projects/{projectCode}/workflow-definition/query-task-definition-list\nGET /projects/{projectCode}/workflow-definition/query-workflow-definition-list\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPUT /projects/{projectCode}/workflow-definition/{code}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:656\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1415\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:822\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:608\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a08de7bb4feecf625735d87d8e57d70591061ec1..HEAD"
+   },
+   "result_chars": 38209,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

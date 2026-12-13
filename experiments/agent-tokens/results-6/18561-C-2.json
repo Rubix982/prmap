@@ -1,0 +1,47 @@
+{
+ "pr": "18561",
+ "arm": "C",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0938134,
+ "wall_s": 41,
+ "input": 10,
+ "cache_write": 23243,
+ "cache_read": 29959,
+ "output": 3269,
+ "prompt_chars": 1201,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 56481,
+ "answer": "The PR swaps the project permission check in the changed service methods. The old check was `checkProjectAndAuthThrowException`. The new one is `checkHasProjectWritePermissionThrowException`, so read-only users are now rejected. It also adds project-ownership checks for schedules, workflow definitions, workflow instances and task instances. I read prmap's map output and did not open the source. I dropped entry point E31, the master-side `TaskStartLifecycleEventHandler`. Its only link to `forceStartTaskInstance` is a name-only guess through `TaskGroupController.forceStart`.\n\n**Not counted as at risk:**\n- `ProjectService.checkHasProjectWritePermissionThrowException` already existed, so I didn't count it as a changed call.\n- `SchedulerServiceImpl.deleteSchedulesById:363` is a caller inside the changed code path. It reaches the changed `projectPermCheckByWorkflowCode`, so it is covered under the DELETE schedules endpoint.\n- The `ExecutorController.java:275` call into `triggerWorkflowDefinition` is covered under the batch-start endpoint.\n\n**What changes for the callers listed under AT RISK:**\n- **Write permission:** each caller now gets a permission failure for users who can read the project but not write to it.\n- **Ownership checks:** `onlineWorkflowDefinition` and `offlineWorkflowDefinition` now throw `WORKFLOW_DEFINITION_NOT_EXIST` when the definition belongs to another project. `onlineScheduler` and `offlineScheduler` now throw `SCHEDULE_NOT_EXISTS` in the same case. `updateWorkflowInstance` now compares the instance's own project code, not its definition's.\n- **Task instances:** `taskSavePoint` and `stopTask` now return the \"not found\" result when the task instance belongs to another project.\n- **Force start:** `forceStartTaskInstance` now loads the workflow instance and checks write permission on its project.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/batch-start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:260 (offlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334 (insertSchedule)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:341 (offlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:342 (updateSchedule)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349 (onlineScheduler)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:378 (triggerWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:361 (offlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188 (updateWorkflowInstance)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskGroupServiceImpl.java:250 (forceStartTaskInstance)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ExecutorController.java:170 (triggerWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ExecutorController.java:195 (backfillWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:819 (deleteWorkflowDefinitionByCode, called from batchDeleteWorkflowDefinitionByCodes)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskInstanceController.java:175 (taskSavePoint)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskInstanceController.java:196 (stopTask)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "7eed4bf825eff4a9066974253da20ce3c153c987..HEAD"
+   },
+   "result_chars": 2297,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run6-ds-18561/ebf45f6d-fd13-4568-902f-ce10940bbe2f/tool-results/; sed -n 1,400p toolu_01FZrxQfdnUUovaPdUMEvReM.txt | cut -c1-260"
+   },
+   "result_chars": 28750,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run6-ds-18561/ebf45f6d-fd13-4568-902f-ce10940bbe2f/tool-results/; sed -n 400,700p toolu_01FZrxQfdnUUovaPdUMEvReM.txt | cut -c1-220"
+   },
+   "result_chars": 20421,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

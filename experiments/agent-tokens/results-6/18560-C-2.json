@@ -1,0 +1,39 @@
+{
+ "pr": "18560",
+ "arm": "C",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.0234843,
+ "wall_s": 31,
+ "input": 8,
+ "cache_write": 1420,
+ "cache_read": 19583,
+ "output": 1796,
+ "prompt_chars": 1191,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22807,
+ "answer": "Only `GET /users/list-all` runs code the PR changed directly. Six more endpoints are affected only through a change to the `User` entity. I checked the diff and grepped for callers of `queryEnabledUsers`. I did not trace every place `User` is serialized or deserialized.\n\n**Direct changes**\n- **`UsersController.listAll`:** it now returns `Result<List<UserSimpleInfoVO>>`. Each item has only `id` and `userName`.\n- **`UsersServiceImpl.queryUserList(User)`:** it now checks `isAdmin(loginUser)` instead of `canOperatorPermissions(... ACCESS_TOKEN, USER_MANAGER)`. Non-admin users who held the user-manager permission now get `USER_NO_OPERATION_PERM`.\n- **`UserMapper.xml` `queryEnabledUsers`:** it now selects only `id, user_name`. `UsersServiceImpl.java:806` is its only non-test caller, and that caller maps the rows to `UserSimpleInfoVO`. Any other use of `UserDao.queryEnabledUsers` would get `User` objects with every other field null. The grep found no such use.\n\n**Indirect change**\n`User.userPassword` now has `@JsonIgnore`. That removes the password from the JSON of any endpoint that returns `User`. It also stops Jackson from reading `userPassword` into a `User` from JSON.\n\n**Other effects**\n- The UI type in `dolphinscheduler-ui/src/service/modules/users/types.ts` lost fields such as `email`, `phone` and `tenantId`. Any UI code that reads those fields from the `list-all` response would now get `undefined`. I did not check the UI code.\n- prmap found no breaking signature changes among the Java callers.\n\nENDPOINTS\nGET /users/list-all\nGET /users/get-user-info\nGET /users/list\nPOST /users/create\nPOST /users/update\nPOST /users/register\nPOST /users/activate\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:301 (the only caller of `queryUserList`; the return type changed to `List<UserSimpleInfoVO>` and the permission check is now admin-only)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:806 (the only caller of `queryEnabledUsers`, which now returns `User` objects with only `id` and `userName` filled)\ndolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/impl/UserDaoImpl.java:105 (the DAO wrapper around the changed mapper query)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:280 (`getUserInfo` returns `User`, so `userPassword` is no longer serialized)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:289 (`listUser` returns `User`, so `userPassword` is no longer serialized)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:75 (`createUser` returns `User`, so `userPassword` is no longer serialized)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:123 (`updateUser` returns `User`, so `userPassword` is no longer serialized)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:316 (`registerUser` returns `User`, so `userPassword` is no longer serialized)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:341 (`activateUser` returns `User`, so `userPassword` is no longer serialized)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "ffeba8f906e1dd6e2e459c41d4d6a932e93a24da..HEAD"
+   },
+   "result_chars": 9089,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f HEAD -- dolphinscheduler-dao/ | head -60; grep -rn \"queryEnabledUsers\" --include=*.java --include=*.xml . | grep -v /test/"
+   },
+   "result_chars": 2563,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

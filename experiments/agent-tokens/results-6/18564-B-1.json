@@ -1,0 +1,79 @@
+{
+ "pr": "18564",
+ "arm": "B",
+ "rep": "1",
+ "turns": 8,
+ "cost": 0.05697820000000001,
+ "wall_s": 22,
+ "input": 16,
+ "cache_write": 11678,
+ "cache_read": 66012,
+ "output": 2115,
+ "prompt_chars": 15219,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 79821,
+ "answer": "Two endpoints reach the changed code. Nothing outside the PR breaks at compile time, and one caller changes behaviour.\n\nI grepped for callers of `unAuthDatasource`, `authedDatasource`, `queryAuthedDatasource` and `queryDatasourceExceptUserId`. The only non-test callers are the two controller methods and `DataSourceServiceImpl` itself. `DataSourceDao`, `DataSourceDaoImpl` and `DataSourceMapper` only declare or delegate the two query methods.\n\nThe mapper XML change also affects the two query methods, which now return only `id` and `name`. In `DataSourceServiceImpl.unAuthDatasource` they feed a `HashSet` and `removeAll`. Both queries are trimmed the same way, so the set difference should still work. I did not check `DataSource.equals` and `hashCode`.\n\nThe Vue screen at `views/security/user-manage/components/use-authorize.ts` calls both endpoints, through `authedDatasource` and `unAuthDatasource` in `service/modules/data-source/index.ts`. It reads only `item.id` and `item.name`, so the slimmer JSON is fine. The risk is the new admin check. Non-admins used to get a list from `unAuthDatasource` (their own data sources) and from `authedDatasource`. Now both throw `ServiceException(USER_NO_OPERATION_PERM)`, so the call fails for them.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125 (`authedDatasource({ userId })` now fails for non-admin users, and the response has only id and name)\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:126 (`unAuthDatasource({ userId })` now fails for non-admin users, who previously got their own data sources, and the response has only id and name)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:323 (`queryDatasourceExceptUserId` now returns only id and name, and the result goes into `HashSet` and `removeAll`)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329 (`queryAuthedDatasource` now returns only id and name, and the result goes into `removeAll`)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|\\.unAuthDatasource\\(|\\.authedDatasource\\(\" --include=*.java --include=*.xml --include=*.ts --include=*.js . | grep -v /test/; sed -n 60,85p dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml"
+   },
+   "result_chars": 3915,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 316,350p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java; grep -rn \"unauth-datasource\\|authed-datasource\" --include=*.ts --include=*.js --include=*.py --include=*.java . | grep -v \"/test/\" | head"
+   },
+   "result_chars": 2065,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"isNotAdmin\" -A3 dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/BaseServiceImpl.java | head"
+   },
+   "result_chars": 268,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"queryAuthorizedDatasource|queryUnauthorizedDatasource|authed-datasource|unauth-datasource\" . | head; sed -n 40,60p service/modules/data-source/index.ts; sed -n 80,95p service/modules/data-source/index.ts"
+   },
+   "result_chars": 924,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"authedDatasource|unAuthDatasource\" . | grep -v \"service/modules\""
+   },
+   "result_chars": 407,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src/views/security/user-manage/components; grep -n \"Datasource\\|datasource\\|dataSource\" use-authorize.ts | head -30"
+   },
+   "result_chars": 161,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd views/security/user-manage/components; sed -n 115,175p use-authorize.ts"
+   },
+   "result_chars": 1621,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

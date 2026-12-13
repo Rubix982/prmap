@@ -1,0 +1,71 @@
+{
+ "pr": "18560",
+ "arm": "B",
+ "rep": "1",
+ "turns": 7,
+ "cost": 0.0586381,
+ "wall_s": 26,
+ "input": 14,
+ "cache_write": 10699,
+ "cache_read": 43726,
+ "output": 2749,
+ "prompt_chars": 10179,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 57188,
+ "answer": "Only one endpoint, `GET /users/list-all`, reaches the changed service code. Four other changes reach other endpoints or callers, and I checked each against the code. I did not run any tests.\n\n**Changed code and who calls it**\n- `UsersController.listAll` (`UsersController.java:297-302`) now returns `Result<List<UserSimpleInfoVO>>`.\n- It is the only caller of `UsersService.queryUserList(User)` (`UsersController.java:301`). The paging overload `queryUserList(User, String, Integer, Integer)` is a different method and is unchanged.\n- `UserDao.queryEnabledUsers` has a single non-test caller, `UsersServiceImpl.java:806`. Narrowing the SQL in `UserMapper.xml` to `select id, user_name` therefore affects nobody else.\n\n**Other endpoints touched by the `User` change**\n- `@JsonIgnore` on `User.userPassword` changes the JSON of every endpoint that serializes a `User`. These are the ones prmap listed by declared return type, which I did not re-check:\n  - `GET /users/get-user-info`\n  - `GET /users/list`\n  - `POST /users/create`\n  - `POST /users/update`\n  - `POST /users/register`\n  - `POST /users/activate`\n- Spring serializes `User` through its getters, so the effect is that `userPassword` is dropped from those responses.\n- `@JsonIgnore` on a field also blocks reading that property from JSON. My grep found no `User.class` JSON parsing in main code, so I found no inbound path that breaks.\n- `GET /users/list-paging` returns an untyped `Result`, so prmap's type-based search would not list it. It serializes `User` rows inside its page result, so it is likely affected too.\n\n**Behaviour changes**\n- `queryUserList` no longer checks `canOperatorPermissions(... USER_MANAGER)`. It now requires `isAdmin(loginUser)`. A non-admin who held the USER_MANAGER permission now gets `USER_NO_OPERATION_PERM`.\n- The response drops every field except `id` and `userName`.\n\n**At risk**\n- `dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85` calls `listAll()`, and `token-modal.tsx:101` triggers it through `getListData()`. This is the one real caller outside the PR. It reads only `userName` and `id`, so the slimmer response is fine. A non-admin user who held USER_MANAGER would now get a permission error here.\n- `dolphinscheduler-ui/src/service/modules/users/index.ts:137-142` defines `listAll`, and `types.ts` defines `UserListRes`. The PR trims `UserListRes`, and I found no use of the removed fields.\n- `dolphinscheduler-ui/src/layouts/content/components/user/index.tsx:52` and `dolphinscheduler-ui/src/views/security/user-manage/components/use-password.ts:30` read `get-user-info` results. I did not check whether they use `userPassword`. A grep for `userPassword` in the UI found only form fields and locale strings, so I found no reader of the removed field.\n\nENDPOINTS\nGET /users/list-all\nGET /users/get-user-info\nGET /users/list\nGET /users/list-paging\nPOST /users/create\nPOST /users/update\nPOST /users/register\nPOST /users/activate\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85\ndolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx:101",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f906 HEAD -- dolphinscheduler-dao | head -60; grep -rn \"queryEnabledUsers\" --include=*.java --include=*.xml . | grep -v /test/"
+   },
+   "result_chars": 2563,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"parseObject\\([^)]*User\\.class|toList\\([^)]*User\\.class|TypeReference<.*User\" --include=*.java . | grep -v \"/test/\" | head; grep -rn \"queryUserList(\" --include=*.java --include=*.ts --include=*.tsx . | grep -v /test/ | head; grep -rn \"list-all\" dolphinscheduler-ui/src dolphinscheduler-api-test 2>/dev/null| head"
+   },
+   "result_chars": 1640,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 130,150p dolphinscheduler-ui/src/service/modules/users/index.ts; grep -rn \"queryAllUsers\\|listAll\\|getUserInfo\\b\" dolphinscheduler-ui/src --include=*.ts --include=*.tsx | head -20"
+   },
+   "result_chars": 3121,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"list-all\" --include=*.java --include=*.py --include=*.ts . | grep -i users | head"
+   },
+   "result_chars": 402,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 80,100p dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts; grep -rn \"listAll\\|UserListRes\" dolphinscheduler-ui/src | grep -v \"use-modal.ts\"; git diff ffeba8f906 HEAD -- dolphinscheduler-ui | head -50"
+   },
+   "result_chars": 1337,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"userPassword\" dolphinscheduler-ui/src | head; grep -rn \"getListData\" dolphinscheduler-ui/src/views/security/token-manage | head"
+   },
+   "result_chars": 1328,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

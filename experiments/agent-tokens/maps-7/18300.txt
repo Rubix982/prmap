@@ -1,0 +1,101 @@
+PR apache/dolphinscheduler#18300: [Fix-18299][API] Enforce access token owner checks
+base e973efad92, head 4edfd3219c
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,121 files at the head commit (2,530 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+Each caller list is every call to that method prmap found in those files, through interfaces and base classes included; calls by reflection or through a stored function value are not seen.
+
+CHANGED AccessTokenServiceImpl.createToken  createToken(User loginUser, int userId, String expireTime, String token): AccessToken  AccessTokenServiceImpl.java:106-138  (+1 -4)
+  <- AccessTokenController.createToken AccessTokenController.java:91
+  tests calling it: 2, in AccessTokenServiceTest.java (2)
+  reached from E1 (1 method on the way, 2 tests not followed)
+  -> now calls AccessTokenServiceImpl.checkAccessTokenTargetUserIsLoginUserOrAdmin AccessTokenServiceImpl.java:218
+  no longer calls: canOperatorPermissions, getId
+  no longer raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when !(canOperatorPermissions(loginUser, null, AuthorizationType.ACCESS_TOKEN, ACCESS_TOKEN_CREATE) || loginUser.getId() == userId)
+    @@ 110
+      // 1. check permission
+    - if (!(canOperatorPermissions(loginUser, null, AuthorizationType.ACCESS_TOKEN, ACCESS_TOKEN_CREATE)
+    -         || loginUser.getId() == userId)) {
+    -     throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    - }
+    + checkAccessTokenTargetUserIsLoginUserOrAdmin(loginUser, userId);
+
+
+CHANGED AccessTokenServiceImpl.updateToken  updateToken(User loginUser, int id, int userId, String expireTime, String token): AccessToken  AccessTokenServiceImpl.java:187-216  (+2 -7)
+  <- AccessTokenController.updateToken AccessTokenController.java:210
+  tests calling it: 2, in AccessTokenServiceTest.java (2)
+  reached from E2 (1 method on the way, 2 tests not followed)
+  -> now calls checkAccessTokenTargetUserIsLoginUserOrAdmin (as above)
+  -> now calls AccessTokenServiceImpl.checkAccessTokenOwnerIsLoginUserOrAdmin AccessTokenServiceImpl.java:224
+  no longer calls: canOperatorPermissions, equals, getId, getUserId, getUserType
+  no longer raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when !canOperatorPermissions(loginUser, null, AuthorizationType.ACCESS_TOKEN, ACCESS_TOKEN_UPDATE)
+  no longer raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when accessToken.getUserId() != loginUser.getId() && !loginUser.getUserType().equals(UserType.ADMIN_USER)
+    @@ 190
+      // 1. check permission
+    - if (!canOperatorPermissions(loginUser, null, AuthorizationType.ACCESS_TOKEN, ACCESS_TOKEN_UPDATE)) {
+    -     throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    - }
+    + checkAccessTokenTargetUserIsLoginUserOrAdmin(loginUser, userId);
+
+    @@ 198
+      }
+    - // admin can operate all, non-admin can operate their own
+    - if (accessToken.getUserId() != loginUser.getId() && !loginUser.getUserType().equals(UserType.ADMIN_USER)) {
+    -     throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    - }
+    + checkAccessTokenOwnerIsLoginUserOrAdmin(loginUser, accessToken);
+
+
+NEW AccessTokenServiceImpl.checkAccessTokenTargetUserIsLoginUserOrAdmin  checkAccessTokenTargetUserIsLoginUserOrAdmin(User loginUser, int userId): void  AccessTokenServiceImpl.java:218-222  (+5 -0)
+  <- AccessTokenServiceImpl.createToken AccessTokenServiceImpl.java:111  [in this PR]
+  <- AccessTokenServiceImpl.updateToken AccessTokenServiceImpl.java:191  [in this PR]
+  reached from E1, E2 (4 methods on the way, 4 tests not followed)
+    @@ 218
+    + private void checkAccessTokenTargetUserIsLoginUserOrAdmin(User loginUser, int userId) {
+    +     if (!isAdmin(loginUser) && loginUser.getId() != userId) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+    + }
+
+NEW AccessTokenServiceImpl.checkAccessTokenOwnerIsLoginUserOrAdmin  checkAccessTokenOwnerIsLoginUserOrAdmin(User loginUser, AccessToken accessToken): void  AccessTokenServiceImpl.java:224-228  (+5 -0)
+  <- AccessTokenServiceImpl.updateToken AccessTokenServiceImpl.java:199  [in this PR]
+  reached from E2 (2 methods on the way, 2 tests not followed)
+    @@ 224
+    + private void checkAccessTokenOwnerIsLoginUserOrAdmin(User loginUser, AccessToken accessToken) {
+    +     if (!isAdmin(loginUser) && accessToken.getUserId() != loginUser.getId()) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+    + }
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 POST /access-tokens: AccessTokenController.createToken AccessTokenController.java:76
+  (@RequestMapping("/access-tokens") @PostMapping())
+  -> AccessTokenServiceImpl.createToken AccessTokenController.java:91  [CHANGED]
+    -> AccessTokenServiceImpl.checkAccessTokenTargetUserIsLoginUserOrAdmin AccessTokenServiceImpl.java:111  [NEW]
+
+E2 PUT /access-tokens/{id}: AccessTokenController.updateToken AccessTokenController.java:193
+  (@RequestMapping("/access-tokens") @PutMapping(value = "/{id}"))
+  -> AccessTokenServiceImpl.updateToken AccessTokenController.java:210  [CHANGED]
+    -> AccessTokenServiceImpl.checkAccessTokenTargetUserIsLoginUserOrAdmin AccessTokenServiceImpl.java:191  [NEW]
+    -> AccessTokenServiceImpl.checkAccessTokenOwnerIsLoginUserOrAdmin AccessTokenServiceImpl.java:199  [NEW]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AccessTokenServiceImpl.java (changed)
+  @@ -20 +20
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.ACCESS_TOKEN_CREATE;
+  @@ -22 +21
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.ACCESS_TOKEN_UPDATE;
+
+TESTS touched: 7
+  AccessTokenServiceTest.java: changed testQueryAccessTokenList, testCreateToken, testUpdateToken; new testCreateTokenForOtherUserDeniedForGeneralUser, testUpdateTokenToOtherUserDeniedForGeneralUser, getGeneralUser; removed getList
+
+Files named above, by folder:
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/: AccessTokenController.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/: AccessTokenServiceImpl.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/: AccessTokenServiceTest.java

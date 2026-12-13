@@ -1,0 +1,55 @@
+{
+ "pr": "18561",
+ "arm": "B",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.0702689,
+ "wall_s": 33,
+ "input": 12,
+ "cache_write": 5479,
+ "cache_read": 128074,
+ "output": 4374,
+ "prompt_chars": 51518,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 137939,
+ "answer": "Every endpoint below reaches changed code, either directly or through a changed service method. I excluded E31, the prmap chain from the master's `TaskStartLifecycleEventHandler`. It is not a real call chain. Its last hop, `TaskGroupCoordinator.java:393` \u2192 `TaskGroupController.forceStart`, is a name-only match (a master engine class calling an API controller), and it isn't an HTTP route anyway. `POST /task-group/forceStart` is still reached through `TaskGroupController.forceStart`.\n\nFor at-risk calls I read the callers' code only for the `PythonGateway` call sites and the controller call sites of the online/offline and `updateWorkflowInstance` methods. I did not open the callers of the other changed methods beyond the grep results.\n\n**Notes on at-risk calls**\n- The `PythonGateway` call sites for `onlineWorkflowDefinition` and `offlineWorkflowDefinition` can now meet a new `ServiceException`. It is thrown when the workflow's project code differs from the `projectCode` passed in. These calls are at lines 260, 280, 282, 333, 341, 348, 365 and 531. prmap missed line 282, the `offlineWorkflowDefinition` call in `createOrUpdateWorkflow`.\n- The controller call sites for online/offline have the same exposure: `WorkflowDefinitionController.java` lines 255, 358 and 361. Both `WorkflowDefinitionController.java:255` (`PUT /{code}`) and `:358` (`POST /{code}/release`) call `onlineWorkflowDefinition`.\n- `WorkflowInstanceController.java:188` calls `updateWorkflowInstance`. A workflow instance in another project now gives `WORKFLOW_INSTANCE_NOT_EXIST`. The check now uses the instance's own project code instead of looking up the workflow definition.\n- `PythonGateway.java:349` calls `onlineScheduler`. That method now also throws `SCHEDULE_NOT_EXISTS` when the schedule belongs to another project.\n- `SchedulerController.java:193` and `:207` call `onlineScheduler` and `offlineScheduler`. They get the same new `SCHEDULE_NOT_EXISTS` behavior.\n- The other callers of changed methods now need project write permission instead of the old function-level permission. The Python gateway callers are lines 334, 342 and 378, for `insertSchedule`, `updateSchedule` and `triggerWorkflowDefinition`. The controller callers of those methods are affected the same way, but I left them out of the list below.\n- `TaskGroupServiceImpl.java:250` calls `forceStartTaskInstance`, which now needs write permission on the workflow instance's project.\n- `WorkflowDefinitionServiceImpl.java:819` calls `deleteWorkflowDefinitionByCode` from the batch delete. It is inside the changed class, but it picks up the write-permission requirement.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/batch-start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:260\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:282\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:341\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:361\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:207\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskGroupServiceImpl.java:250",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; git diff 7eed4bf825 HEAD --stat | tail -3; grep -n \"forceStartTask\\|forceStartTaskInstance\" -r /private/tmp/claude-501/s/639460621357/scratchpad/run6/ds-18561 --include=*.java | grep -v /test/; sed -n 85,100p python/PythonGateway.java; grep -n \"onlineWorkflowDefinition\\|offlineWorkflowDefinition\\|updateWorkflowInstance(\" -r /private/tmp/claude-501/s/639460621357/scratchpad/run6/ds-18561 --include=*.java | grep -v /test/"
+   },
+   "result_chars": 191,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"forceStartTask\\|forceStartTaskInstance\\|onlineWorkflowDefinition(\\|offlineWorkflowDefinition(\\|\\.updateWorkflowInstance(\" . --include=*.java | grep -v /test/"
+   },
+   "result_chars": 4402,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 7eed4bf825 HEAD --stat | grep -v /test/; grep -rn \"doBatchOperateWorkflowDefinition\\|checkParams(\" . --include=*.java | grep -v \"/test/\"|grep -i workflowdef; sed -n 250,262p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java"
+   },
+   "result_chars": 3010,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"schedulerService\\.\\|executorService\\.\\|taskDefinitionService\\.\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java; grep -rn \"executorService\\.\\(triggerW\\|backfill\\|controlW\\|executeTask\\)\\|schedulerService\\.\\(insert\\|update\\|online\\|offline\\)\" dolphinscheduler-api/src/main | grep -v PythonGateway"
+   },
+   "result_chars": 1641,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

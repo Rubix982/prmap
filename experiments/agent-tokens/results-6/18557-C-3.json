@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "C",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0197326,
+ "wall_s": 22,
+ "input": 6,
+ "cache_write": 5554,
+ "cache_read": 8056,
+ "output": 503,
+ "prompt_chars": 1194,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14119,
+ "answer": "I loaded the PR map and used its results. I didn't open the source files myself.\n\nThe PR only removes code, and prmap found no remaining reference at the head to any removed symbol. Those symbols are `queryDynamicSubWorkflowInstances`, `queryAllSubWorkflowInstance`, `DynamicSubWorkflowDto`, `CMD_DYNAMIC_START_PARAMS` and the `query-dynamic-sub-workflows` path. The map also shows no BREAKS entries.\n\nFor question 1, the only endpoint is the one the PR deletes: `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`. The PR removes that route, so it no longer reaches anything.\n\nFor question 2, I found no call that breaks. The one external consumer is any client of the deleted endpoint, such as a UI or SDK, which would now get a 404. prmap reads Java, JavaScript/TypeScript and Python and found none, but it can't see calls from other file types or from outside the repository.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows\n\nAT RISK\n(none: no remaining caller of any removed method, DTO or constant found in the repository)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "d661eeae7a2322579f7c010355e117490f7aa146..HEAD"
+   },
+   "result_chars": 11066,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

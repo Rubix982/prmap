@@ -1,0 +1,39 @@
+{
+ "pr": "18316",
+ "arm": "C",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.028676799999999995,
+ "wall_s": 26,
+ "input": 8,
+ "cache_write": 6936,
+ "cache_read": 16608,
+ "output": 966,
+ "prompt_chars": 1207,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 24518,
+ "answer": "This PR only deletes code, and nothing left in the repo calls what it deleted. I searched the head commit for the removed Java methods, the `Status` codes, the i18n keys and the two URLs. No leftover caller turned up.\n\n- **Removed code:** the two controller methods, their `UsersService` and `UsersServiceImpl` methods, `UserDao`, `UserDaoImpl` and `UserMapper.queryUserListByAlertGroupId` with its XML query, the UI service functions, and the related tests.\n- **Remaining `authed-user` hits:** `ProjectController.java:289` and `ProjectPage.java:147` use a different URL, `/projects/authed-user`, so they are unaffected.\n- **Removed `Status` codes:** `ALERT_GROUP_GRANT_USER_ERROR`, `UNAUTHORIZED_USER_ERROR` and `AUTHORIZED_USER_ERROR` have no remaining references.\n- **Removed i18n keys:** `UNAUTHORIZED_USER_NOTES` and `AUTHORIZED_USER_NOTES` are no longer used. `QUERY_AUTHORIZED_USER_NOTES` is a separate key and is unchanged.\n\n**Question 1:** The only endpoints that reached the changed code are the two the PR removes. They no longer exist after the change, so no live endpoint reaches changed code.\n\n**Question 2:** No call outside the PR's changed code can break. Any external client of the two removed URLs would now get a 404. That is intended, since the endpoints were dead after the `t_ds_relation_user_alertgroup` table was dropped.\n\nENDPOINTS\nGET /users/unauth-user (removed by this PR)\nGET /users/authed-user (removed by this PR)\n\nAT RISK\n(none \u2014 no remaining callers of the removed code in the repository)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "9a86abea47ec5b94f7107bc35931f0d676004621..HEAD"
+   },
+   "result_chars": 12319,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git grep -n -E \"ALERT_GROUP_GRANT_USER_ERROR|UNAUTHORIZED_USER_ERROR|AUTHORIZED_USER_ERROR|10032|10101|10102|users/unauth-user|users/authed-user|UNAUTHORIZED_USER_NOTES|AUTHORIZED_USER_NOTES\" | head -20"
+   },
+   "result_chars": 1023,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

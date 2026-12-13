@@ -1,0 +1,55 @@
+{
+ "pr": "18560",
+ "arm": "B",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.0349985,
+ "wall_s": 20,
+ "input": 12,
+ "cache_write": 5524,
+ "cache_read": 38445,
+ "output": 1732,
+ "prompt_chars": 10179,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 45713,
+ "answer": "The PR changes one endpoint's code path, `GET /users/list-all`. I found no other callers that break.\n\nI read the diff and grepped the repo. I did not run the tests or the UI.\n\n**Endpoints**\n- **`GET /users/list-all`** (`UsersController.listAll`) calls the changed `UsersService.queryUserList(User)`. That method now checks `isAdmin`, builds `UserSimpleInfoVO` objects, and uses the narrowed `queryEnabledUsers` SQL. `queryEnabledUsers` has no other non-test callers, so the SQL change reaches only this endpoint.\n- **Not listed:** `User.userPassword` is now `@JsonIgnore`. That changes the JSON of the endpoints prmap lists as returning `User`: `GET /users/get-user-info`, `GET /users/list`, `POST /users/create`, `POST /users/update`, `POST /users/register` and `POST /users/activate`. Their code isn't changed and they still reach no changed method, so I left them out of the endpoint list. They are an output-change side effect, not an at-risk call.\n- **`PythonGateway`:** it returns `User` over py4j rather than Jackson, so `@JsonIgnore` doesn't affect it.\n\n**At risk**\n- `dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85` calls `listAll()` and reads only `item.userName` and `item.id`. Both are still returned, so it is safe. The other fields were removed from the `UserListRes` type.\n- Any external client of `/users/list-all` that read fields other than `id` and `userName` will now get nothing for them.\n- Non-admin users with the `ACCESS_TOKEN` / `USER_MANAGER` permission used to be allowed on `/users/list-all` and now get `USER_NO_OPERATION_PERM`. The only in-repo consumer I found is the token-manage modal, so I can't point to a specific breaking call.\n\nENDPOINTS\nGET /users/list-all\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f906 HEAD -- dolphinscheduler-dao dolphinscheduler-ui | head -150; grep -rn \"queryEnabledUsers\" --include=*.java --include=*.xml . | grep -v /test/"
+   },
+   "result_chars": 3221,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryUserList\\(|User\\.class|<User>|List<User>\" --include=*.java . | grep -v /test/ | grep -iE \"json|User\\.class|queryUserList\" | head -30; grep -rn \"list-all\" --include=*.ts --include=*.py --include=*.java . | grep -v /test/ | head"
+   },
+   "result_chars": 2870,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"queryUserList|UserListRes\" . | head -20; grep -rn \"getUserPassword\\|userPassword\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/run6/ds-18560 | grep -v /test/ | head"
+   },
+   "result_chars": 3277,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"listAll\\b|listAllUsers|users/list-all\" . | head; sed -n 80,100p views/security/token-manage/components/use-modal.ts"
+   },
+   "result_chars": 838,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -1,0 +1,47 @@
+{
+ "pr": "18561",
+ "arm": "C",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.0501183,
+ "wall_s": 36,
+ "input": 10,
+ "cache_write": 9870,
+ "cache_read": 18033,
+ "output": 2362,
+ "prompt_chars": 1201,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 30275,
+ "answer": "Most items below come from prmap's map of the PR. I didn't open the source to check them.\n\n**Endpoint notes**\n- E7 (`batch-start-workflow-instance`) reaches the change through `ExecutorController.triggerWorkflowDefinition`, which prmap shows calling the changed trigger and backfill methods at lines 170 and 195.\n- E31 is not an HTTP endpoint. It is `TaskStartLifecycleEventHandler.handle`, which reaches the change through `forceStartTaskInstance`.\n- E23 (`POST /task-group/forceStart`) reaches `forceStartTaskInstance` through `TaskGroupServiceImpl.forceStartTask`.\n\n**At-risk notes**\n- Each at-risk call below is outside the PR and calls a changed method.\n- Most of these now check project write permission instead of read permission. A caller whose user has read-only access to the project may now get an exception.\n- `onlineWorkflowDefinition`, `offlineWorkflowDefinition` and `updateWorkflowInstance` are flagged by prmap as newly raising `ServiceException`.\n- The `PythonGateway` calls are therefore the most exposed, because they pass through the `ServiceException` that these methods can now raise.\n- `TaskGroupServiceImpl.forceStartTask` and `TaskStartLifecycleEventHandler.handle` reach `forceStartTaskInstance`, which changed by +6 \u22124 lines. I did not confirm what it now does differently.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/batch-start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\nPythonGateway.java:260 (offlineWorkflowDefinition)\nPythonGateway.java:280 (onlineWorkflowDefinition)\nPythonGateway.java:333 (onlineWorkflowDefinition)\nPythonGateway.java:334 (insertSchedule)\nPythonGateway.java:341 (offlineWorkflowDefinition)\nPythonGateway.java:342 (updateSchedule)\nPythonGateway.java:349 (onlineScheduler)\nPythonGateway.java:365 (onlineWorkflowDefinition)\nPythonGateway.java:378 (triggerWorkflowDefinition)\nPythonGateway.java:531 (onlineWorkflowDefinition)\nWorkflowDefinitionController.java:255 (onlineWorkflowDefinition, now raises ServiceException)\nWorkflowDefinitionController.java:358 (onlineWorkflowDefinition)\nWorkflowDefinitionController.java:361 (offlineWorkflowDefinition)\nWorkflowInstanceController.java:188 (updateWorkflowInstance, now raises ServiceException)\nTaskGroupServiceImpl.java:250 (forceStartTaskInstance)\nSchedulerServiceImpl.java:363 (deleteSchedulesById \u2192 projectPermCheckByWorkflowCode; the caller is outside the changed code)\nWorkflowDefinitionServiceImpl.java:819 (batchDeleteWorkflowDefinitionByCodes \u2192 deleteWorkflowDefinitionByCode)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "7eed4bf825eff4a9066974253da20ce3c153c987..HEAD"
+   },
+   "result_chars": 2297,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cat /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run6-ds-18561/a38277cb-810c-4afe-ab5a-63506d166bf8/tool-results/toolu_012AyZnpo39NisQDmpFdJeiX.txt | cut -c1-260"
+   },
+   "result_chars": 2276,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run6-ds-18561/a38277cb-810c-4afe-ab5a-63506d166bf8/tool-results/; grep -E \"^(CHANGED|ADDED|REMOVED|  <-|  reached|!|E[0-9]+)\" bttm0su3t.txt | grep -v \"tests calling\" | cut -c1-230"
+   },
+   "result_chars": 15271,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

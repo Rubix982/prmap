@@ -1,0 +1,39 @@
+{
+ "pr": "18561",
+ "arm": "B",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.10366610000000001,
+ "wall_s": 25,
+ "input": 8,
+ "cache_write": 26228,
+ "cache_read": 50001,
+ "output": 3308,
+ "prompt_chars": 51518,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 79545,
+ "answer": "The prmap list holds up, with one correction: I dropped E31, the `TaskStartLifecycleEventHandler` entry. Its chain only reaches `TaskGroupController.forceStart` through a link matched by name. The master code never calls that controller over HTTP.\n\nI read the call sites but did not trace each caller's exception handling. The PythonGateway entries are at risk because the project-code check and the write-permission check can now throw where they didn't before. They aren't HTTP endpoints.\n\n**AT RISK notes**\n- PythonGateway lines 260, 280, 282, 333, 341, 348, 365 and 531 call `onlineWorkflowDefinition` or `offlineWorkflowDefinition`. Both now require write permission. They also throw `WORKFLOW_DEFINITION_NOT_EXIST` when the workflow's project doesn't match `projectCode`. prmap counted 6 and 3 callers. I count 7 online callers (258 aside, lines 280, 333, 348, 365, 531 plus the two controller calls) and 4 offline callers (the extra one is line 282), so its list is incomplete.\n- The controller calls at `WorkflowDefinitionController.java` lines 255, 358 and 361 are the same methods, and the same change applies.\n- `WorkflowInstanceController.java:188` calls `updateWorkflowInstance`. It now needs write permission, and it throws `WORKFLOW_INSTANCE_NOT_EXIST` when the instance belongs to another project.\n- `TaskGroupServiceImpl.java:250` calls `forceStartTaskInstance`. That method now checks write permission on the workflow instance's project.\n- PythonGateway lines 334, 342 and 349 call `insertSchedule`, `updateSchedule` and `onlineScheduler`. Read-only users are now rejected, and `onlineScheduler` also checks that the schedule belongs to the project.\n- `PythonGateway.java:378` calls `triggerWorkflowDefinition`, which now needs write permission.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/batch-start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:260\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:282\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:341\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:342\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:378\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:361\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskGroupServiceImpl.java:250",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; git diff 7eed4bf825 HEAD --stat | tail -30; grep -rn \"forceStartTaskInstance\\|forceStartTask(\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/run6/ds-18561 | grep -v /test/; sed -n 235,255p service/impl/TaskGroupServiceImpl.java; grep -n \"onlineWorkflowDefinition\\|offlineWorkflowDefinition\\|updateWorkflowInstance(\" -r . ../../../../../../../../../dolphinscheduler-*/src/main | grep -v \"^./service/impl/Workflow.*public\""
+   },
+   "result_chars": 191,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run6/ds-18561; grep -rn \"forceStartTaskInstance\\|forceStartTask(\" --include=*.java . | grep -v /test/; grep -rn \"onlineWorkflowDefinition(\\|offlineWorkflowDefinition(\\|updateWorkflowInstance(\" --include=*.java . | grep -v /test/; git diff 7eed4bf825 HEAD --stat | grep -v test"
+   },
+   "result_chars": 6005,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

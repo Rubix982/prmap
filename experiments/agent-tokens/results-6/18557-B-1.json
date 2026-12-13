@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "B",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.022256699999999997,
+ "wall_s": 12,
+ "input": 6,
+ "cache_write": 5720,
+ "cache_read": 7947,
+ "output": 715,
+ "prompt_chars": 12162,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14388,
+ "answer": "I searched the head commit for the removed names and found no remaining references. The patterns were `dynamic-sub`, `dynamicSub`, `query-dynamic`, `dynamicParams`, `DYNAMIC_START` and `QUERY_DYNAMIC_SUB`, matched case-insensitively. That covers Java, the frontend, docs, XML and i18n properties. I did not run a build.\n\n1. The only endpoint that reached the changed code is the one the PR deletes: `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`. It no longer exists at head. The rest of `WorkflowInstanceServiceImpl` is unchanged apart from removing the method, its imports and the `relationSubWorkflowMapper` field. No other route calls the removed service method, the mapper method or the DTO.\n2. Nothing in the repository calls the removed code, so I found no calls at risk of breaking. The only thing that changes is for external API clients: a request to the deleted route will now fail instead of returning sub-workflow data. That affects clients outside this repository, so there is no file:line to cite.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none found in the repository)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git grep -n -i -E \"dynamic-sub|dynamicSub|query-dynamic|dynamicParams|DYNAMIC_START|QUERY_DYNAMIC_SUB\" | head -30"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "B",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0104771,
+ "wall_s": 12,
+ "input": 6,
+ "cache_write": 587,
+ "cache_read": 13376,
+ "output": 766,
+ "prompt_chars": 12162,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14735,
+ "answer": "I searched the whole repository at the PR head for every removed name. The names were `queryDynamicSubWorkflowInstances`, `DynamicSubWorkflowDto`, `queryAllSubWorkflowInstance`, `CMD_DYNAMIC_START_PARAMS`, `query-dynamic-sub-workflows` and `relationSubWorkflowMapper`. I found no remaining references, apart from the mapper interface and its XML namespace, which are still there.\n\nThe only changed code that a route reaches is the removed controller method. `WorkflowInstanceServiceImpl` and `RelationSubWorkflowMapper` lose only the dynamic sub-workflow method, one unused field and some imports. Nothing else in them changed.\n\nNo other code calls the removed pieces, so nothing in the repository should fail to compile or run differently. External API clients are the exception. Any client that called the removed endpoint will now get a 404.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows\n\nAT RISK\n(none inside the repository. Only external clients of the removed endpoint are affected.)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git grep -n -i -E \"dynamic-sub|dynamicSub|DynamicSubWorkflow|queryAllSubWorkflowInstance|CMD_DYNAMIC_START|relationSubWorkflowMapper\" | head -20"
+   },
+   "result_chars": 390,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

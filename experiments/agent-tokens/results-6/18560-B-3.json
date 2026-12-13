@@ -1,0 +1,71 @@
+{
+ "pr": "18560",
+ "arm": "B",
+ "rep": "3",
+ "turns": 7,
+ "cost": 0.037006700000000003,
+ "wall_s": 24,
+ "input": 14,
+ "cache_write": 4153,
+ "cache_read": 45362,
+ "output": 2206,
+ "prompt_chars": 10179,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 51735,
+ "answer": "Only one endpoint calls the changed methods. Other endpoints are affected only through the `User` serialization change, and I've left them out of the list. I read the diff and grepped for callers. I did not build or run anything.\n\n**Question 1: endpoints**\n- `GET /users/list-all` is `UsersController.listAll`. It calls `usersService.queryUserList(loginUser)`, which now returns `List<UserSimpleInfoVO>`. The service method also now requires `isAdmin` instead of `canOperatorPermissions(... USER_MANAGER)`.\n- `GET /users/list`, `GET /users/get-user-info`, `POST /users/create`, `POST /users/update`, `POST /users/register` and `POST /users/activate` return `User`. `@JsonIgnore` on `User.userPassword` changes their JSON, but the method code they call is unchanged. I excluded them because the question asks about code reached through calls.\n- `GET /users/list` goes through the separate overload `queryUserList(User, String, Integer, Integer)`, which this PR does not change.\n\n**Question 2: calls outside the changed code**\n- `queryEnabledUsers` has no other caller. The only one is `UsersServiceImpl.java:806`, so the `UserMapper.xml` change to `select id, user_name` affects nothing else.\n- `usersService.queryUserList(User)` has no other caller either. The only one is `UsersController.java:301`.\n- `dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85` calls `listAll()` (defined in `dolphinscheduler-ui/src/service/modules/users/index.ts:137`, URL at line 139). It reads only `userName` and `id`, so the slimmer response is fine. The permission change is the risk. A non-admin user who held the `USER_MANAGER` permission and could load this dropdown will now get `USER_NO_OPERATION_PERM`.\n\nENDPOINTS\nGET /users/list-all\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f906e1dd6e2e459c41d4d6a932e93a24da HEAD -- dolphinscheduler-dao | head -80; grep -rn \"queryEnabledUsers\" --include=*.java --include=*.xml . | grep -v \"/test/\""
+   },
+   "result_chars": 2563,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"queryUserList(\" --include=*.java . | grep -v \"/test/\"; grep -rnE \"(toJson\\w*|parseObject|readValue)\\(.*[uU]ser\\b\" --include=*.java . | grep -v /test/ | head -20; grep -rn \"getUserPassword\\|userPassword\" --include=*.java dolphinscheduler-ui 2>/dev/null | head -0; grep -rn \"list-all\" dolphinscheduler-ui/src | head"
+   },
+   "result_chars": 1435,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f906e1dd6e2e459c41d4d6a932e93a24da HEAD -- dolphinscheduler-ui | head -60"
+   },
+   "result_chars": 657,
+   "error": false
+  },
+  {
+   "name": "bash",
+   "input": {
+    "command": "cd . ; grep -rn \"UserListRes\\|listAll\\|queryUserList\\|list-all\" dolphinscheduler-ui/src | head -30"
+   },
+   "result_chars": 119,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"UserListRes\\|listAll\\|queryUserList\\|list-all\" dolphinscheduler-ui/src | head -30; grep -rn \"list-all\" --include=*.java --include=*.py . | head"
+   },
+   "result_chars": 1443,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 80,100p dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts; grep -rn \"listAll\" dolphinscheduler-ui/src --include=*.ts --include=*.tsx | grep -v service/"
+   },
+   "result_chars": 544,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

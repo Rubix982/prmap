@@ -1,0 +1,47 @@
+{
+ "pr": "18564",
+ "arm": "C",
+ "rep": "1",
+ "turns": 4,
+ "cost": 0.0409458,
+ "wall_s": 30,
+ "input": 10,
+ "cache_write": 9225,
+ "cache_read": 28833,
+ "output": 1498,
+ "prompt_chars": 1195,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 39566,
+ "answer": "Two endpoints reach code this PR changes. Both are in `DataSourceController`, and no other endpoint reaches the changed methods.\n\n**Endpoints**\n- `GET /datasources/unauth-datasource` calls `getUnauthorizedDatasourceList`. That calls `DataSourceService.unAuthDatasource`, implemented in `DataSourceServiceImpl`.\n- `GET /datasources/authed-datasource` calls `getAuthorizedDatasourceList`. That calls `DataSourceService.authedDatasource`, implemented in `DataSourceServiceImpl`.\n\n**What changed**\n- Both service methods now return `List<DataSourceSimpleInfoVO>`, which holds only `id` and `name`, instead of `List<DataSource>`.\n- Both now throw `ServiceException(USER_NO_OPERATION_PERM)` when the caller is not an admin.\n- `unAuthDatasource` used to return the caller's own data sources to a non-admin. It no longer does.\n- `DataSourceMapper.xml` now selects only `id, name` for `queryAuthedDatasource` and `queryDatasourceExceptUserId`.\n\n**Calls outside the changed code**\n- I found no callers of the two service methods other than the controller, which is inside the PR. The other callers are in `DataSourceServiceTest`, which the PR updates.\n- The two mapper queries have no other non-test callers. Their only users are `DataSourceDaoImpl`, then `DataSourceServiceImpl`. Those are `DataSourceServiceImpl.java:323` and `:329` in `unAuthDatasource`, and `:346` in `authedDatasource`.\n- `unAuthDatasource` at `DataSourceServiceImpl.java:329` calls `queryAuthedDatasource` and does `datasourceSet.removeAll(...)`. Both lists now hold partially populated `DataSource` objects (`id` and `name` only). Matching depends on `DataSource`'s `equals`/`hashCode`. I did not check how `DataSource` defines them. If they use all fields, the old query would have returned full rows and so matched. The new query returns `id` and `name` for both lists, so it should still match.\n- External API clients are affected by the changed response shape and the new permission error. That is outside the repository, so I have no file:line for it.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:323\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:346",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a247ec5f940afee5fb4eb73004872231d67bc794..HEAD"
+   },
+   "result_chars": 14121,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId\" --include=*.java --include=*.xml . | grep -v /test/; sed -n 60,85p dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml"
+   },
+   "result_chars": 3469,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 316,350p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java"
+   },
+   "result_chars": 1543,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

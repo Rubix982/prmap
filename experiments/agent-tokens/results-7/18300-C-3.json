@@ -1,0 +1,31 @@
+{
+ "pr": "18300",
+ "arm": "C",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0037965000000000004,
+ "wall_s": 19,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 11945,
+ "output": 259,
+ "prompt_chars": 1179,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 12210,
+ "answer": "Callers outside the PR: only the controllers call the changed methods. I didn't search for other callers of the service interface.\n\nENDPOINTS\nPOST /access-tokens\nPUT /access-tokens/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:91\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AccessTokenController.java:210",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "e973efad927d38d1a3b7f10a65bb97d39a3474e1..HEAD"
+   },
+   "result_chars": 7040,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

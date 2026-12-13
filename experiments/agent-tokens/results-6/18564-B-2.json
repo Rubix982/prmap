@@ -1,0 +1,55 @@
+{
+ "pr": "18564",
+ "arm": "B",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.0325166,
+ "wall_s": 17,
+ "input": 10,
+ "cache_write": 4974,
+ "cache_read": 38016,
+ "output": 1626,
+ "prompt_chars": 15219,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 44626,
+ "answer": "Both endpoints are changed, and nothing else in the repo breaks at compile time. The only callers of `DataSourceService.authedDatasource` and `unAuthDatasource` are the two controller methods, at `DataSourceController.java:302` and `:322`. I also checked the `DataSourceMapper.xml` change, which prmap didn't read. Only `DataSourceServiceImpl` and the mapper and DAO classes call the two mapper queries. The one other consumer is the UI.\n\n**Endpoints**\n- `GET /datasources/unauth-datasource` now returns a list of id and name summaries. A non-admin caller gets a `USER_NO_OPERATION_PERM` error.\n- `GET /datasources/authed-datasource` has the same two changes.\n\n**Things that behave differently**\n- **UI consumer:** `dolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125-126` calls both endpoints. It reads only `id` and `name`, so the slimmer payload is fine.\n- **Non-admin behavior:** `unAuthDatasource` used to give non-admins their own data sources. Both methods now throw `ServiceException` for non-admins, so any non-admin caller of either endpoint changes behavior.\n- **Set subtraction in `unAuthDatasource`:** `DataSourceServiceImpl.java:323-336` subtracts the authorized set from the full set using `DataSource.equals`/`hashCode`. Those use only `id` and `name` (`DataSource.java:63-85`), which are the two columns the queries still return, so the result is unchanged.\n- **Mapper queries:** `DataSourceMapper.xml:70-77` (`queryAuthedDatasource` and `queryDatasourceExceptUserId`) now return only `id` and `name`. Every other field on the returned `DataSource` objects is empty. The remaining callers are the service methods above, which only build the VO from those two fields.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:126\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:323\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff a247ec5f HEAD -- '*.xml'; grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|authedDatasource\\(|unAuthDatasource\\(\" --include=*.java --include=*.ts --include=*.js . | grep -v /test/"
+   },
+   "result_chars": 4892,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 315,340p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java; sed -n 110,175p dolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts; grep -rn \"queryAuthedDatasource\\|queryDatasourceExceptUserId\" --include=*.java . | grep /test/ | grep -v \"DataSourceMapperTest\\|DataSourceServiceTest\""
+   },
+   "result_chars": 2921,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"DataSourceDao\\b\" --include=*.java -l . | head -20"
+   },
+   "result_chars": 863,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"equals\\|hashCode\\|@EqualsAndHashCode\\|@Data\" -A8 dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/DataSource.java | head -40"
+   },
+   "result_chars": 766,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

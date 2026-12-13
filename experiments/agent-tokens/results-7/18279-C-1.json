@@ -1,0 +1,31 @@
+{
+ "pr": "18279",
+ "arm": "C",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.0254516,
+ "wall_s": 24,
+ "input": 6,
+ "cache_write": 6178,
+ "cache_read": 7146,
+ "output": 928,
+ "prompt_chars": 1188,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14258,
+ "answer": "Four endpoints reach the changed code. The `getById` change only swaps a fully qualified constant for a static import, so it does not change behaviour. I relied on prmap's caller lists and did not grep the repository separately. Of the changed methods, prmap found callers outside the PR only for `getById`.\n\n- **`GET /alert-plugin-instances`:** `listPaging` now calls the new `checkAlertPluginInstanceViewPermission`.\n- **`GET /alert-plugin-instances/list`:** the controller now passes `loginUser` to `queryAll`, which now runs the permission check.\n- **`GET /alert-plugin-instances/verify-name`:** the controller now passes `loginUser` to `checkExistPluginInstanceName`, which now runs the permission check.\n- **`GET /alert-plugin-instances/{id}`:** it reaches `getById`, which is the cosmetic change above.\n\nThe new check throws `ServiceException(USER_NO_OPERATION_PERM)` for a user who lacks the `ALARM_INSTANCE_MANAGE` permission on alert plugin instances. The first three endpoints therefore now return a permission error for such users where they didn't before.\n\nNothing outside the PR's changed code calls `queryAll`, `checkExistPluginInstanceName` or `listPaging`. The signature changes to `queryAll` and `checkExistPluginInstanceName` don't break any caller.\n\nENDPOINTS\nGET /alert-plugin-instances\nGET /alert-plugin-instances/list\nGET /alert-plugin-instances/verify-name\nGET /alert-plugin-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:247 (calls `listPaging`, which now throws `ServiceException` without the permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:193 (calls `queryAll`, which now needs the permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:213 (calls `checkExistPluginInstanceName`, which now needs the permission)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "cd8abbaa626d1b7da229fc6883cbb80b687428d6..HEAD"
+   },
+   "result_chars": 12196,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

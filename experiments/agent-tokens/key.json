@@ -1,5 +1,5 @@
 {
- "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one. Fourth run: prmap's 14 endpoints, each checked against its annotation and every chain step against the code, plus the two routes the removal PRs take away (18584: GET /cluster/query-by-code; 18569: PUT .../task-definition/{code}/with-upstream), read from the controllers at the base commit. Every answer named exactly these. Fifth run (2026-12-13, with arm C, prmap as MCP tools): prmap's endpoints, each chain of sure links, plus the route #18557 removes, and three kinds the answers added, each checked at the PR's head. 18561: POST .../executors/batch-start-workflow-instance, whose handler calls the controller's own start-workflow-instance handler (ExecutorController.java:275), which calls the changed ExecutorServiceImpl.triggerWorkflowDefinition; prmap's trace stopped at the first route and missed it. 18560: the rule, fixed before the answers were read, is that an endpoint counts if a request to it runs code the PR changed, changed SQL and changed serialisation annotations included. The PR adds @JsonIgnore to User.userPassword, so the eight endpoints whose responses carry User objects (users/create, update, register, activate, get-user-info, list, list-paging, and projects/authed-user, each read from its controller and service) count; the narrowed SQL (queryEnabledUsers) is reached only from users/list-all, prmap's one endpoint. 18564: one answer named the two routes without the controller's class path (GET /authed-datasource for GET /datasources/authed-datasource); the grader counts exact paths, so they count as wrong.",
+ "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one. Fourth run: prmap's 14 endpoints, each checked against its annotation and every chain step against the code, plus the two routes the removal PRs take away (18584: GET /cluster/query-by-code; 18569: PUT .../task-definition/{code}/with-upstream), read from the controllers at the base commit. Every answer named exactly these. Fifth run (2026-12-13, with arm C, prmap as MCP tools): prmap's endpoints, each chain of sure links, plus the route #18557 removes, and three kinds the answers added, each checked at the PR's head. 18561: POST .../executors/batch-start-workflow-instance, whose handler calls the controller's own start-workflow-instance handler (ExecutorController.java:275), which calls the changed ExecutorServiceImpl.triggerWorkflowDefinition; prmap's trace stopped at the first route and missed it. 18560: the rule, fixed before the answers were read, is that an endpoint counts if a request to it runs code the PR changed, changed SQL and changed serialisation annotations included. The PR adds @JsonIgnore to User.userPassword, so the eight endpoints whose responses carry User objects (users/create, update, register, activate, get-user-info, list, list-paging, and projects/authed-user, each read from its controller and service) count; the narrowed SQL (queryEnabledUsers) is reached only from users/list-all, prmap's one endpoint. 18564: one answer named the two routes without the controller's class path (GET /authed-datasource for GET /datasources/authed-datasource); the grader counts exact paths, so they count as wrong. Seventh run (2026-12-13, fresh PRs, all three arms, the fifth run's rule): no answer named an endpoint outside prmap's list, so the key is prmap's endpoints, each checked at the PR's head, less one. 18284: POST .../workflow-definition/batch-copy is counted wrong. prmap's chain runs batchCopyWorkflowDefinition -> doBatchOperateWorkflowDefinition -> updateDagDefine, but the copy request passes isCopy=true (WorkflowDefinitionServiceImpl.java:1269) and that branch calls createDagDefine, which the PR does not change; updateDagDefine is called only in the move branch (line 1415). A static call graph does not see which branch a flag selects; all three plain-agent answers said so. 18279: GET /alert-plugin-instances/{id} counts: getById's permission check is a changed line (reformatted to a static import, same meaning) that every request runs. 18316 removes both routes it lists, read from UsersController at the base. The grader now reads every route on an ENDPOINTS line, not only the first; of all graded answers this changes one (18316-C-2, which named both removed routes in one sentence).",
  "18845": [
   "DELETE /projects/{projectCode}/workflow-definition/{code}",
   "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
@@ -138,5 +138,35 @@
  ],
  "18557": [
   "GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows"
+ ],
+ "18368": [
+  "GET /projects/audit/audit-log-list"
+ ],
+ "18316": [
+  "GET /users/unauth-user",
+  "GET /users/authed-user"
+ ],
+ "18300": [
+  "POST /access-tokens",
+  "PUT /access-tokens/{id}"
+ ],
+ "18284": [
+  "GET /projects/{projectCode}/lineages/list",
+  "PUT /projects/{projectCode}/workflow-definition/{code}",
+  "POST /projects/{projectCode}/workflow-definition/batch-move",
+  "GET /projects/{projectCode}/lineages/query-by-name",
+  "GET /projects/{projectCode}/workflow-definition/query-task-definition-list",
+  "GET /projects/{projectCode}/lineages/{workFlowCode}",
+  "GET /projects/{projectCode}/lineages/query-dependent-tasks",
+  "GET /projects/{projectCode}/workflow-definition/query-workflow-definition-list",
+  "DELETE /projects/{projectCode}/workflow-definition/{code}",
+  "POST /projects/{projectCode}/lineages/tasks/verify-delete",
+  "POST /projects/{projectCode}/workflow-definition/batch-delete"
+ ],
+ "18279": [
+  "GET /alert-plugin-instances/list",
+  "GET /alert-plugin-instances/verify-name",
+  "GET /alert-plugin-instances",
+  "GET /alert-plugin-instances/{id}"
  ]
 }

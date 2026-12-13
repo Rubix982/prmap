@@ -1,0 +1,39 @@
+{
+ "pr": "18279",
+ "arm": "C",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.025745300000000002,
+ "wall_s": 25,
+ "input": 8,
+ "cache_write": 6600,
+ "cache_read": 17993,
+ "output": 743,
+ "prompt_chars": 1188,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 25344,
+ "answer": "Only the controller calls these service methods outside the tests. The grep found no other non-test callers.\n\n`getById` was only reformatted. It uses a static import now, and the permission check is the same. The \"now raises\" note in the map is a false alarm.\n\nENDPOINTS\nGET /alert-plugin-instances\nGET /alert-plugin-instances/list\nGET /alert-plugin-instances/verify-name\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:247 (`listPaging` now throws `ServiceException` USER_NO_OPERATION_PERM for users without ALARM_INSTANCE_MANAGE permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:193 (`queryAll(loginUser)`: the signature changed and it now throws USER_NO_OPERATION_PERM; `GET /list` is no longer open to users without the permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:213 (`checkExistPluginInstanceName(loginUser, name)`: the signature changed and it now throws USER_NO_OPERATION_PERM)\n\nI did not list the `getById` caller at AlertPluginInstanceController.java:178, because that change is cosmetic.",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "cd8abbaa626d1b7da229fc6883cbb80b687428d6..HEAD"
+   },
+   "result_chars": 12196,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"alertPluginInstanceService\\.|AlertPluginInstanceService\\b\" --include=*.java . | grep -v \"/test/\" | grep -v \"AlertPluginInstanceController.java\""
+   },
+   "result_chars": 576,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

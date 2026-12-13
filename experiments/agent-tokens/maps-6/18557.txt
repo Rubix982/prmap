@@ -1,0 +1,170 @@
+PR apache/dolphinscheduler#18557: [Improvement-18556][API] Remove obsolete dynamic sub-workflow API
+base d661eeae7a, head e030a608bf
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,130 files at the head commit (2,539 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+Each caller list is every call to that method prmap found in those files, through interfaces and base classes included; calls by reflection or through a stored function value are not seen.
+
+REMOVED WorkflowInstanceController.queryDynamicSubWorkflowInstances  queryDynamicSubWorkflowInstances(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("taskId") Integer taskId): Result<List<DynamicSubWorkflowDto>>  WorkflowInstanceController.java:323-335
+  was an entry point, gone with it: GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows  (@RequestMapping("/projects/{projectCode}/workflow-instances") @GetMapping(value = "/query-dynamic-sub-workflows"))
+  no file at the head mentions queryDynamicSubWorkflowInstances (searched with git grep, every file)
+  no file at the head mentions query-dynamic-sub-workflows (searched with git grep, every file)
+    @@ 323
+    - @Operation(summary = "queryDynamicSubWorkflowInstances", description = "QUERY_DYNAMIC_SUB_WORKFLOW_INSTANCE_BY_TASK_CODE_NOTES")
+    - @Parameters({
+    -         @Parameter(name = "taskId", description = "taskInstanceId", required = true, schema = @Schema(implementation = int.class, example = "100"))
+    - })
+    - @GetMapping(value = "/query-dynamic-sub-workflows")
+    - @ResponseStatus(HttpStatus.OK)
+    - @ApiException(Status.QUERY_SUB_WORKFLOW_INSTANCE_DETAIL_INFO_BY_TASK_ID_ERROR)
+    - public Result<List<DynamicSubWorkflowDto>> queryDynamicSubWorkflowInstances(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    -                                                                             @RequestParam("taskId") Integer taskId) {
+    -     List<DynamicSubWorkflowDto> dynamicSubWorkflowDtos =
+    -             workflowInstanceService.queryDynamicSubWorkflowInstances(loginUser, taskId);
+    -     return new Result(Status.SUCCESS.getCode(), Status.SUCCESS.getMsg(), dynamicSubWorkflowDtos);
+    - }
+
+REMOVED WorkflowInstanceService.queryDynamicSubWorkflowInstances  queryDynamicSubWorkflowInstances(User loginUser, Integer taskId): List<DynamicSubWorkflowDto>  WorkflowInstanceService.java:110-111
+    @@ 110
+    - List<DynamicSubWorkflowDto> queryDynamicSubWorkflowInstances(User loginUser,
+    -                                                              Integer taskId);
+
+REMOVED WorkflowInstanceServiceImpl.queryDynamicSubWorkflowInstances  queryDynamicSubWorkflowInstances(User loginUser, Integer taskId): List<DynamicSubWorkflowDto>  WorkflowInstanceServiceImpl.java:339-388
+    @@ 339
+    - @Override
+    - public List<DynamicSubWorkflowDto> queryDynamicSubWorkflowInstances(User loginUser, Integer taskId) {
+    -     TaskInstance taskInstance = taskInstanceDao.queryById(taskId);
+    -     if (taskInstance == null) {
+    -         throw new ServiceException(Status.TASK_INSTANCE_NOT_EXISTS, taskId);
+    -     }
+    -
+    -     TaskDefinition taskDefinition = taskDefinitionDao.queryByCode(taskInstance.getTaskCode());
+    -     if (taskDefinition == null) {
+    -         throw new ServiceException(Status.TASK_INSTANCE_NOT_EXISTS, taskId);
+    -     }
+    -
+    -     List<RelationSubWorkflow> relationSubWorkflows = relationSubWorkflowMapper
+    -             .queryAllSubWorkflowInstance((long) taskInstance.getWorkflowInstanceId(),
+    -                     taskInstance.getTaskCode());
+    -     List<Long> allSubWorkflowInstanceId = relationSubWorkflows.stream()
+    -             .map(RelationSubWorkflow::getSubWorkflowInstanceId).collect(Collectors.toList());
+    -     List<WorkflowInstance> allSubWorkflows = workflowInstanceDao.queryByIds(allSubWorkflowInstanceId);
+    -
+    -     if (allSubWorkflows == null || allSubWorkflows.isEmpty()) {
+    -         throw new ServiceException(Status.SUB_WORKFLOW_INSTANCE_NOT_EXIST, taskId);
+    -     }
+    -     Long subWorkflowCode = allSubWorkflows.get(0).getWorkflowDefinitionCode();
+    -     int subWorkflowVersion = allSubWorkflows.get(0).getWorkflowDefinitionVersion();
+    -     WorkflowDefinition subWorkflowDefinition =
+    -             processService.findWorkflowDefinition(subWorkflowCode, subWorkflowVersion);
+    -     if (subWorkflowDefinition == null) {
+    -         throw new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, subWorkflowCode);
+    -     }
+    -
+    -     allSubWorkflows.sort(Comparator.comparing(WorkflowInstance::getId));
+    -
+    -     List<DynamicSubWorkflowDto> allDynamicSubWorkflowDtos = new ArrayList<>();
+    -     int index = 1;
+    -     for (WorkflowInstance workflowInstance : allSubWorkflows) {
+    -         DynamicSubWorkflowDto dynamicSubWorkflowDto = new DynamicSubWorkflowDto();
+    -         dynamicSubWorkflowDto.setWorkflowInstanceId(workflowInstance.getId());
+    -         dynamicSubWorkflowDto.setIndex(index);
+    -         dynamicSubWorkflowDto.setState(workflowInstance.getState());
+    -         dynamicSubWorkflowDto.setName(subWorkflowDefinition.getName());
+    … 10 more changed lines
+
+REMOVED RelationSubWorkflowMapper.queryAllSubWorkflowInstance  queryAllSubWorkflowInstance(@Param("parentWorkflowInstanceId") Long parentWorkflowInstanceId, @Param("parentTaskCode") Long parentTaskCode): List<RelationSubWorkflow>  RelationSubWorkflowMapper.java:32-33
+  no file at the head mentions queryAllSubWorkflowInstance (searched with git grep, every file)
+    @@ 32
+    - List<RelationSubWorkflow> queryAllSubWorkflowInstance(@Param("parentWorkflowInstanceId") Long parentWorkflowInstanceId,
+    -                                                       @Param("parentTaskCode") Long parentTaskCode);
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java (changed)
+  @@ -24 +24
+  -import org.apache.dolphinscheduler.api.dto.DynamicSubWorkflowDto;
+  @@ -317 +316
+  -     * query dynamic sub workflow instance detail info by task id
+  -     *
+  -     * @param loginUser login user
+  -     * @param taskId task id
+  -     * @return sub workflow instance detail
+  -     */
+  -    /**
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/dto/DynamicSubWorkflowDto.java (removed file)
+  @@ -1 +1
+  -/*
+  - * Licensed to the Apache Software Foundation (ASF) under one or more
+  - * contributor license agreements.  See the NOTICE file distributed with
+  - * this work for additional information regarding copyright ownership.
+  - * The ASF licenses this file to You under the Apache License, Version 2.0
+  - * (the "License"); you may not use this file except in compliance with
+  - * the License.  You may obtain a copy of the License at
+  - *
+  - *    http://www.apache.org/licenses/LICENSE-2.0
+  - *
+  - * Unless required by applicable law or agreed to in writing, software
+  - * distributed under the License is distributed on an "AS IS" BASIS,
+  - * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  - * See the License for the specific language governing permissions and
+  - * limitations under the License.
+  - */
+  -package org.apache.dolphinscheduler.api.dto;
+  -import org.apache.dolphinscheduler.common.enums.WorkflowExecutionStatus;
+  -import java.util.Map;
+  -import lombok.Data;
+  -import lombok.NoArgsConstructor;
+  -@Data
+  -@NoArgsConstructor
+  -public class DynamicSubWorkflowDto {
+  -    private long workflowInstanceId;
+  -    private String name;
+  -    private long index;
+  -    private Map<String, String> parameters;
+  -    private WorkflowExecutionStatus state;
+  -}
+  no file at the head mentions DynamicSubWorkflowDto (searched with git grep, every file)
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/WorkflowInstanceService.java (changed)
+  @@ -20 +20
+  -import org.apache.dolphinscheduler.api.dto.DynamicSubWorkflowDto;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java (changed)
+  @@ -30 +30
+  -import org.apache.dolphinscheduler.api.dto.DynamicSubWorkflowDto;
+  @@ -44 +43
+  -import org.apache.dolphinscheduler.common.constants.CommandKeyConstants;
+  @@ -57 +55
+  -import org.apache.dolphinscheduler.dao.entity.RelationSubWorkflow;
+  @@ -67 +64
+  -import org.apache.dolphinscheduler.dao.mapper.RelationSubWorkflowMapper;
+  @@ -91 +87
+  -import java.util.Comparator;
+  @@ -159 +154
+  -    @Autowired
+  -    private RelationSubWorkflowMapper relationSubWorkflowMapper;
+  @@ -337 +329
+  -    }
+dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/constants/CommandKeyConstants.java (changed)
+  @@ -34 +34
+  -    public static final String CMD_DYNAMIC_START_PARAMS = "dynamicParams";
+  no file at the head mentions CMD_DYNAMIC_START_PARAMS (searched with git grep, every file)
+dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/RelationSubWorkflowMapper.xml (changed, not read by prmap)
+  @@ -31 +31
+  -    <select id="queryAllSubWorkflowInstance" resultType="org.apache.dolphinscheduler.dao.entity.RelationSubWorkflow">
+  -        select
+  -        id, parent_workflow_instance_id, parent_task_code, sub_workflow_instance_id
+  -        FROM t_ds_relation_sub_workflow
+  -        WHERE parent_workflow_instance_id = #{parentWorkflowInstanceId}
+  -            AND parent_task_code = #{parentTaskCode}
+  -    </select>
+
+Files changed but not mapped: docs/docs/en/guide/upgrade/incompatible.md, docs/docs/zh/guide/upgrade/incompatible.md, dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/dto/DynamicSubWorkflowDto.java, dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/constants/CommandKeyConstants.java, dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/RelationSubWorkflowMapper.xml
+
+Files named above, by folder:
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/: WorkflowInstanceController.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/: WorkflowInstanceService.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/: WorkflowInstanceServiceImpl.java
+  dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/mapper/: RelationSubWorkflowMapper.java

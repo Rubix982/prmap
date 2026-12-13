@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "C",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.0054418,
+ "wall_s": 22,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 12698,
+ "output": 416,
+ "prompt_chars": 1194,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 13120,
+ "answer": "Nothing in the repo still references the removed code, so no existing callers are at risk. The only exposure is external: clients of the removed endpoint (for example the UI or API clients).\n\nI checked this with a `git grep` that prmap ran at the PR head. It found no mention of `queryDynamicSubWorkflowInstances`, `query-dynamic-sub-workflows`, `queryAllSubWorkflowInstance`, `DynamicSubWorkflowDto` or `CMD_DYNAMIC_START_PARAMS`. I did not read the code myself beyond prmap's map.\n\nThe endpoint listed below is removed, not changed. The PR deletes it, so it no longer exists at the head. Nothing else routes into the changed code.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none \u2014 no remaining callers in the repository; external clients of the removed endpoint would now get a 404)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "d661eeae7a2322579f7c010355e117490f7aa146..HEAD"
+   },
+   "result_chars": 11066,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

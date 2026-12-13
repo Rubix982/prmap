@@ -1,0 +1,39 @@
+{
+ "pr": "18560",
+ "arm": "C",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.031486799999999995,
+ "wall_s": 30,
+ "input": 8,
+ "cache_write": 5409,
+ "cache_read": 16383,
+ "output": 1631,
+ "prompt_chars": 1191,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 23431,
+ "answer": "The only endpoint that reaches changed code through a call is GET /users/list-all. The `User` change affects six more endpoints through serialization. I ran no searches for other JSON serialization or deserialization of `User`, so that part of AT RISK may be incomplete.\n\n**Endpoints**\n- GET /users/list-all calls `UsersController.listAll`, which calls `UsersService.queryUserList` and then `UsersServiceImpl.queryUserList`. All three are changed.\n- The PR adds `@JsonIgnore` to `User.userPassword`. Six routes that return `User` in their declared return type may now send a different body: `GET /users/get-user-info`, `GET /users/list`, `POST /users/create`, `POST /users/update`, `POST /users/register` and `POST /users/activate`.\n- None of those six calls changed methods. They are listed only because of the `User` serialization change.\n\n**Calls that may break or change**\n- `UsersController.java:301`: `listAll` now returns `List<UserSimpleInfoVO>`, which has only `id` and `userName`. API clients and the UI will no longer get the other `User` fields. The PR edits `ui/src/service/modules/users/types.ts` to match, but I did not check the UI components that call this endpoint.\n- `UsersController.java:301`: `queryUserList` now allows only admins (`isAdmin`). It used to run `canOperatorPermissions` with `USER_MANAGER`, so non-admin users with that permission now get `USER_NO_OPERATION_PERM`.\n- `UsersServiceTest.java`: `testQueryUserList` calls the changed method, and the PR updates it.\n- `UserMapper.xml:132` (`queryEnabledUsers`) now selects only `id` and `user_name`. Its only caller is `UsersServiceImpl.java:806`, which maps the result to the VO, so no other caller is affected.\n- `UsersController.java:280`, `:289`, `:75`, `:123`, `:316` and `:341`: these return `User` and now omit `userPassword` from the JSON.\n- Any other code that serializes or deserializes `User` through Jackson is also affected, because `@JsonIgnore` on `userPassword` applies in both directions.\n\nENDPOINTS\nGET /users/list-all\nGET /users/get-user-info\nGET /users/list\nPOST /users/create\nPOST /users/update\nPOST /users/register\nPOST /users/activate\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:301\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:289\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:75\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:123\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:316\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:341\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:806\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java (testQueryUserList)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "ffeba8f906e1dd6e2e459c41d4d6a932e93a24da..HEAD"
+   },
+   "result_chars": 9089,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"queryEnabledUsers\" --include=*.java --include=*.xml . | grep -v /test/; git diff ffeba8f HEAD -- dolphinscheduler-dao/src/main/java | grep -B3 -A5 JsonIgnore"
+   },
+   "result_chars": 1313,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

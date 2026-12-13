@@ -1,0 +1,39 @@
+{
+ "pr": "18566",
+ "arm": "C",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0760238,
+ "wall_s": 36,
+ "input": 8,
+ "cache_write": 18473,
+ "cache_read": 21053,
+ "output": 2772,
+ "prompt_chars": 1193,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 42306,
+ "answer": "Python gateway only calls through the service; the REST endpoints are covered by the map.\n\nI checked the endpoints against the prmap output and a grep of the callers in `dolphinscheduler-api/src/main`. I did not run any code or tests.\n\nEach of these now throws `RESOURCE_NOT_EXIST_OR_NO_PERMISSION` when a task references a datasource the user can't use.\n\n**1. Endpoints that reach changed code**\n- `GET /projects/{projectCode}/task-definition/{code}/versions/{version}` reaches `switchVersion`.\n- `GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}` reaches `switchWorkflowDefinitionVersion`.\n- `POST /projects/{projectCode}/task-definition/{code}/release` reaches `releaseTaskDefinition`, but only for the ONLINE state.\n- `POST /projects/{projectCode}/workflow-definition` reaches `createDagDefine`.\n- `POST /projects/{projectCode}/workflow-definition/batch-copy` and `batch-move` reach `createDagDefine` and `updateDagDefine` through `doBatchOperateWorkflowDefinition`.\n- `POST /projects/{projectCode}/workflow-definition/{code}/release` reaches `onlineWorkflowDefinition`, then `checkWorkflowDefinitionIsValidated`.\n- `PUT /projects/{projectCode}/task-definition/{code}/with-upstream` reaches `updateTask`.\n- `PUT /projects/{projectCode}/workflow-definition/{code}` reaches `updateDagDefine`. When the request also asks for the workflow to go online, it reaches `onlineWorkflowDefinition` too.\n- `PUT /projects/{projectCode}/workflow-instances/{id}` reaches `updateWorkflowInstance`.\n\n**2. Calls outside the PR's changed code that may break or behave differently**\n- **Python gateway:** `PythonGateway` is not an HTTP controller, but it calls the changed service methods. The calls to `createWorkflowDefinition` (line 266) and `updateWorkflowDefinition` (line 261) can now throw if a task references a datasource the user can't use. The calls to `onlineWorkflowDefinition` (lines 280, 333, 348, 365, 531) can now throw for the same reason.\n- **Controllers:** the controller calls listed below can now throw the same exception. The signatures are unchanged, so nothing fails to compile.\n- **Moved check in `updateTask`:** the null-JSON and task-parameter checks now run earlier, before the timeout-flag block, which still returns `null`. The error a caller gets can differ for input that fails more than one check.\n- **Moved check in `switchWorkflowDefinitionVersion`:** `processService.switchVersion` now runs after the permission check. A rejected user no longer gets a partial version switch.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:128\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:249\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:312\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:93\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:149\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:245\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1271\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1297\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1418\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1427\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java:343",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "29a04ecef280b0177b3fabeabb2f0e16679d5422..HEAD"
+   },
+   "result_chars": 26834,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"\\.(createWorkflowDefinition|updateWorkflowDefinition|updateTaskWithUpstream|updateTask|switchVersion|releaseTaskDefinition|onlineWorkflowDefinition|createDagDefine|updateDagDefine)\\(\" --include=*.java dolphinscheduler-api/src/main dolphinscheduler-python | grep -v \"^.*Test\""
+   },
+   "result_chars": 3208,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

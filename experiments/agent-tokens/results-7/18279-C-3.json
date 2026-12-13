@@ -1,0 +1,31 @@
+{
+ "pr": "18279",
+ "arm": "C",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0104056,
+ "wall_s": 23,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 14236,
+ "output": 897,
+ "prompt_chars": 1188,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 15139,
+ "answer": "Only `AlertPluginInstanceController` calls the changed service methods (`queryAll`, `checkExistPluginInstanceName`, `listPaging`). All four endpoints are in that controller. I took this from prmap's caller lists and did not open the source files myself.\n\n- **`getById` is a refactor.** It is listed as \"now raises\", but the permission check and exception are the same as before. The PR only replaced `ApiFuncIdentificationConstant.ALARM_INSTANCE_MANAGE` with a static import, so `GET /alert-plugin-instances/{id}` behaves the same.\n- **What does change for callers.**\n  - `listPaging`, `queryAll` and `checkExistPluginInstanceName` now call the new `checkAlertPluginInstanceViewPermission`.\n  - That check throws `ServiceException(USER_NO_OPERATION_PERM)` when the user lacks `ALARM_INSTANCE_MANAGE` permission.\n  - Callers that used to succeed without it will now get the exception.\n- **Signature changes.** `queryAll` and `checkExistPluginInstanceName` each gained a `User loginUser` parameter. prmap reports no broken calls in main code. The only other callers are tests, which the PR updated.\n\nENDPOINTS\nGET /alert-plugin-instances\nGET /alert-plugin-instances/list\nGET /alert-plugin-instances/verify-name\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:247 (`listPaging` now throws `ServiceException` when the user lacks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:193 (`queryAll(loginUser)` now throws `ServiceException` when the user lacks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/AlertPluginInstanceController.java:213 (`checkExistPluginInstanceName(loginUser, \u2026)` now throws `ServiceException` when the user lacks permission)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "cd8abbaa626d1b7da229fc6883cbb80b687428d6..HEAD"
+   },
+   "result_chars": 12196,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

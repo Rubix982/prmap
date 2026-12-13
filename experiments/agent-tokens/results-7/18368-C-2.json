@@ -1,0 +1,31 @@
+{
+ "pr": "18368",
+ "arm": "C",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.0080661,
+ "wall_s": 24,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 11041,
+ "output": 695,
+ "prompt_chars": 1209,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 11742,
+ "answer": "I loaded the PR map but did no checking beyond it. I didn't open the source or the tests myself. The map found no callers outside the PR, other than the tests.\n\nOnly one endpoint reaches the changed code. `AuditLogController.queryAuditLogListPaging` is itself changed, and it calls the changed `AuditService.queryLogListPaging`. That call goes to `AuditServiceImpl.queryLogListPaging`, which calls the changed `AuditLogMapper.queryAuditLog`.\n\nThe behaviour change is that non-admin users now only see audit logs with their own `user_id`. Admin users see everything, as before.\n\nThe only non-PR callers of the changed methods are the tests. `AuditServiceTest.java` calls `AuditServiceImpl.queryLogListPaging` and `AuditLogMapper.queryAuditLog`. `AuditLogMapperTest.java` also calls `AuditLogMapper.queryAuditLog`. The PR already updates both test files. I did not read them to confirm every call matches the new signatures.\n\nI did not search the repository for mapper XML or reflection-based callers. prmap does not read XML. It lists the `AuditLogMapper.xml` edit as an unmapped change.\n\nENDPOINTS\nGET /projects/audit/audit-log-list\n\nAT RISK\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AuditServiceTest.java (calls the changed service and mapper methods; the line numbers are not in the map, and the PR already edits this file)\ndolphinscheduler-dao/src/test/java/org/apache/dolphinscheduler/dao/mapper/AuditLogMapperTest.java (calls `AuditLogMapper.queryAuditLog`; the line number is not in the map, and the PR already edits this file)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "8592557809d2d041d9d727371c090aef82e4dcae..HEAD"
+   },
+   "result_chars": 7850,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

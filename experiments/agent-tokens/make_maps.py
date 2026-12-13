@@ -1,7 +1,7 @@
 """Map the experiment's five PRs with this checkout of prmap: the text each agent in arm B was given goes to
 maps/<pr>.txt; the full analysis goes to the scratch folder given (it carries whole files, so it stays out of git).
 
-    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR [PR ...]]   # MAPS_DIR: maps, maps-2, maps-3
+    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR [PR ...]]   # MAPS_DIR: maps, maps-2, ... maps-7
 """
 import contextlib, io, json, subprocess, sys, time
 from pathlib import Path
@@ -22,6 +22,9 @@ FRESH = [18729, 18676, 18658, 18664, 18653]
 FRESH_4 = [18602, 18597, 18584, 18590, 18569]
 # The fifth run's, for the arm that gets prmap as MCP tools instead of text: the next five by the rule (2026-12-13).
 FRESH_5 = [18566, 18564, 18561, 18560, 18557]
+# The seventh run's, after the text was shortened again (commit d879412): the next five by the rule (2026-12-13).
+# The sixth run maps FRESH_5 again with that text.
+FRESH_7 = [18368, 18316, 18300, 18284, 18279]
 
 if __name__ == "__main__":
     scratch = Path(sys.argv[1])

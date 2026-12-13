@@ -1,0 +1,47 @@
+{
+ "pr": "18564",
+ "arm": "C",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0228868,
+ "wall_s": 29,
+ "input": 10,
+ "cache_write": 2366,
+ "cache_read": 35618,
+ "output": 1339,
+ "prompt_chars": 1195,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 39333,
+ "answer": "Two GET endpoints reach the changed code. Nothing outside the PR's changed code calls the changed Java methods, so only the UI and the two mapper queries are at risk. I confirmed this with prmap and a grep of the repository.\n\n**1. Endpoints**\n- `GET /datasources/unauth-datasource` runs `DataSourceController.getUnauthorizedDatasourceList`, which calls `DataSourceService.unAuthDatasource` (the `DataSourceServiceImpl` version).\n- `GET /datasources/authed-datasource` runs `DataSourceController.getAuthorizedDatasourceList`, which calls `DataSourceService.authedDatasource` (the `DataSourceServiceImpl` version).\n\n**2. Calls that may break or behave differently**\n- **Response shape:** both endpoints now return `DataSourceSimpleInfoVO` items, which carry only `id` and `name`. Before, they returned full `DataSource` objects, so any client reading `type`, `note`, `userId` or `connectionParams` from these responses will break. The UI calls them at `dolphinscheduler-ui/src/service/modules/data-source/index.ts:50` (authed) and `:85` (unauth).\n- **Permissions:** both service methods now throw `ServiceException(USER_NO_OPERATION_PERM)` for any non-admin. Before, a non-admin calling `unAuthDatasource` got their own datasources. A non-admin calling `authedDatasource` was never blocked. The UI calls above can now fail for non-admin users.\n- **Mapper SQL:** the PR narrows `queryAuthedDatasource` and `queryDatasourceExceptUserId` in `DataSourceMapper.xml` to select only `id` and `name`. Their only callers outside the PR are in `DataSourceServiceImpl.java` at lines 323, 329 and 346, and all three are inside the changed methods. Line 329 sits in the `unAuthDatasource` filtering loop, so I would check that it only needs `id`.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-ui/src/service/modules/data-source/index.ts:50\ndolphinscheduler-ui/src/service/modules/data-source/index.ts:85\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a247ec5f940afee5fb4eb73004872231d67bc794..HEAD"
+   },
+   "result_chars": 14121,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff a247ec5f940afee5fb4eb73004872231d67bc794 HEAD -- '*.xml'; grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|selectAuthed|queryDataSourceExceptUserId\" --include=*.java --include=*.xml . | grep -v /test/"
+   },
+   "result_chars": 3607,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"unauth-datasource|authed-datasource\" --include=*.ts --include=*.tsx --include=*.py --include=*.java . | grep -v /test/ | head"
+   },
+   "result_chars": 521,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

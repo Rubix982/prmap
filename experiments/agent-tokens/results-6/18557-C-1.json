@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "C",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.0183514,
+ "wall_s": 20,
+ "input": 6,
+ "cache_write": 5554,
+ "cache_read": 7144,
+ "output": 374,
+ "prompt_chars": 1194,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 13078,
+ "answer": "Everything the PR removes has no remaining caller in the repository. The removed endpoint is the only entry point it changes.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR, so it no longer exists)\n\nAT RISK\n- None found in the repository. A `git grep` at the head finds no mention of `queryDynamicSubWorkflowInstances`, `queryAllSubWorkflowInstance`, `DynamicSubWorkflowDto`, `CMD_DYNAMIC_START_PARAMS` or `query-dynamic-sub-workflows`.\n- The only risk is outside the repository. Any external client, such as a UI or SDK, that calls `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows` will now get a 404.",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "d661eeae7a2322579f7c010355e117490f7aa146..HEAD"
+   },
+   "result_chars": 11066,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -10,7 +10,11 @@ tokens, 53% of the money and 54% of the turns, on every PR. In all four rounds C
 endpoints with and without the text. A fifth round added a third arm with prmap as MCP tools instead of text:
 on five fresh PRs it used 74% fewer tokens than the plain agent (the text, 59%), but both prmap arms missed
 endpoints prmap's map missed, which the plain agent found (143 of 147 found, against 127 with the text and 134
-with the tools).
+with the tools). After the map was changed to carry what they missed, a sixth round on the same five PRs and a
+seventh on five fresh ones put the tools at 74% fewer tokens and 60% less money than the plain agent, with 58 of
+60 endpoints found against its 57, and the text at 59% fewer tokens. On these PRs the saving comes mostly from the
+largest; prmap's one wrong endpoint, a link through a branch the request never takes, was repeated by agents
+given the map.
 
 ## What was run
 
@@ -208,6 +212,77 @@ prmap:
 With prmap's map, the agents mostly stopped at its list. Where the list was complete they lost nothing, as in
 the first four runs. Where it was not, they missed what it missed more often than the plain agent did.
 
+## Sixth run: the same five PRs, with the map shortened again (2026-12-13)
+
+Between the fifth and sixth runs the map changed (commit d879412): one line per newly called method instead of one
+per interface, implementation and overload; a repeated diff printed once; full paths grouped by folder; whether any
+file at the head still mentions each removed name; for a class whose fields changed, the routes whose declared
+return type names it; and a line saying what a caller list covers. The trace also goes on past a route to the
+routes that call its handler (commit c48baca). On the fifth run's PRs the text became 5% smaller in all (118 KB
+to 112 KB). This run gave arms B and C the same question on the same five PRs, three runs each; arm A was not run
+again, so the fifth run's arm A is the baseline. 30 runs, $1.26. Text in `maps-6/`, answers in `results-6/`.
+
+| PR | Text | Tokens, B / C | Cost, B / C | Turns, B / C | Endpoints found, B / C |
+|---|---|---|---|---|---|
+| #18561 | 50.5 KB | 100,158 / 36,668 | $0.077 / $0.061 | 3.7 / 3.7 | 81, 81 of 81 |
+| #18560 | 9.2 KB | 51,545 / 22,795 | $0.044 / $0.028 | 6.3 / 3.0 | 10, 15 of 27 |
+| #18566 | 26.9 KB | 45,376 / 28,529 | $0.051 / $0.050 | 3.3 / 2.3 | 30, 30 of 30 |
+| #18564 | 14.2 KB | 63,806 / 40,311 | $0.043 / $0.036 | 6.7 / 4.0 | 6, 6 of 6 |
+| #18557 | 11.1 KB | 14,726 / 13,439 | $0.015 / $0.015 | 2.0 / 2.0 | 3, 3 of 3 |
+| **All 30 runs** | | **826,831 / 425,228** | **$0.69 / $0.57** | **66 / 45** | **130, 135 of 147** |
+
+Against the fifth run on the same PRs, arm B used 5% fewer tokens (866,682 before) and arm C 23% fewer (550,897
+before). Against the fifth run's arm A (2,119,058 tokens, 143 of 147 endpoints), that is 61% and 80% fewer.
+
+The money fell further, from $0.99 to $0.69 for B, but most of that is not the text. With two arms instead of
+three, the same PR came round again in under five minutes, so the second and third runs of arm B found the first
+run's prompt still in Claude's cache: they wrote 20,525 and 17,045 tokens to it, against 74,135 for the first and
+about 77,000 for each run in the fifth round. The first runs alone cost $0.327 here and $0.319 then. Tokens are
+counted the same whether they come from the cache or not, so they are the fair comparison across these two runs.
+
+The route that calls another route's handler (#18561's `batch-start-workflow-instance`) was found in every run of
+both arms, against none in the fifth run. The serialisation note on #18560 was read: three of the six runs listed
+its routes as endpoints, and one of them added `GET /users/list-paging`, which the note says it cannot see because
+the route returns an untyped result. The other three runs named only `GET /users/list-all`, as the fifth run's
+did.
+
+## Seventh run: five fresh PRs, all three arms (2026-12-13)
+
+The next five PRs the rule picks, none used before: #18368, #18316, #18300, #18284 and #18279 (merged between May
+and July 2026; the rule takes them newest first). Everything was as in the fifth run, with the sixth run's map and
+Claude Code 2.1.346, three runs per PR and arm, the arms taking turns so that the cache treats them alike. 45
+runs, $1.78. Text in `maps-7/`, answers in `results-7/`.
+
+| PR | Text | Tokens, A / B / C | Cost, A / B / C | Turns, A / B / C | Endpoints found, A / B / C | Wrong, A / B / C |
+|---|---|---|---|---|---|---|
+| #18284 | 38.2 KB | 252,022 / 70,474 / 27,127 | $0.166 / $0.076 / $0.048 | 13.7 / 3.0 / 2.0 | 33, 33, 33 of 33 | 0, 2, 3 |
+| #18279 | 12.2 KB | 62,712 / 30,309 / 18,247 | $0.045 / $0.033 / $0.021 | 5.3 / 3.3 / 2.3 | 9, 11, 10 of 12 | 0, 0, 0 |
+| #18316 | 12.4 KB | 28,066 / 16,181 / 24,751 | $0.044 / $0.016 / $0.027 | 3.0 / 2.0 / 3.0 | 6, 6, 6 of 6 | 0, 0, 0 |
+| #18300 | 7.1 KB | 13,633 / 23,731 / 14,613 | $0.023 / $0.027 / $0.013 | 4.0 / 4.0 / 2.3 | 6, 6, 6 of 6 | 0, 0, 0 |
+| #18368 | 7.9 KB | 15,556 / 13,092 / 11,933 | $0.022 / $0.019 / $0.013 | 3.7 / 2.0 / 2.0 | 3, 3, 3 of 3 | 0, 0, 0 |
+| **All 45 runs** | | **1,115,966 / 461,362 / 290,013** | **$0.90 / $0.51 / $0.36** | **89 / 43 / 35** | **57, 59, 58 of 60** | **0, 2, 3** |
+
+Against arm A, the text saved 59% of the tokens and 43% of the money, and the tools 74% and 60%: the fifth
+run's split again, on PRs that played no part in shaping the map. Time went from 341 s (A) to 209 s (B) and 367 s
+(C), where the server builds the map during the run.
+
+Most of the saving is one PR. #18284 took 756,066 of arm A's 1,115,966 tokens; on the other four, the text saved
+31% and the tools 42%, and on #18300, a two-file change, the text cost more than it saved, as small PRs did in
+the first and third runs.
+
+No answer named an endpoint outside prmap's list. The arms differed in two ways:
+
+- **A changed line with no new meaning.** #18279 rewrote the permission check in `getById` to use a static import.
+  The grading rule counts a route whose request runs a changed line, so `GET /alert-plugin-instances/{id}` counts.
+  Arm A left it out in all three runs, judging the change cosmetic; arm B in one, arm C in two.
+- **A link through a branch the request never takes.** On #18284, prmap's map lists
+  `POST .../workflow-definition/batch-copy` through `doBatchOperateWorkflowDefinition`, which calls the changed
+  `updateDagDefine`, but only in its move branch; a copy request passes `isCopy=true` and takes the other one. All
+  three arm A runs said so and left the route out. Arm B named it in two runs, arm C in all three: these are the
+  five wrong endpoints. A static call graph links a method to every call in its body, whichever branch it sits in.
+
+So with the map, the agents again kept close to its list, for better on #18279 and for worse on #18284.
+
 ## What this does not show
 
 - **One question, the one prmap is built for.** Endpoints reached by a change is exactly what the text
@@ -236,4 +311,6 @@ python experiments/agent-tokens/grade.py results-2
 # third run: python make_maps.py DIR maps-3 18729 18676 18658 18664 18653, then PRMAP_RUN=3 run.py ..., tools.py
 # fourth run: python make_maps.py DIR maps-4 18602 18597 18584 18590 18569, then PRMAP_RUN=4 run.py ..., tools.py
 # fifth run: python make_maps.py DIR maps-5 18566 18564 18561 18560 18557, then PRMAP_RUN=5 run.py DIR 18566:C:1 ...
+# sixth run: python make_maps.py DIR maps-6 18566 18564 18561 18560 18557, then PRMAP_RUN=6 run.py DIR 18566:B:1 ...
+# seventh run: python make_maps.py DIR maps-7 18368 18316 18300 18284 18279, then PRMAP_RUN=7 run.py DIR 18368:A:1 ...
 ```

@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "B",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.011517099999999999,
+ "wall_s": 15,
+ "input": 6,
+ "cache_write": 875,
+ "cache_read": 13376,
+ "output": 798,
+ "prompt_chars": 12162,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 15055,
+ "answer": "No file at the PR head still refers to any of the removed symbols or to the removed route. I checked this with `git grep` for `dynamic-sub`, `DynamicSubWorkflow`, `dynamicParams`, `queryAllSubWorkflowInstance` and `relationSubWorkflowMapper`. The only hits are the unrelated `RelationSubWorkflowMapper` interface and its XML namespace. The diff stat also shows no test, UI or Python changes, and the grep found none left that use the removed code.\n\n1. The PR deletes one endpoint and doesn't change any other controller method. The other edits in `WorkflowInstanceServiceImpl` are removed imports and the removed `relationSubWorkflowMapper` field, which only the deleted method used. The mapper method, DTO and `CMD_DYNAMIC_START_PARAMS` constant have no other users.\n2. No call inside the repository breaks. The only thing that can break is an external client of the removed route, and that is not a file:line in this repo. Such a client would now get a 404, or whatever the unmatched route resolves to.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none inside the repository)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git grep -n -i -E \"dynamic-sub|dynamicSub|DynamicSubWorkflow|dynamicParams|QUERY_DYNAMIC_SUB|queryAllSubWorkflowInstance|relationSubWorkflowMapper\" | head -30; git diff --stat d661eeae7a2322579f7c010355e117490f7aa146 HEAD | tail -20"
+   },
+   "result_chars": 1019,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

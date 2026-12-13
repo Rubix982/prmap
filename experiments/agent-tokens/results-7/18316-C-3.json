@@ -1,0 +1,39 @@
+{
+ "pr": "18316",
+ "arm": "C",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0266686,
+ "wall_s": 26,
+ "input": 8,
+ "cache_write": 6418,
+ "cache_read": 17976,
+ "output": 881,
+ "prompt_chars": 1207,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 25283,
+ "answer": "No call to the removed code is left at the head commit, so I found no AT RISK items.\n\n**Endpoints.** The PR removes two controller methods in `UsersController`, which were these endpoints:\n- `GET /users/unauth-user` called `unauthorizedUser`, which called `UsersService.unauthorizedUser`. That method used `UserDao.queryUserListByAlertGroupId`, which went through `UserMapper.queryUserListByAlertGroupId` and its SQL.\n- `GET /users/authed-user` called `authorizedUser`, which called `UsersService.authorizedUser`. That method used `UserDao.queryUserListByAlertGroupId`, which went through `UserMapper.queryUserListByAlertGroupId` and its SQL.\n\nNo other endpoint reaches the changed code. `ProjectController.java:289` and `ProjectPage.java:147` mention `authed-user`, but that is a different endpoint under the projects path. I did not open those two files.\n\n**At risk.** I ran a `git grep` at the head commit for the removed names:\n- the removed method names;\n- the two URLs;\n- the removed `Status` constants `ALERT_GROUP_GRANT_USER_ERROR`, `UNAUTHORIZED_USER_ERROR` and `AUTHORIZED_USER_ERROR`.\n\nIt found no matches. The two UI functions in `index.ts` that called the removed URLs are gone too, and their tests are deleted. The only risk is an external client still calling the two removed URLs, which would now get a 404.\n\nENDPOINTS\nGET /users/unauth-user\nGET /users/authed-user\n\nAT RISK",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "9a86abea47ec5b94f7107bc35931f0d676004621..HEAD"
+   },
+   "result_chars": 12319,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git grep -nE \"unauthorizedUser|authorizedUser|users/(authed|unauth)-user|ALERT_GROUP_GRANT_USER_ERROR|UNAUTHORIZED_USER_ERROR|AUTHORIZED_USER_ERROR|queryUserListByAlertGroupId\" | head"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

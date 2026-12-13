@@ -1,0 +1,47 @@
+{
+ "pr": "18564",
+ "arm": "C",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.0443403,
+ "wall_s": 34,
+ "input": 10,
+ "cache_write": 9662,
+ "cache_read": 30653,
+ "output": 1710,
+ "prompt_chars": 1195,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 42035,
+ "answer": "Two GET endpoints reach the changed code, and nothing outside the PR's changed methods calls them.\n\n- **Endpoint changes:** `DataSourceController.getUnauthorizedDatasourceList` and `getAuthorizedDatasourceList` are the endpoints themselves, so both are changed directly. They now return `Result<List<DataSourceSimpleInfoVO>>`, which carries only `id` and `name`. Before, they returned full `DataSource` objects.\n- **Permission change:** `unAuthDatasource` and `authedDatasource` now throw `ServiceException(USER_NO_OPERATION_PERM)` for any non-admin. Before, non-admins got their own data sources from `unAuthDatasource` and could call `authedDatasource` freely.\n- **Mapper change:** `DataSourceMapper.xml` now selects only `id` and `name` for `queryAuthedDatasource` and `queryDatasourceExceptUserId`.\n- **Other callers:** I grepped the non-test sources for the two service methods and the two DAO methods. The only callers are the controller and `DataSourceServiceImpl`, and all of them are inside the PR's changed code. The UI and any API clients that read this response are outside what I searched.\n\n**AT RISK**\n- **Service caller (`DataSourceController.java:302`):** the controller calls `unAuthDatasource`, which can now throw `ServiceException`.\n- **Service caller (`DataSourceController.java:322`):** the controller calls `authedDatasource`, which can now throw `ServiceException`.\n- **Result set (`DataSourceServiceImpl.java:323`):** `unAuthDatasource` takes `queryDatasourceExceptUserId` results that are now partial (`id`, `name` only). They are put in a `HashSet`, so de-duplication depends on `DataSource.equals`/`hashCode`.\n- **Result set (`DataSourceServiceImpl.java:329`):** the same applies to `queryAuthedDatasource`, whose results are used in `removeAll`. Both sides are partial in the same way, so it should still work, but I did not check `DataSource.equals`.\n- **Result set (`DataSourceServiceImpl.java:346`):** `authedDatasource` reads `queryAuthedDatasource` results that are now partial.\n- **Existing tests (`DataSourceServiceTest.java`):** `testUnAuthDatasource` and `testAuthedDatasource` call the changed methods. The PR already updates both.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java:302\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java:322\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:323\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:346",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a247ec5f940afee5fb4eb73004872231d67bc794..HEAD"
+   },
+   "result_chars": 14121,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId\" --include=*.java --include=*.xml . | grep -v /test/; sed -n 60,85p dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml"
+   },
+   "result_chars": 3469,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 318,340p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java; grep -rn \"unAuthDatasource\\|authedDatasource(\" --include=*.java . | grep -v \"/test/\""
+   },
+   "result_chars": 2472,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

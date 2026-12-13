@@ -1,0 +1,31 @@
+{
+ "pr": "18368",
+ "arm": "C",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0154625,
+ "wall_s": 21,
+ "input": 6,
+ "cache_write": 3898,
+ "cache_read": 8055,
+ "output": 490,
+ "prompt_chars": 1209,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 12449,
+ "answer": "Only one endpoint reaches the changed code. The only caller of the changed methods outside the tests is the controller, which the PR changes too.\n\nENDPOINTS\nGET /projects/audit/audit-log-list\n\nAT RISK\n- dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/AuditServiceTest.java: two calls to `AuditServiceImpl.queryLogListPaging` and two to `AuditLogMapper.queryAuditLog`. Both signatures changed. The PR already updates this test file, so these are not outside the PR's changes. I did not open the file to get line numbers.\n- dolphinscheduler-dao/src/test/java/org/apache/dolphinscheduler/dao/mapper/AuditLogMapperTest.java: one call to `AuditLogMapper.queryAuditLog`, whose signature changed. The PR also updates this test. I did not open the file to get a line number.\n- dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/AuditLogMapper.xml:53: the new `userId` condition in the query. prmap does not read XML, so I did not check the rest of the file.",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "8592557809d2d041d9d727371c090aef82e4dcae..HEAD"
+   },
+   "result_chars": 7850,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

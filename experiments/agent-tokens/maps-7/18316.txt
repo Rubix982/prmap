@@ -1,0 +1,235 @@
+PR apache/dolphinscheduler#18316: [Improvement-18304][API] Remove dead code after t_ds_relation_user_alertgroup…
+base 9a86abea47, head bb6fb2a9a7
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,121 files at the head commit (2,530 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+Each caller list is every call to that method prmap found in those files, through interfaces and base classes included; calls by reflection or through a stored function value are not seen.
+
+REMOVED UsersController.unauthorizedUser  unauthorizedUser(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("alertgroupId") Integer alertgroupId): Result<List<User>>  UsersController.java:317-327
+  was an entry point, gone with it: GET /users/unauth-user  (@RequestMapping("/users") @GetMapping(value = "/unauth-user"))
+  no file at the head mentions unauthorizedUser (searched with git grep, every file)
+  no file at the head mentions unauth-user (searched with git grep, every file)
+    @@ 317
+    - @Operation(summary = "unauthorizedUser", description = "UNAUTHORIZED_USER_NOTES")
+    - @Parameters({
+    -         @Parameter(name = "alertgroupId", description = "ALERT_GROUP_ID", required = true, schema = @Schema(implementation = String.class))
+    - })
+    - @GetMapping(value = "/unauth-user")
+    - @ResponseStatus(HttpStatus.OK)
+    - @ApiException(UNAUTHORIZED_USER_ERROR)
+    - public Result<List<User>> unauthorizedUser(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    -                                            @RequestParam("alertgroupId") Integer alertgroupId) {
+    -     return Result.success(usersService.unauthorizedUser(loginUser, alertgroupId));
+    - }
+
+REMOVED UsersController.authorizedUser  authorizedUser(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("alertgroupId") Integer alertgroupId): Result<List<User>>  UsersController.java:329-339
+  was an entry point, gone with it: GET /users/authed-user  (@RequestMapping("/users") @GetMapping(value = "/authed-user"))
+  no file at the head mentions authorizedUser (searched with git grep, every file)
+  authed-user is still mentioned at: ProjectPage.java:147, ProjectController.java:289
+    @@ 329
+    - @Operation(summary = "authorizedUser", description = "AUTHORIZED_USER_NOTES")
+    - @Parameters({
+    -         @Parameter(name = "alertgroupId", description = "ALERT_GROUP_ID", required = true, schema = @Schema(implementation = String.class))
+    - })
+    - @GetMapping(value = "/authed-user")
+    - @ResponseStatus(HttpStatus.OK)
+    - @ApiException(AUTHORIZED_USER_ERROR)
+    - public Result<List<User>> authorizedUser(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    -                                          @RequestParam("alertgroupId") Integer alertgroupId) {
+    -     return Result.success(usersService.authorizedUser(loginUser, alertgroupId));
+    - }
+
+REMOVED UsersService.unauthorizedUser  unauthorizedUser(User loginUser, Integer alertGroupId): List<User>  UsersService.java:160-160
+    @@ 160
+    - List<User> unauthorizedUser(User loginUser, Integer alertGroupId);
+
+REMOVED UsersService.authorizedUser  authorizedUser(User loginUser, Integer alertGroupId): List<User>  UsersService.java:165-165
+    @@ 165
+    - List<User> authorizedUser(User loginUser, Integer alertGroupId);
+
+REMOVED UsersServiceImpl.unauthorizedUser  unauthorizedUser(User loginUser, Integer alertgroupId): List<User>  UsersServiceImpl.java:840-863
+    @@ 840
+    - @Override
+    - public List<User> unauthorizedUser(User loginUser, Integer alertgroupId) {
+    -     // only admin can operate
+    -     if (!isAdmin(loginUser)) {
+    -         log.warn("Only admin can deauthorize user.");
+    -         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    -     }
+    -
+    -     List<User> userList = userDao.queryAll();
+    -     List<User> resultUsers = new ArrayList<>();
+    -     Set<User> userSet;
+    -     if (userList != null && !userList.isEmpty()) {
+    -         userSet = new HashSet<>(userList);
+    -
+    -         List<User> authedUserList = userDao.queryUserListByAlertGroupId(alertgroupId);
+    -
+    -         if (authedUserList != null && !authedUserList.isEmpty()) {
+    -             Set<User> authedUserSet = new HashSet<>(authedUserList);
+    -             userSet.removeAll(authedUserSet);
+    -         }
+    -         resultUsers = new ArrayList<>(userSet);
+    -     }
+    -     return resultUsers;
+    - }
+
+REMOVED UsersServiceImpl.authorizedUser  authorizedUser(User loginUser, Integer alertGroupId): List<User>  UsersServiceImpl.java:872-880
+    @@ 872
+    - @Override
+    - public List<User> authorizedUser(User loginUser, Integer alertGroupId) {
+    -     // only admin can operate
+    -     if (!isAdmin(loginUser)) {
+    -         log.warn("Only admin can authorize user.");
+    -         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    -     }
+    -     return userDao.queryUserListByAlertGroupId(alertGroupId);
+    - }
+
+REMOVED UserMapper.queryUserListByAlertGroupId  queryUserListByAlertGroupId(@Param("alertgroupId") int alertgroupId): List<User>  UserMapper.java:97-97
+  no file at the head mentions queryUserListByAlertGroupId (searched with git grep, every file)
+    @@ 97
+    - List<User> queryUserListByAlertGroupId(@Param("alertgroupId") int alertgroupId);
+
+REMOVED UserDao.queryUserListByAlertGroupId  queryUserListByAlertGroupId(int alertGroupId): List<User>  UserDao.java:41-41
+    @@ 41
+    - List<User> queryUserListByAlertGroupId(int alertGroupId);
+
+REMOVED UserDaoImpl.queryUserListByAlertGroupId  queryUserListByAlertGroupId(int alertGroupId): List<User>  UserDaoImpl.java:68-71
+    @@ 68
+    - @Override
+    - public List<User> queryUserListByAlertGroupId(int alertGroupId) {
+    -     return mybatisMapper.queryUserListByAlertGroupId(alertGroupId);
+    - }
+
+REMOVED authorizedUser  authorizedUser(params: AlertGroupIdReq): any  index.ts:44-50
+    @@ 44
+    - export function authorizedUser(params: AlertGroupIdReq): any {
+    -   return axios({
+    -     url: '/users/authed-user',
+    -     method: 'get',
+    -     params
+    -   })
+    - }
+
+REMOVED unauthorizedUser  unauthorizedUser(params: AlertGroupIdReq): any  index.ts:178-184
+    @@ 178
+    - export function unauthorizedUser(params: AlertGroupIdReq): any {
+    -   return axios({
+    -     url: '/users/unauth-user',
+    -     method: 'get',
+    -     params
+    -   })
+    - }
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java (changed)
+  @@ -20 +20
+  -import static org.apache.dolphinscheduler.api.enums.Status.AUTHORIZED_USER_ERROR;
+  @@ -29 +28
+  -import static org.apache.dolphinscheduler.api.enums.Status.UNAUTHORIZED_USER_ERROR;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/enums/Status.java (changed)
+  @@ -66 +66
+  -    ALERT_GROUP_GRANT_USER_ERROR(10032, "alert group grant user error", "告警组授权用户错误"),
+  @@ -126 +125
+  -    UNAUTHORIZED_USER_ERROR(10101, "unauthorized user error", "查询未授权用户错误"),
+  -    AUTHORIZED_USER_ERROR(10102, "authorized user error", "查询授权用户错误"),
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/UsersService.java (changed)
+  @@ -158 +158
+  -     * users not yet authorized to the given alert group
+  -     */
+  -    /**
+  -     * users authorized to the given alert group
+  -     */
+  -    /**
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java (changed)
+  @@ -59 +59
+  -import java.util.HashSet;
+  @@ -63 +62
+  -import java.util.Set;
+  @@ -834 +832
+  -     * unauthorized user
+  -     *
+  -     * @param loginUser    login user
+  -     * @param alertgroupId alert group id
+  -     * @return unauthorize result code
+  -     */
+  -    /**
+  -     * authorized user
+  -     *
+  -     * @param loginUser    login user
+  -     * @param alertGroupId alert group id
+  -     * @return authorized result code
+  -     */
+  -    /**
+dolphinscheduler-api/src/main/resources/i18n/messages.properties (changed, not read by prmap)
+  @@ -192 +192
+  -UNAUTHORIZED_USER_NOTES=cancel authorization
+  @@ -195 +194
+  -AUTHORIZED_USER_NOTES=authorized user
+dolphinscheduler-api/src/main/resources/i18n/messages_en_US.properties (changed, not read by prmap)
+  @@ -223 +223
+  -UNAUTHORIZED_USER_NOTES=cancel authorization
+  @@ -226 +225
+  -AUTHORIZED_USER_NOTES=authorized user
+dolphinscheduler-api/src/main/resources/i18n/messages_zh_CN.properties (changed, not read by prmap)
+  @@ -208 +208
+  -UNAUTHORIZED_USER_NOTES=\u53D6\u6D88\u6388\u6743
+  @@ -211 +210
+  -AUTHORIZED_USER_NOTES=\u6388\u6743\u7528\u6237
+dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/mapper/UserMapper.java (changed)
+  @@ -92 +92
+  -     * query user list by alertgroupId
+  -     *
+  -     * @param alertgroupId alertgroupId
+  -     * @return user list
+  -     */
+  -    /**
+dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/impl/UserDaoImpl.java (changed)
+  @@ -69 +69
+  -    @Override
+dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/UserMapper.xml (changed, not read by prmap)
+  @@ -74 +74
+  -    </select>
+  -    <select id="queryUserListByAlertGroupId" resultType="org.apache.dolphinscheduler.dao.entity.User">
+  -        select
+  -        <include refid="baseSqlV2">
+  -            <property name="alias" value="u"/>
+  -        </include>
+  -        from t_ds_user u, t_ds_relation_user_alertgroup rel
+  -        where u.id = rel.user_id AND rel.alertgroup_id = #{alertgroupId}
+dolphinscheduler-ui/src/service/modules/users/index.ts (changed)
+  @@ -22 +22
+  -  AlertGroupIdReq,
+  @@ -41 +40
+  -  })
+  -}
+dolphinscheduler-ui/src/service/modules/users/types.ts (changed)
+  @@ -24 +24
+  -}
+  -interface AlertGroupIdReq {
+  -  alertgroupId: string
+  @@ -121 +117
+  -  AlertGroupIdReq,
+
+TESTS touched: 4
+  UsersControllerTest.java: removed testAuthorizedUser, testUnauthorizedUser
+  UsersServiceTest.java: removed testUnauthorizedUser, testAuthorizedUser
+
+Files changed but not mapped: dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/enums/Status.java, dolphinscheduler-api/src/main/resources/i18n/messages.properties, dolphinscheduler-api/src/main/resources/i18n/messages_en_US.properties, dolphinscheduler-api/src/main/resources/i18n/messages_zh_CN.properties, dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/UserMapper.xml, dolphinscheduler-ui/src/service/modules/users/types.ts
+
+Files named above, by folder:
+  dolphinscheduler-api-test/dolphinscheduler-api-test-case/src/test/java/org/apache/dolphinscheduler/api/test/pages/project/: ProjectPage.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/: ProjectController.java, UsersController.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/: UsersService.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/: UsersServiceImpl.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/: UsersControllerTest.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/: UsersServiceTest.java
+  dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/mapper/: UserMapper.java
+  dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/: UserDao.java
+  dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/impl/: UserDaoImpl.java
+  dolphinscheduler-ui/src/service/modules/users/: index.ts

@@ -1,0 +1,31 @@
+{
+ "pr": "18566",
+ "arm": "C",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.017376100000000002,
+ "wall_s": 28,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 20141,
+ "output": 1535,
+ "prompt_chars": 1193,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 21682,
+ "answer": "The map's entry points come from static analysis. I did not open the source to confirm them beyond what the map reports.\n\n**ENDPOINTS**\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\n**AT RISK**\nThese callers are outside the changed methods. Each now runs the datasource permission check and can throw `RESOURCE_NOT_EXIST_OR_NO_PERMISSION`.\n- TaskDefinitionController.java:149 calls `switchVersion`.\n- TaskDefinitionController.java:245 calls `releaseTaskDefinition`.\n- TaskDefinitionServiceImpl.java:343 (`updateTaskWithUpstream`) calls `updateTask`.\n- WorkflowDefinitionController.java:312 calls `switchWorkflowDefinitionVersion`.\n- WorkflowDefinitionController.java:255 calls `onlineWorkflowDefinition`.\n- WorkflowDefinitionController.java:358 calls `onlineWorkflowDefinition`.\n- WorkflowDefinitionServiceImpl.java:268 (`createWorkflowDefinition`) calls `createDagDefine`.\n- WorkflowDefinitionServiceImpl.java:658 (`updateWorkflowDefinition`) calls `updateDagDefine`.\n- WorkflowDefinitionServiceImpl.java:1418 (`doBatchOperateWorkflowDefinition`) calls `createDagDefine`.\n- WorkflowDefinitionServiceImpl.java:1427 (`doBatchOperateWorkflowDefinition`) calls `updateDagDefine`.\n- WorkflowInstanceController.java:188 calls `updateWorkflowInstance`.\n- PythonGateway.java:261 calls `updateWorkflowDefinition`, which reaches `updateDagDefine`.\n- PythonGateway.java:266 calls `createWorkflowDefinition`, which reaches `createDagDefine`.\n- PythonGateway.java:280 calls `onlineWorkflowDefinition`.\n- PythonGateway.java:333 calls `onlineWorkflowDefinition`.\n- PythonGateway.java:365 calls `onlineWorkflowDefinition`.\n- PythonGateway.java:531 calls `onlineWorkflowDefinition`.\n\nTwo further behaviour changes sit inside the changed methods:\n- **`updateTask`:** the null and parameter-validity checks on `taskDefinitionToUpdate` now run earlier, before the timeout-flag handling.\n- **`switchWorkflowDefinitionVersion`:** `processService.switchVersion` now runs after the permission check, so a rejected user no longer causes a version switch.",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "29a04ecef280b0177b3fabeabb2f0e16679d5422..HEAD"
+   },
+   "result_chars": 26834,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

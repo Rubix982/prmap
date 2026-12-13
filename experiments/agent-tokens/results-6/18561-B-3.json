@@ -1,0 +1,39 @@
+{
+ "pr": "18561",
+ "arm": "B",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.058220900000000006,
+ "wall_s": 25,
+ "input": 8,
+ "cache_write": 6159,
+ "cache_read": 73274,
+ "output": 3548,
+ "prompt_chars": 51518,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 82989,
+ "answer": "The prmap is mostly right. I read the call sites with grep and did not open the method bodies. Two corrections to it:\n\n- **E31 is spurious.** It is not an HTTP endpoint, and the master module never calls the API's `TaskGroupController.forceStart`. That link was matched by name only, so I dropped it. `POST /task-group/forceStart` (E23) still reaches `forceStartTaskInstance` directly.\n- **A call is missing.** `PythonGateway.java:282` also calls `offlineWorkflowDefinition`.\n\nI excluded the `PythonGateway` entry points (E28\u2013E30) from ENDPOINTS because they are not Spring routes.\n\nAT RISK lists the callers outside the PR's changed code. The behaviour change for each:\n\n- **Write permission:** the service now requires project write permission instead of the old per-function permission.\n- **Project mismatch:** `onlineWorkflowDefinition` and `offlineWorkflowDefinition` now throw `ServiceException` when `projectCode` doesn't match the definition's project.\n- **Schedule belongs to project:** `onlineScheduler` and `offlineScheduler` also throw `ServiceException(SCHEDULE_NOT_EXISTS)` when the schedule's workflow is in another project.\n- **`updateWorkflowInstance`:** it now checks the instance's own project code, not the definition's.\n- **`forceStartTaskInstance`:** it is new in requiring a write-permission check, which matters because it is reached via `TaskGroupServiceImpl`.\n- **Batch delete:** `WorkflowDefinitionServiceImpl.java:819` is unchanged code that calls the changed `deleteWorkflowDefinitionByCode`, so a write-permission failure there now surfaces in the batch-delete flow.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/batch-start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:260\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:282\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:341\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:342\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:378\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:361\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:193\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java:207\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskGroupServiceImpl.java:250\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:819",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"forceStartTaskInstance\\|forceStartTask\" -r . ../../../../../../../../dolphinscheduler-master/src/main | head; sed -n 385,400p /dev/null; grep -n \"forceStart\" /private/tmp/claude-501/s/639460621357/scratchpad/run6/ds-18561/dolphinscheduler-master/src/main/java/org/apache/dolphinscheduler/server/master/engine/TaskGroupCoordinator.java | head -3; grep -rn \"onlineWorkflowDefinition\\|offlineWorkflowDefinition\\|updateWorkflowInstance(\" --include=*.java . | grep -v \"^./service/impl/WorkflowDefinitionServiceImpl.java.*public\""
+   },
+   "result_chars": 499,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"forceStartTaskInstance|forceStartTask\\(|onlineWorkflowDefinition\\(|offlineWorkflowDefinition\\(|updateWorkflowInstance\\(|deleteWorkflowInstanceById\\(|deleteWorkflowDefinitionByCode\\(|\\.onlineScheduler\\(|\\.offlineScheduler\\(|\\.insertSchedule\\(|\\.updateSchedule\\(|\\.executeTask\\(|controlWorkflowInstance\\(|\\.stopTask\\(|\\.taskSavePoint\\(|\\.forceTaskSuccess\\(\" --include=*.java . | grep -v \"/src/test/\""
+   },
+   "result_chars": 11581,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

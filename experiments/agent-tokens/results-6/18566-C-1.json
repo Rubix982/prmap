@@ -1,0 +1,31 @@
+{
+ "pr": "18566",
+ "arm": "C",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.055661300000000004,
+ "wall_s": 27,
+ "input": 6,
+ "cache_write": 16298,
+ "cache_read": 3843,
+ "output": 1452,
+ "prompt_chars": 1193,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 21599,
+ "answer": "I did not open the source files. This answer comes from the prmap output alone.\n\nTen endpoints reach the change. Their paths are the controller class mapping plus the method mapping.\n\nThe \"at risk\" items are the call sites outside the changed code that now go through the new datasource permission check. They can now throw `RESOURCE_NOT_EXIST_OR_NO_PERMISSION` when a task references a datasource the user can't access.\n\nOther behaviour changes:\n- `switchWorkflowDefinitionVersion` now runs the check before `processService.switchVersion`. An unauthorised user is rejected before any version switch is made.\n- `updateTask` now validates the parsed JSON before its timeout handling. Invalid input now fails earlier.\n- `PythonGateway` is not an HTTP controller. Its callers are public API entry points that can hit the new exception.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\nTaskDefinitionController.java:149 (switchVersion)\nTaskDefinitionController.java:245 (releaseTaskDefinition)\nTaskDefinitionServiceImpl.java:343 (updateTaskWithUpstream calls updateTask)\nWorkflowDefinitionController.java:255 (updateWorkflowDefinition calls onlineWorkflowDefinition)\nWorkflowDefinitionController.java:312 (switchWorkflowDefinitionVersion)\nWorkflowDefinitionController.java:358 (releaseWorkflowDefinition calls onlineWorkflowDefinition)\nWorkflowDefinitionServiceImpl.java:268 (createWorkflowDefinition calls createDagDefine)\nWorkflowDefinitionServiceImpl.java:658 (updateWorkflowDefinition calls updateDagDefine)\nWorkflowDefinitionServiceImpl.java:1418 (doBatchOperateWorkflowDefinition calls createDagDefine)\nWorkflowDefinitionServiceImpl.java:1427 (doBatchOperateWorkflowDefinition calls updateDagDefine)\nWorkflowInstanceController.java:188 (updateWorkflowInstance)\nPythonGateway.java:261 (updateWorkflowDefinition)\nPythonGateway.java:266 (createWorkflowDefinition)\nPythonGateway.java:280 (onlineWorkflowDefinition)\nPythonGateway.java:333 (onlineWorkflowDefinition)\nPythonGateway.java:365 (onlineWorkflowDefinition)\nPythonGateway.java:531 (onlineWorkflowDefinition)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "29a04ecef280b0177b3fabeabb2f0e16679d5422..HEAD"
+   },
+   "result_chars": 26834,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -1,0 +1,149 @@
+PR apache/dolphinscheduler#18279: [Fix-18276][API] Fix alert plugin instance permission check
+base cd8abbaa62, head da38ebef04
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,119 files at the head commit (2,528 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+Each caller list is every call to that method prmap found in those files, through interfaces and base classes included; calls by reflection or through a stored function value are not seen.
+
+! AlertPluginInstanceServiceImpl.getById now raises ServiceException, and 1 caller outside this PR may meet it
+
+CHANGED AlertPluginInstanceController.getAlertPluginInstance #2  getAlertPluginInstance(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser): Result<List<AlertPluginInstanceVO>>  AlertPluginInstanceController.java:188-195  (+1 -1)
+  is itself an entry point: GET /alert-plugin-instances/list  (@RequestMapping("alert-plugin-instances") @GetMapping(value = "/list"))
+    @@ 192
+      public Result<List<AlertPluginInstanceVO>> getAlertPluginInstance(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser) {
+    -     List<AlertPluginInstanceVO> alertPluginInstanceVOS = alertPluginInstanceService.queryAll();
+    +     List<AlertPluginInstanceVO> alertPluginInstanceVOS = alertPluginInstanceService.queryAll(loginUser);
+          return Result.success(alertPluginInstanceVOS);
+
+CHANGED AlertPluginInstanceController.verifyGroupName  verifyGroupName(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam(value = "alertInstanceName") String alertInstanceName): Result  AlertPluginInstanceController.java:204-220  (+1 -1)
+  is itself an entry point: GET /alert-plugin-instances/verify-name  (@RequestMapping("alert-plugin-instances") @GetMapping(value = "/verify-name"))
+    @@ 212
+
+    - boolean exist = alertPluginInstanceService.checkExistPluginInstanceName(alertInstanceName);
+    + boolean exist = alertPluginInstanceService.checkExistPluginInstanceName(loginUser, alertInstanceName);
+      if (exist) {
+
+CHANGED AlertPluginInstanceService.queryAll  queryAll(User loginUser): List<AlertPluginInstanceVO>  AlertPluginInstanceService.java:79-79  (+1 -1)
+  was queryAll(): List<AlertPluginInstanceVO>
+  <- AlertPluginInstanceController.getAlertPluginInstance #2 AlertPluginInstanceController.java:193  [in this PR]
+  tests calling it: 1, in AlertPluginInstanceControllerTest.java
+  reached from E2 (1 method on the way, 1 test not followed)
+    @@ 79
+    - List<AlertPluginInstanceVO> queryAll();
+    + List<AlertPluginInstanceVO> queryAll(User loginUser);
+
+CHANGED AlertPluginInstanceService.checkExistPluginInstanceName  checkExistPluginInstanceName(User loginUser, String pluginName): boolean  AlertPluginInstanceService.java:86-86  (+1 -1)
+  was checkExistPluginInstanceName(String pluginName): boolean
+  <- AlertPluginInstanceController.verifyGroupName AlertPluginInstanceController.java:213  [in this PR]
+  tests calling it: 2, in AlertPluginInstanceControllerTest.java (2)
+  reached from E3 (1 method on the way, 2 tests not followed)
+    @@ 86
+    - boolean checkExistPluginInstanceName(String pluginName);
+    + boolean checkExistPluginInstanceName(User loginUser, String pluginName);
+
+CHANGED AlertPluginInstanceServiceImpl.getById  getById(User loginUser, int id): AlertPluginInstance  AlertPluginInstanceServiceImpl.java:182-188  (+1 -2)
+  <- AlertPluginInstanceController.getAlertPluginInstance AlertPluginInstanceController.java:178
+  tests calling it: 2, in AlertPluginInstanceControllerTest.java, AlertPluginInstanceServiceTest.java
+  reached from E4 (1 method on the way, 2 tests not followed)
+  no longer raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when !canOperatorPermissions(loginUser, null, AuthorizationType.ALERT_PLUGIN_INSTANCE, ApiFuncIdentificationConstant.ALARM_INSTANCE_MANAGE)
+  now raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when !canOperatorPermissions(loginUser, null, AuthorizationType.ALERT_PLUGIN_INSTANCE, ALARM_INSTANCE_MANAGE)
+    @@ 183
+      public AlertPluginInstance getById(User loginUser, int id) {
+    -     if (!canOperatorPermissions(loginUser, null, AuthorizationType.ALERT_PLUGIN_INSTANCE,
+    -             ApiFuncIdentificationConstant.ALARM_INSTANCE_MANAGE)) {
+    +     if (!canOperatorPermissions(loginUser, null, AuthorizationType.ALERT_PLUGIN_INSTANCE, ALARM_INSTANCE_MANAGE)) {
+              throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+
+CHANGED AlertPluginInstanceServiceImpl.queryAll  queryAll(User loginUser): List<AlertPluginInstanceVO>  AlertPluginInstanceServiceImpl.java:190-195  (+2 -1)
+  was queryAll(): List<AlertPluginInstanceVO>
+  <- AlertPluginInstanceController.getAlertPluginInstance #2 AlertPluginInstanceController.java:193  [in this PR]
+  tests calling it: 4, in AlertPluginInstanceServiceTest.java (3), AlertPluginInstanceControllerTest.java
+  reached from E2 (1 method on the way, 4 tests not followed)
+  -> now calls AlertPluginInstanceServiceImpl.checkAlertPluginInstanceViewPermission AlertPluginInstanceServiceImpl.java:216
+    @@ 190
+      @Override
+    - public List<AlertPluginInstanceVO> queryAll() {
+    + public List<AlertPluginInstanceVO> queryAll(User loginUser) {
+    +     checkAlertPluginInstanceViewPermission(loginUser);
+          List<AlertPluginInstance> alertPluginInstances = alertPluginInstanceMapper.queryAllAlertPluginInstanceList();
+
+CHANGED AlertPluginInstanceServiceImpl.checkExistPluginInstanceName  checkExistPluginInstanceName(User loginUser, String pluginInstanceName): boolean  AlertPluginInstanceServiceImpl.java:197-201  (+2 -1)
+  was checkExistPluginInstanceName(String pluginInstanceName): boolean
+  <- AlertPluginInstanceController.verifyGroupName AlertPluginInstanceController.java:213  [in this PR]
+  tests calling it: 5, in AlertPluginInstanceServiceTest.java (3), AlertPluginInstanceControllerTest.java (2)
+  reached from E3 (1 method on the way, 5 tests not followed)
+  -> now calls checkAlertPluginInstanceViewPermission (as above)
+    @@ 197
+      @Override
+    - public boolean checkExistPluginInstanceName(String pluginInstanceName) {
+    + public boolean checkExistPluginInstanceName(User loginUser, String pluginInstanceName) {
+    +     checkAlertPluginInstanceViewPermission(loginUser);
+          return alertPluginInstanceMapper.existInstanceName(pluginInstanceName) == Boolean.TRUE;
+
+CHANGED AlertPluginInstanceServiceImpl.listPaging  listPaging(User loginUser, String searchVal, int pageNo, int pageSize): PageInfo<AlertPluginInstanceVO>  AlertPluginInstanceServiceImpl.java:203-214  (+1 -0)
+  <- AlertPluginInstanceController.listPaging AlertPluginInstanceController.java:247
+  tests calling it: 4, in AlertPluginInstanceServiceTest.java (3), AlertPluginInstanceControllerTest.java
+  reached from E1 (1 method on the way, 4 tests not followed)
+  -> now calls checkAlertPluginInstanceViewPermission (as above)
+    @@ 204
+      public PageInfo<AlertPluginInstanceVO> listPaging(User loginUser, String searchVal, int pageNo, int pageSize) {
+    +     checkAlertPluginInstanceViewPermission(loginUser);
+
+
+NEW AlertPluginInstanceServiceImpl.checkAlertPluginInstanceViewPermission  checkAlertPluginInstanceViewPermission(User loginUser): void  AlertPluginInstanceServiceImpl.java:216-220  (+5 -0)
+  <- AlertPluginInstanceServiceImpl.queryAll AlertPluginInstanceServiceImpl.java:192  [in this PR]
+  <- AlertPluginInstanceServiceImpl.checkExistPluginInstanceName AlertPluginInstanceServiceImpl.java:199  [in this PR]
+  <- AlertPluginInstanceServiceImpl.listPaging AlertPluginInstanceServiceImpl.java:205  [in this PR]
+  reached from E1, E2, E3 (6 methods on the way, 13 tests not followed)
+    @@ 216
+    + private void checkAlertPluginInstanceViewPermission(User loginUser) {
+    +     if (!canOperatorPermissions(loginUser, null, AuthorizationType.ALERT_PLUGIN_INSTANCE, ALARM_INSTANCE_MANAGE)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+    + }
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /alert-plugin-instances: AlertPluginInstanceController.listPaging AlertPluginInstanceController.java:231
+  (@RequestMapping("alert-plugin-instances") @GetMapping())
+  -> AlertPluginInstanceServiceImpl.listPaging AlertPluginInstanceController.java:247  [CHANGED]
+    -> AlertPluginInstanceServiceImpl.checkAlertPluginInstanceViewPermission AlertPluginInstanceServiceImpl.java:205  [NEW]
+
+E2 GET /alert-plugin-instances/list: AlertPluginInstanceController.getAlertPluginInstance #2 AlertPluginInstanceController.java:188  [CHANGED]
+  (@RequestMapping("alert-plugin-instances") @GetMapping(value = "/list"))
+  -> AlertPluginInstanceService.queryAll AlertPluginInstanceController.java:193  [CHANGED]
+  -> AlertPluginInstanceServiceImpl.queryAll AlertPluginInstanceController.java:193  [CHANGED]
+    -> AlertPluginInstanceServiceImpl.checkAlertPluginInstanceViewPermission AlertPluginInstanceServiceImpl.java:192  [NEW]
+
+E3 GET /alert-plugin-instances/verify-name: AlertPluginInstanceController.verifyGroupName AlertPluginInstanceController.java:204  [CHANGED]
+  (@RequestMapping("alert-plugin-instances") @GetMapping(value = "/verify-name"))
+  -> AlertPluginInstanceService.checkExistPluginInstanceName AlertPluginInstanceController.java:213  [CHANGED]
+  -> AlertPluginInstanceServiceImpl.checkExistPluginInstanceName AlertPluginInstanceController.java:213  [CHANGED]
+    -> AlertPluginInstanceServiceImpl.checkAlertPluginInstanceViewPermission AlertPluginInstanceServiceImpl.java:199  [NEW]
+
+E4 GET /alert-plugin-instances/{id}: AlertPluginInstanceController.getAlertPluginInstance AlertPluginInstanceController.java:172
+  (@RequestMapping("alert-plugin-instances") @GetMapping(value = "/{id}"))
+  -> AlertPluginInstanceServiceImpl.getById AlertPluginInstanceController.java:178  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/AlertPluginInstanceServiceImpl.java (changed)
+  @@ -20 +20
+  +import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.ALARM_INSTANCE_MANAGE;
+  @@ -24 +25
+  -import org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant;
+
+TESTS touched: 16
+  AlertPluginInstanceControllerTest.java: changed testGetAlertPluginInstanceList, testVerifyGroupName, testVerifyGroupNamePluginInstanceNameExist
+  AlertPluginInstanceServiceTest.java: changed testUpdate, testGetById, testCheckExistPluginInstanceName, testListPaging, testQueryAll; new testCheckExistPluginInstanceNameWithoutPermission, testCheckExistPluginInstanceNameWithOperationPermission, testListPagingWithoutPermission, testListPagingWithOperationPermission, testQueryAllWithoutPermission, testQueryAllWithOperationPermission, grantAlertPluginInstanceViewPermission; removed getGlobalAlertGroup
+
+Files named above, by folder:
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/: AlertPluginInstanceController.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/: AlertPluginInstanceService.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/: AlertPluginInstanceServiceImpl.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/: AlertPluginInstanceControllerTest.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/: AlertPluginInstanceServiceTest.java

@@ -1,0 +1,31 @@
+{
+ "pr": "18284",
+ "arm": "C",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.0599461,
+ "wall_s": 28,
+ "input": 6,
+ "cache_write": 17655,
+ "cache_read": 8066,
+ "output": 1499,
+ "prompt_chars": 1233,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 27226,
+ "answer": "Endpoints 1\u20138 below call a changed method directly, or through the service layer. Endpoints 9\u201313 reach it only through other methods. I used the prmap call graph and did not open the source to check it further.\n\n- **New checks:** the lineage and list endpoints now run a project permission check (`checkProjectAndAuthThrowException` with `WORKFLOW_DEFINITION`).\n- **New exception:** `taskDependentMsg` also throws `ServiceException(PROJECT_NOT_FOUND)` when the project is missing.\n- **Signatures:** the changed service methods gained a `loginUser` parameter. prmap reports no broken call sites.\n\n**AT RISK** lists callers outside the changed code whose behaviour can change. Each one reaches `taskDependentMsg` through methods the PR changed, and `taskDependentMsg` now checks permission and throws. Both `updateWorkflowDefinition` (line 656) and `doBatchOperateWorkflowDefinition` (line 1415) call `updateDagDefine`. The `WorkflowDefinitionServiceImpl.java:1269` and `:1295` call sites are in `batchCopyWorkflowDefinition` and `batchMoveWorkflowDefinition`.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-definition/query-workflow-definition-list\nGET /projects/{projectCode}/workflow-definition/query-task-definition-list\nGET /projects/{projectCode}/lineages/query-by-name\nGET /projects/{projectCode}/lineages/{workFlowCode}\nGET /projects/{projectCode}/lineages/list\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nGET /projects/{projectCode}/lineages/query-dependent-tasks\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPUT /projects/{projectCode}/workflow-definition/{code}\n(non-HTTP) PythonGateway.createOrUpdateWorkflow\n\nAT RISK\nWorkflowDefinitionServiceImpl.java:656 (`updateWorkflowDefinition` \u2192 `updateDagDefine`, which now reaches the permission check and `PROJECT_NOT_FOUND` throw in `taskDependentMsg`)\nWorkflowDefinitionServiceImpl.java:1415 (`doBatchOperateWorkflowDefinition` \u2192 `updateDagDefine`; this affects batch copy and batch move)\nWorkflowDefinitionServiceImpl.java:1269 (`batchCopyWorkflowDefinition` \u2192 `doBatchOperateWorkflowDefinition`)\nWorkflowDefinitionServiceImpl.java:1295 (`batchMoveWorkflowDefinition` \u2192 `doBatchOperateWorkflowDefinition`)\nWorkflowDefinitionServiceImpl.java:822 (`batchDeleteWorkflowDefinitionByCodes` \u2192 `deleteWorkflowDefinitionByCode`)\nWorkflowDefinitionController.java:608 (`deleteWorkflowDefinitionByCode` \u2192 service `deleteWorkflowDefinitionByCode`)\nPythonGateway.java:261 (`createOrUpdateWorkflow` \u2192 `updateWorkflowDefinition`; this call is not an HTTP request, so the Python gateway's user must now hold project permission)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a08de7bb4feecf625735d87d8e57d70591061ec1..HEAD"
+   },
+   "result_chars": 38209,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -1,0 +1,39 @@
+{
+ "pr": "18561",
+ "arm": "C",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0396561,
+ "wall_s": 32,
+ "input": 8,
+ "cache_write": 8012,
+ "cache_read": 13401,
+ "output": 1827,
+ "prompt_chars": 1201,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 23248,
+ "answer": "The map shows 31 entry points reaching the changed code. Four of them are not HTTP endpoints: E28 to E30 are `PythonGateway` public methods and E31 is `TaskStartLifecycleEventHandler.handle`, so I left them out of ENDPOINTS. I worked from the prmap output only and did not open the source files to check it.\n\nFor AT RISK I took every call prmap flagged as now able to meet a new `ServiceException`, plus the outside callers of the other changed methods. Those other methods now check write permission instead of the old project-and-auth check.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/batch-start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\nWorkflowDefinitionController.java:255 (`onlineWorkflowDefinition`, now raises `ServiceException`)\nWorkflowDefinitionController.java:358 (`onlineWorkflowDefinition`, now raises `ServiceException`)\nWorkflowDefinitionController.java:361 (`offlineWorkflowDefinition`, now raises `ServiceException`)\nPythonGateway.java:280 (`onlineWorkflowDefinition`)\nPythonGateway.java:333 (`onlineWorkflowDefinition`)\nPythonGateway.java:365 (`onlineWorkflowDefinition`)\nPythonGateway.java:531 (`onlineWorkflowDefinition`)\nPythonGateway.java:260 (`offlineWorkflowDefinition`)\nPythonGateway.java:341 (`offlineWorkflowDefinition`)\nWorkflowInstanceController.java:188 (`updateWorkflowInstance`, now raises `ServiceException`)\nPythonGateway.java:378 (`triggerWorkflowDefinition`, permission check changed)\nPythonGateway.java:334 (`insertSchedule`, permission check changed)\nPythonGateway.java:342 (`updateSchedule`, permission check changed)\nPythonGateway.java:349 (`onlineScheduler`, permission check changed)\nTaskGroupServiceImpl.java:250 (`forceStartTaskInstance`, permission check changed)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "7eed4bf825eff4a9066974253da20ce3c153c987..HEAD"
+   },
+   "result_chars": 2297,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run6-ds-18561/017b4d40-22bf-4e17-af21-17f374472e88/tool-results/; grep -E \"^CHANGED|^  <-|^E[0-9]+|^! |BREAKS\" toolu_01Esp7b8jwpkwsqd7EtiFhtx.txt | cut -c1-220"
+   },
+   "result_chars": 13491,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

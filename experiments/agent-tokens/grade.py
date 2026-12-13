@@ -14,8 +14,8 @@ def endpoints(answer: str) -> set[str]:
     m = re.search(r"ENDPOINTS\**:?\s*\n(.*?)(?:\n\s*[#*]*\s*AT RISK|\Z)", answer, re.S)
     out = set()
     for line in (m.group(1) if m else "").splitlines():
-        hit = re.search(r"\b(GET|POST|PUT|DELETE|PATCH)\s+`?(/?[\w{][^\s`]*)", line)  # some omit the leading /
-        if hit:
+        # Every route on the line: one answer (#18316, seventh run) named two removed routes in one sentence.
+        for hit in re.finditer(r"\b(GET|POST|PUT|DELETE|PATCH)\s+`?(/?[\w{][^\s`]*)", line):  # some omit the /
             path = hit.group(2).rstrip(").,;:")  # "POST /signOut)." in a sentence
             out.add(f"{hit.group(1)} /{path.strip('/')}".replace("//", "/"))
     return out

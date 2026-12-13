@@ -1,0 +1,158 @@
+PR apache/dolphinscheduler#18560: [Improvement-18558][API] Harden user list access and responses
+base ffeba8f906, head 802ba6dc44
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,131 files at the head commit (2,540 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+Each caller list is every call to that method prmap found in those files, through interfaces and base classes included; calls by reflection or through a stored function value are not seen.
+
+! UsersServiceImpl.queryUserList #2 now raises ServiceException
+
+CHANGED UsersController.listAll  listAll(@RequestAttribute(value = Constants.SESSION_USER) User loginUser): Result<List<UserSimpleInfoVO>>  UsersController.java:297-302  (+1 -1)
+  was listAll(@RequestAttribute(value = Constants.SESSION_USER) User loginUser): Result<List<User>>
+  is itself an entry point: GET /users/list-all  (@RequestMapping("/users") @GetMapping(value = "/list-all"))
+    @@ 299
+      @ApiException(USER_LIST_ERROR)
+    - public Result<List<User>> listAll(@RequestAttribute(value = Constants.SESSION_USER) User loginUser) {
+    + public Result<List<UserSimpleInfoVO>> listAll(@RequestAttribute(value = Constants.SESSION_USER) User loginUser) {
+          return Result.success(usersService.queryUserList(loginUser));
+
+CHANGED UsersService.queryUserList #2  queryUserList(User loginUser): List<UserSimpleInfoVO>  UsersService.java:151-151  (+1 -1)
+  was queryUserList(User loginUser): List<User>
+  <- UsersController.listAll UsersController.java:301  [in this PR]
+  reached from E1 (1 method on the way)
+    @@ 150
+    - List<User> queryUserList(User loginUser);
+    + List<UserSimpleInfoVO> queryUserList(User loginUser);
+
+CHANGED UsersServiceImpl.queryUserList #2  queryUserList(User loginUser): List<UserSimpleInfoVO>  UsersServiceImpl.java:800-809  (+5 -3)
+  was queryUserList(User loginUser): List<User>
+  <- UsersController.listAll UsersController.java:301  [in this PR]
+  tests calling it: 1, in UsersServiceTest.java
+  reached from E1 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isAdmin BaseServiceImpl.java:53
+  -> now calls toList: dolphinscheduler-api-test/dolphinscheduler-api-test-case/src/test/java/org/apache/dolphinscheduler/api/test/utils/JSONUtils.java:162, dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:177
+  no longer calls: canOperatorPermissions
+  no longer raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when !canOperatorPermissions(loginUser, null, AuthorizationType.ACCESS_TOKEN, USER_MANAGER)
+  now raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when !isAdmin(loginUser)
+  returned before: userDao.queryEnabledUsers()
+  now returns: userDao.queryEnabledUsers().stream() .map(UserSimpleInfoVO::new) .collect(Collectors.toList())
+    @@ 800
+      @Override
+    - public List<User> queryUserList(User loginUser) {
+    + public List<UserSimpleInfoVO> queryUserList(User loginUser) {
+          // only admin can operate
+    -     if (!canOperatorPermissions(loginUser, null, AuthorizationType.ACCESS_TOKEN, USER_MANAGER)) {
+    +     if (!isAdmin(loginUser)) {
+              throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+          }
+    -     return userDao.queryEnabledUsers();
+    +     return userDao.queryEnabledUsers().stream()
+    +             .map(UserSimpleInfoVO::new)
+    +             .collect(Collectors.toList());
+      }
+
+NEW UserSimpleInfoVO.UserSimpleInfoVO  UserSimpleInfoVO(User user)  UserSimpleInfoVO.java:31-34  (+4 -0)
+  no callers in this repository
+    @@ 31
+    + public UserSimpleInfoVO(User user) {
+    +     this.id = user.getId();
+    +     this.userName = user.getUserName();
+    + }
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /users/list-all: UsersController.listAll UsersController.java:297  [CHANGED]
+  (@RequestMapping("/users") @GetMapping(value = "/list-all"))
+  -> UsersService.queryUserList #2 UsersController.java:301  [CHANGED]
+  -> UsersServiceImpl.queryUserList #2 UsersController.java:301  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java (changed)
+  @@ -38 +38
+  +import org.apache.dolphinscheduler.api.vo.UserSimpleInfoVO;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/UsersService.java (changed)
+  @@ -21 +21
+  +import org.apache.dolphinscheduler.api.vo.UserSimpleInfoVO;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java (changed)
+  @@ -20 +20
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.USER_MANAGER;
+  @@ -29 +27
+  +import org.apache.dolphinscheduler.api.vo.UserSimpleInfoVO;
+  @@ -31 +30
+  -import org.apache.dolphinscheduler.common.enums.AuthorizationType;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/vo/UserSimpleInfoVO.java (new file)
+  @@ -1 +1
+  +/*
+  + * Licensed to the Apache Software Foundation (ASF) under one or more
+  + * contributor license agreements.  See the NOTICE file distributed with
+  + * this work for additional information regarding copyright ownership.
+  + * The ASF licenses this file to You under the Apache License, Version 2.0
+  + * (the "License"); you may not use this file except in compliance with
+  + * the License.  You may obtain a copy of the License at
+  + *
+  + *    http://www.apache.org/licenses/LICENSE-2.0
+  + *
+  + * Unless required by applicable law or agreed to in writing, software
+  + * distributed under the License is distributed on an "AS IS" BASIS,
+  + * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  + * See the License for the specific language governing permissions and
+  + * limitations under the License.
+  + */
+  +package org.apache.dolphinscheduler.api.vo;
+  +import org.apache.dolphinscheduler.dao.entity.User;
+  +import lombok.Data;
+  +@Data
+  +public class UserSimpleInfoVO {
+  +    private Integer id;
+  +    private String userName;
+  +}
+dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/User.java (changed)
+  @@ -30 +30
+  +import com.fasterxml.jackson.annotation.JsonIgnore;
+  @@ -40 +41
+  +    @JsonIgnore
+  User's fields changed, so routes that return it may send something different (found by their declared return type; one returning it inside an untyped result is not):
+    GET /users/get-user-info: UsersController.getUserInfo UsersController.java:280
+    GET /users/list: UsersController.listUser UsersController.java:289
+    POST /users/activate: UsersController.activateUser UsersController.java:341
+    POST /users/create: UsersController.createUser UsersController.java:75
+    POST /users/register: UsersController.registerUser UsersController.java:316
+    POST /users/update: UsersController.updateUser UsersController.java:123
+dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/UserMapper.xml (changed, not read by prmap)
+  @@ -133 +133
+  -        select
+  -        <include refid="baseSql"/>
+  +        select id, user_name
+dolphinscheduler-ui/src/service/modules/users/types.ts (changed)
+  @@ -100 +100
+  -  userPassword: string
+  -  email: string
+  -  phone: string
+  -  userType: string
+  -  tenantId: number
+  -  state: number
+  -  tenantCode?: any
+  -  queueName?: any
+  -  alertGroup?: any
+  -  queue: string
+  -  createTime: string
+  -  updateTime: string
+
+TESTS touched: 2
+  UsersControllerTest.java: changed testListAll
+  UsersServiceTest.java: changed testQueryUserList
+
+Files changed but not mapped: dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/User.java, dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/UserMapper.xml, dolphinscheduler-ui/src/service/modules/users/types.ts
+
+Files named above, by folder:
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/: UsersController.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/: UsersService.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/: BaseServiceImpl.java, UsersServiceImpl.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/vo/: UserSimpleInfoVO.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/: UsersControllerTest.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/: UsersServiceTest.java
