@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uflVzeTGhpKK2dvVjtWgmYnpUI8P/+H3rz78JoW98xk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0T/OyP5wtOaTIGnOtiZKmGUSJH4Gm9xW6Bm09RKX8G4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#3206 Avoid creating the discarded reflective adapter for the runtime type</title>
 <style>
 :root {
@@ -312,7 +312,7 @@ h1 {
   z-index: 6; cursor: col-resize; touch-action: none;
 }
 .resizer:hover, .resizer:focus-visible, .resizer.dragging { background: linear-gradient(90deg, transparent 4px, var(--focus) 4px, var(--focus) 6px, transparent 6px); outline: none; }
-.col { position: relative; z-index: 1; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
+.col { position: relative; z-index: 1; flex: none; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
 .wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .wires.base { z-index: 0; }
 .wires.over { z-index: 3; }  /* not "top": that is the page header's class, and its padding and
@@ -692,6 +692,8 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .box .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 7px; border-radius: 9px;
   font: 600 11px/1.4 var(--sans); white-space: nowrap; }
 .box .t.beh { color: var(--beh); background: var(--beh-bg); }
+/* While columns are measured, a changed method takes the width its name and tags need. */
+.board.measuring .box:not(.context) { width: max-content; }
 /* Behaviour changes picked out: everything else steps back. */
 .spot-beh .box:not(.beh) { opacity: 0.25; }
 .spot-beh .wires.base .wire { opacity: 0.25; }
@@ -1404,6 +1406,30 @@ function boxNode(b) {
   board.append(topSvg);
 })();
 
+// Each column is as wide as its widest changed method needs, name and tags whole. Outside callers do not widen
+// it: they are one line with their full name in the hover note, and a long test name had pushed the changed code
+// off screen. It counts what the filters leave on screen, folded files included, so opening a file never moves
+// a column; a filter re-sizes them. A name past COL_MAX still ends in "…".
+const COL_MIN = 288, COL_MAX = 640;
+function sizeColumns() {
+  const shut = [mapEl, ...folds.map(f => f.body)].filter(n => n.hidden);
+  shut.forEach(n => { n.hidden = false; });
+  const card = compEl.values().next().value;
+  const cs = card ? getComputedStyle(card) : null;
+  const chrome = cs ? ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((n, k) => n + parseFloat(cs[k]), 0) : 0;
+  board.classList.add("measuring");
+  const need = colEls.map(() => COL_MIN);
+  for (const [id, node] of boxEl) {
+    if (node.hidden || node.classList.contains("context")) continue;
+    const k = compOf.get(boxes.get(id).component).rank;
+    // Fractional width, and a pixel over: a name a fraction of a pixel too wide still gets its "…".
+    need[k] = Math.max(need[k], Math.ceil(node.getBoundingClientRect().width / zoom + chrome) + 1);
+  }
+  board.classList.remove("measuring");
+  shut.forEach(n => { n.hidden = true; });
+  colEls.forEach((col, i) => { col.style.width = `${Math.min(COL_MAX, need[i])}px`; });
+}
+
 function toggleFold(fold, open) {
   const show = open ?? fold.body.hidden;
   fold.body.hidden = !show;
@@ -1490,6 +1516,7 @@ function applyFilters() {
   }
   for (const col of colEls) col.hidden = ![...col.children].some(c => !c.hidden);
   labelFolds();
+  sizeColumns();
   if (state.sel && !isVisible(boxes.get(state.sel))) select(null);
   route();
   if (state.view === "list") renderList();
