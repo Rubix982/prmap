@@ -924,7 +924,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             callers = sum(1 for c in b["callers"] if not c["touched"] and not c["test"])
             raising.append((callers, b, names))
     for callers, b, names in sorted(raising, key=lambda x: -x[0])[:3]:
-        hints.append({"level": "warn", "box": b["id"],
+        hints.append({"level": "warn", "box": b["id"], "kind": "behaviour",
                       "text": f"{b['qual']} now raises {', '.join(names[:3])}"
                               + (f", and {callers} {'caller' if callers == 1 else 'callers'} outside this PR may meet it"
                                  if callers else "")})

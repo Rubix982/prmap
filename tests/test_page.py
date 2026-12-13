@@ -242,9 +242,9 @@ def test_hostile_text_is_shown_not_run(demo_model, tmp_path):
 def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model, tmp_path):
     out = run_in_browser(render(demo_model), tmp_path, TIPS)
     assert "error" not in out, out
-    # The card is one line: the name and a tag saying the signature changed. What create_order takes is in
-    # its hover note, with idempotency_key marked as new; self is not shown.
-    assert out["row"] == "~ create_order new signature" and out["rowExtras"] == 0
+    # The card is one line: the name, a tag saying the signature changed and one naming what behaves
+    # differently. What create_order takes is in its hover note, with idempotency_key marked as new; self is not shown.
+    assert out["row"] == "~ create_order new signature Δ returns" and out["rowExtras"] == 0
     assert out["sigLine"] == "cart, coupon, idempotency_key=None"
     assert out["added"] == ["idempotency_key=None"]
     assert "Takes" in out["boxTip"] and "idempotency_key=None" in out["boxTip"]
@@ -301,7 +301,8 @@ def test_a_long_card_starts_as_an_index_of_its_files(tmp_path):
     out = run_in_browser(render(m), tmp_path, FOLDS)
     assert "error" not in out, out
     assert out["long"] and out["folded"] == 2
-    assert out["rows"] == ["▸core.py18 changed", "▸use.py18 callers"]
+    # Every f now multiplies, so each returns something else: the folded file says 18 of them behave differently.
+    assert out["rows"] == ["▸core.py18 changedΔ 18", "▸use.py18 callers"]
     assert out["shownFolded"] == 0 and out["wires"] == len(m["edges"])  # every line drawn, from the file rows
     assert out["shownAfterOpen"] == 18
 
@@ -552,3 +553,74 @@ def test_the_page_starts_quiet_and_opens_on_request(demo_model, tmp_path):
     assert out["theme"] == ["◐", "Theme: match system"]
     # Without branch names there is no "Merging into" line; the PR is still named.
     assert not out["refs"] and out["repo"] == "acme/shop #7"
+
+
+BEHAVIOUR_SPOT = """
+setTimeout(() => {
+  const qa = s => [...document.querySelectorAll(s)], out = {};
+  try {
+    const still = document.createElement("style"); still.textContent = "* { transition: none !important; }"; document.head.append(still);
+    out.tags = qa(".box").filter(b => b.querySelector(".t.beh")).map(b => [b.querySelector(".n").textContent, b.querySelector(".t.beh").textContent]);
+    out.marked = qa(".box.beh").length;
+    const chip = document.getElementById("behchip");
+    out.chip = [chip.textContent, chip.getAttribute("aria-pressed")];
+    chip.click();
+    const plain = qa(".box").find(b => !b.classList.contains("beh") && b.offsetParent);
+    const marked = qa(".box.beh").find(b => b.offsetParent);
+    out.dimmed = [getComputedStyle(plain).opacity, getComputedStyle(marked).opacity, chip.getAttribute("aria-pressed")];
+    document.querySelector('.viewtoggle button[data-view="list"]').click();
+    out.listRows = qa(".list tbody tr").length;
+    out.listNotes = qa(".list tbody .beh").length;
+    document.querySelector('.viewtoggle button[data-view="map"]').click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "b" }));
+    out.offAgain = [getComputedStyle(plain).opacity, chip.getAttribute("aria-pressed")];
+    const box = qa(".box").find(b => b.querySelector(".n").textContent === "create_order");
+    box.dispatchEvent(new MouseEvent("mouseenter", { clientX: 300, clientY: 300 }));
+    box.click();
+    out.heading = [...document.querySelectorAll(".panel h2")].map(h => h.textContent).find(t => t.includes("Behaviour"));
+    box.click();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__copied = t; } } });
+    [...document.querySelectorAll(".act")].find(b => b.textContent.startsWith("Copy")).click();
+    document.querySelector('.viewtoggle button[data-view="components"]').click();
+    out.cardLines = qa(".ccard .cb").map(n => n.textContent);
+    out.hintMarks = qa(".hints .lv").map(n => n.textContent);
+  } catch (e) { out.error = String(e); }
+  setTimeout(() => {
+    const tip = document.querySelector(".tip");
+    out.tipLine = tip.hidden ? "" : (tip.querySelector(".behline") || {}).textContent || "";
+    out.copied = window.__copied || "";
+    const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+  }, 500);
+}, 1200);
+"""
+
+
+def test_methods_that_behave_differently_are_marked_and_can_be_picked_out(demo_model, tmp_path):
+    m = copy.deepcopy(demo_model)
+    co = next(b for b in m["boxes"] if b["qual"] == "OrderService.create_order")
+    # A "now raises" hint as prmap writes it now, and one from a map made before hints had a kind.
+    m["hints"] = [{"level": "warn", "box": co["id"], "kind": "behaviour", "text": f"{co['qual']} now raises KeyError"},
+                  {"level": "warn", "box": co["id"], "text": f"{co['qual']} now raises ValueError"}] + m["hints"]
+    out = run_in_browser(render(m), tmp_path, BEHAVIOUR_SPOT)
+    assert "error" not in out, out
+    beh = [b for b in demo_model["boxes"] if b.get("behaviour")]
+    order = ["raises", "returns", "writes"]
+    # A row per method whose behaviour changed, its tag naming the kinds in a fixed order; no other row has one.
+    assert out["marked"] == len(beh) and len(out["tags"]) == len(beh)
+    want = {b["name"]: "Δ " + ", ".join(k for k in order if k in b["behaviour"]) for b in beh}
+    assert all(want[name] == tag for name, tag in out["tags"])
+    # The chip counts them outside tests and is off at first; on, it dims every other method; B turns it off.
+    shown = sum(1 for b in beh if not b["test"])
+    assert out["chip"] == [f"ΔBehaviour changed{shown}", "false"]
+    assert float(out["dimmed"][0]) < 0.5 and out["dimmed"][1] == "1" and out["dimmed"][2] == "true"
+    assert out["offAgain"] == ["1", "false"]
+    # The list, while it is on, holds just them; each says what changed.
+    assert out["listRows"] == out["listNotes"] > 0
+    # create_order: what changed, in its hover note and as the side panel's section.
+    assert out["tipLine"].startswith("Δ ") and "return" in out["tipLine"]
+    assert out["heading"].startswith("ΔBehaviour changed")
+    # The copied notes list them; a component card that holds some says how many.
+    assert "**Behaviour changed**" in out["copied"] and "create_order" in out["copied"].split("**Behaviour changed**")[1]
+    assert out["cardLines"] and all(t.startswith("Δ ") and t.endswith("differently") for t in out["cardLines"])
+    # Both "now raises" hints wear the same mark; the others keep theirs.
+    assert out["hintMarks"][:2] == ["Δ", "Δ"] and "Δ" not in out["hintMarks"][2:]
