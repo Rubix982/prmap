@@ -19,6 +19,7 @@ from .model import Def
 from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty,
                       sole_implementation)
 from .syntax import fit
+from . import side_effects
 from .behaviour import diff as behaviour_diff, exception_name
 from .entry import entry_of, evidence
 from .trace import reach
@@ -946,6 +947,15 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         f"{len(components)} components ({time.time() - t0:.1f}s)")
 
     others = other_changes(repo, mb, head_sha, changes, list(boxes.values()), lines_base, lines_head)
+    # What agents otherwise search for: whether a removed name is still mentioned anywhere, and which routes
+    # return a class whose fields changed (side_effects.py).
+    gone = side_effects.removed_names(out_boxes, others)
+    found = side_effects.mentions(repo, head_sha, list(gone))
+    removed_mentions = {n: {"kind": k, "places": found.get(n, [])} for n, k in gone.items() if n in found}
+    for path, ret in side_effects.routes_returning(all_head, others).items():
+        for o in others:
+            if o["path"] == path:
+                o["returned_by"] = ret
     # Where the interceptors a change is reached through are registered, and for which paths: Spring's
     # addInterceptors, whose body names the path patterns. Without it a reader has to search for them.
     labels = [e["label"] or "" for b in out_boxes for e in (b.get("reach") or {}).get("ends", [])]
@@ -978,6 +988,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         "sources": sources,
         "off_map": off_map,
         "other_changes": others,
+        "removed_mentions": removed_mentions,
         "registrations": registrations,
         "coverage": {"files": len(head_defs), "by_family": dict(by_lang.most_common())},
         "partly_read": {"changed": sorted(set(partly_read) & {c.path for c in changes}),

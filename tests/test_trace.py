@@ -204,9 +204,10 @@ def test_text_lists_callers_and_routes_with_every_place_openable(demo_model, tmp
     create = text[text.index("CHANGED OrderService.create_order"):].split("\n\n")[0]
     assert f"reached from E1, {eid} (" in create  # E1: POST /admin/carts/import
     # Files are named by their last part; the full paths of only the files named are listed at the end.
-    body, legend = text.split("Files named above:\n")
-    assert "  routes.py = shop/api/routes.py" in legend
-    assert all(f" {line.split(' = ')[0].strip()}:" in body for line in legend.strip().splitlines())
+    body, legend = text.split("Files named above, by folder:\n")
+    assert "  shop/api/: admin.py, routes.py" in legend
+    named = [n for line in legend.strip().splitlines() for n in line.split(": ", 1)[1].split(", ")]
+    assert named and all(f" {n}:" in body for n in named)
     # A saved map reads back as the same text.
     saved = tmp_path / "map.json"
     saved.write_text(json.dumps(demo_model))

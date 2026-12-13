@@ -281,7 +281,10 @@ method now returns, raises and writes differently. It also carries the change
 itself: each method's changed lines, and every other changed line
 outside the tests (imports, fields, and files prmap does not parse, such as
 SQL in XML or YAML settings), so an agent need not run `git diff`. A line says
-which files prmap read to find callers. An agent such as Claude Code can run
+which files prmap read to find callers. For a removal it says whether any file
+at the head still mentions each removed method, constant, class or route path,
+and when a class's fields change it lists the routes that return that class,
+because those are what agents went searching for with the map in hand. An agent such as Claude Code can run
 it itself, or you can paste it into a prompt.
 
 In tests on Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet 5.5)

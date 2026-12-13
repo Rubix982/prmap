@@ -7,6 +7,7 @@ methods is written once, not under each of them (DolphinScheduler #18845: 43 KB 
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 
 MAX_CALLERS = 40  # non-test callers listed per method; the rest are counted
@@ -31,6 +32,8 @@ def as_text(model: dict) -> str:
             paths |= {c["path"] for c in b.get("callees", []) if c.get("new")}
             paths |= {st["path"] for e in ((b.get("reach") or {}).get("ends") or []) for st in e["steps"]}
     paths |= {r["path"] for r in model.get("registrations") or []}
+    paths |= {r["path"] for o in model.get("other_changes") or [] for r in (o.get("returned_by") or {}).get("routes", [])}
+    paths |= {p["path"] for m in (model.get("removed_mentions") or {}).values() for p in m["places"]}
     same: dict[str, list[str]] = defaultdict(list)
     for p in paths:
         same[p.rsplit("/", 1)[-1]].append(p)
@@ -53,12 +56,16 @@ def as_text(model: dict) -> str:
         langs = ", ".join(f"{n:,} {FAMILY_NAMES.get(f, f)}" for f, n in cov["by_family"].items())
         out.append(f"To find callers prmap read {cov['files']:,} files at the head commit ({langs}). It does not read"
                    " other files (XML, SQL, YAML, templates), so it cannot see calls made from them.")
+        out.append("Each caller list is every call to that method prmap found in those files, through interfaces and"
+                   " base classes included; calls by reflection or through a stored function value are not seen.")
     out.append("")
     warnings = [h for h in model.get("hints", []) if h["level"] in ("danger", "warn")]
     out += [f"! {h['text']}" for h in warnings] + ([""] if warnings else [])
 
     changed = sorted((b for b in boxes if b["status"] != "context"),
                      key=lambda b: (b["test"], b["status"] == "deleted", b["path"], b["line"]))
+    seen_diffs: dict[tuple, str] = {}
+    said: set[str] = set()  # lines already written in full, and removed names already looked up
     for b in (b for b in changed if not b["test"]):
         word = {"added": "NEW", "modified": "CHANGED", "deleted": "REMOVED"}[b["status"]]
         out.append(f"{word} {b['qual']}  {b['sig']}  {where(b['path'])}:{b['line']}-{b['end']}"
@@ -89,6 +96,10 @@ def as_text(model: dict) -> str:
         if b.get("was_entry"):
             ev = b.get("was_entry_evidence") or []
             out.append(f"  was an entry point, gone with it: {b['was_entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
+        if b["status"] == "deleted":
+            out += _mention_lines(model, [b["name"]] + ([n for n, m in (model.get("removed_mentions") or {}).items()
+                                                         if m["kind"] == "route path" and b.get("was_entry")
+                                                         and n in b["was_entry"]]), where, said)
         if r and r["ends"]:
             ids = sorted({entry_id[_key(e["steps"][0])] for e in r["ends"]}, key=lambda s: int(s[1:]))
             notes = [_plural(r["methods"], "method") + " on the way"]
@@ -99,15 +110,34 @@ def as_text(model: dict) -> str:
             if r["deeper"]:
                 notes.append("some chains deeper than 8 steps")
             out.append(f"  reached from {', '.join(ids)} ({', '.join(notes)})")
+        # A new call to an interface method lands on it and on its implementation, and on each overload the
+        # arguments fit: one line per method name, with every place (#18561 wrote each new call four times).
+        fresh: dict[str, list[dict]] = {}
         for c in b.get("callees", []):
             if c.get("new"):
-                out.append(f"  -> now calls {c['name']} {where(c['path'])}:{c['line']}")
+                fresh.setdefault(_method_name(c["name"]), []).append(c)
             elif c.get("removed_target"):
                 out.append(f"  -> calls {c['name']}, which this PR removes")
+        for name, group in fresh.items():
+            line = (f"  -> now calls {group[0]['name']} {where(group[0]['path'])}:{group[0]['line']}" if len(group) == 1
+                    else f"  -> now calls {name}: {_places(group, where)}")
+            # A sweeping change (one check swapped for another in 19 methods) says it once in full.
+            out.append(line if line not in said else f"  -> now calls {name} (as above)")
+            said.add(line)
         if b.get("lost_calls"):
-            out.append(f"  no longer calls: {', '.join(b['lost_calls'])}")
+            line = f"  no longer calls: {', '.join(b['lost_calls'])}"
+            out.append(line if line not in said else line + " (as above)")
+            said.add(line)
         out += _behaviour_lines(b.get("behaviour"))
-        out += _diff_lines(b.get("diff") or [])
+        lines = _diff_lines(b.get("diff") or [])
+        same = tuple(re.sub(r"@@ \d+", "@@", x) for x in lines)
+        if lines and same in seen_diffs:
+            at = next((x.strip()[3:] for x in lines if x.strip().startswith("@@ ")), "")
+            out.append(f"    the same changed lines as {seen_diffs[same]} (here at line {at})")
+        else:
+            out += lines
+            if lines:
+                seen_diffs[same] = b["qual"]
         out.append("")
 
     if trees:
@@ -139,6 +169,15 @@ def as_text(model: dict) -> str:
             for h in o["hunks"]:
                 out.append(f"  @@ -{h['old']} +{h['new']}")
                 out += [f"  {line}" for line in h["lines"]]
+            out += _mention_lines(model, [n for n, m in (model.get("removed_mentions") or {}).items()
+                                          if m["kind"] in ("constant", "class") and _from_file(n, m, o)], where, said)
+            ret = o.get("returned_by")
+            if ret:
+                out.append(f"  {ret['class']}'s fields changed, so routes that return it may send something different"
+                           " (found by their declared return type; one returning it inside an untyped result is not):")
+                out += [f"    {r['label']}: {r['name']} {where(r['path'])}:{r['line']}" for r in ret["routes"]]
+                if ret["more"]:
+                    out.append(f"    and {ret['more']} more")
             if o["more"]:
                 out.append(f"  … {o['more']} more changed lines")
         out.append("")
@@ -161,9 +200,50 @@ def as_text(model: dict) -> str:
     out += _review_lines(model.get("review"), boxes)
     shortened = sorted((n, p) for p, n in short.items() if n != p)
     if shortened:
-        out.append("Files named above:")
-        out.extend(f"  {n} = {p}" for n, p in shortened)
+        out.append("Files named above, by folder:")
+        folders: dict[str, list[str]] = defaultdict(list)
+        for n, p in shortened:
+            folders[p[:len(p) - len(n)]].append(n)
+        out.extend(f"  {d}: {', '.join(ns)}" for d, ns in sorted(folders.items()))
     return "\n".join(out).rstrip() + "\n"
+
+
+def _mention_lines(model: dict, names: list[str], where, said: set) -> list[str]:
+    """Whether anything at the head still mentions a removed name (side_effects.py searched every file), once
+    per name: an interface, its implementation and its controller all lose the same one."""
+    out = []
+    for n in dict.fromkeys(names):
+        m = (model.get("removed_mentions") or {}).get(n)
+        if m is None or ("mention:" + n) in said:
+            continue
+        said.add("mention:" + n)
+        if not m["places"]:
+            out.append(f"  no file at the head mentions {n} (searched with git grep, every file)")
+        else:
+            out.append(f"  {n} is still mentioned at: "
+                       + ", ".join(f"{where(p['path'])}:{p['line']}" for p in m["places"])
+                       + (" and more" if len(m["places"]) >= 5 else ""))
+    return out
+
+
+def _from_file(name: str, m: dict, o: dict) -> bool:
+    """A removed constant comes from a line this file lost; a removed class is the file itself."""
+    if m["kind"] == "class":
+        return o["status"] == "deleted" and o["path"].rsplit("/", 1)[-1].rsplit(".", 1)[0] == name
+    return any(line.startswith("-") and name in line for h in o["hunks"] for line in h["lines"])
+
+
+def _method_name(qual: str) -> str:
+    """OrderService.place #2 -> place"""
+    return re.sub(r"\s*#\d+$", "", qual).rsplit(".", 1)[-1]
+
+
+def _places(group: list[dict], where) -> str:
+    """Foo.java:60, :62, FooImpl.java:202: each file once, its lines after it."""
+    by_file: dict[str, list[int]] = {}
+    for c in group:
+        by_file.setdefault(where(c["path"]), []).append(c["line"])
+    return ", ".join(f"{f}:{lines[0]}" + "".join(f", :{n}" for n in lines[1:]) for f, lines in by_file.items())
 
 
 def _key(node: dict) -> tuple:
