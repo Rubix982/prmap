@@ -158,6 +158,7 @@ def as_text(model: dict) -> str:
         out.append(f"Files changed but not mapped: {', '.join(o['path'] for o in off[:20])}"
                    + (f" and {len(off) - 20} more" if len(off) > 20 else ""))
         out.append("")
+    out += _review_lines(model.get("review"), boxes)
     shortened = sorted((n, p) for p, n in short.items() if n != p)
     if shortened:
         out.append("Files named above:")
@@ -238,4 +239,41 @@ def _behaviour_lines(bh: dict | None) -> list[str]:
         if not g:
             continue
         out += [f"  {before}: {x}" for x in g["before"]] + [f"  {now}: {x}" for x in g["now"]]
+    return out
+
+
+def _review_lines(r: dict | None, boxes: list[dict]) -> list[str]:
+    """What reviews recorded for this commit: answers to caller checks, claims checked, what a session read."""
+    if not r:
+        return []
+    out = []
+    order = {"problem": 0, "unclear": 1, "ok": 2}
+    if r.get("checks"):
+        out.append("CALLER CHECKS: one question per caller of a method whose behaviour changed, answered by "
+                   + ", ".join(sorted({c.get("by") or "?" for c in r["checks"]})) + ".")
+        for c in sorted(r["checks"], key=lambda c: (order.get(c["verdict"], 3), c["method"], c["path"], c["line"])):
+            out.append(f"  {c['verdict']}: {c['caller']} {c['path']}:{c['line']} -> {c['method']}: {c['reason']}")
+        out.append("")
+    if r.get("claims"):
+        out.append("REVIEW CLAIMS, checked against the call graph:")
+        for c in r["claims"]:
+            src = (c.get("comment") or {}).get("author") or c.get("by") or ""
+            out.append(f"  {c['verdict']}: {c.get('quote') or c['kind'] + ' ' + c['a'] + (' ' + c['b'] if c.get('b') else '')}"
+                       + (f" ({src})" if src else ""))
+            out.append(f"    {c['evidence']}")
+        out.append("")
+    cov = r.get("coverage")
+    if cov:
+        changed = [b for b in boxes if b["status"] in ("added", "modified", "deleted") and not b["test"]]
+        seen = sum(1 for b in changed if cov["boxes"].get(("-" if b["status"] == "deleted" else "")
+                                                         + f"{b['path']}:{b['line']}"))
+        opened = sum(1 for c in cov["callers"] if c["seen"] == "opened")
+        out.append(f"WHAT THE REVIEW LOOKED AT, from {cov['source']}: {seen} of {len(changed)} changed methods seen; "
+                   f"{opened} of {len(cov['callers'])} calls from outside the PR opened.")
+        never = [c for c in cov["callers"] if c["seen"] is None]
+        for c in never[:20]:
+            out.append(f"  never seen: {c['caller']} {c['path']}:{c['line']} -> {c['method']}")
+        if len(never) > 20:
+            out.append(f"  and {len(never) - 20} more never seen")
+        out.append("")
     return out

@@ -392,7 +392,9 @@ def log(msg: str):
 
 
 def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = None,
-            max_callers: int = 12, time_limit: float = 600) -> dict:
+            max_callers: int = 12, time_limit: float = 600, graph: dict | None = None) -> dict:
+    """The map of what changed between base and head. `graph`, if given, is filled with the repo-wide call
+    graph behind it (graph.py), so callers of any method can be asked for afterwards, not only the changed ones."""
     t0 = time.time()
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 8000))  # long call chains are typed link by link
     base_sha = gitio.rev_parse(repo, base)
@@ -416,6 +418,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     hl_base: dict[str, dict] = {}
     lines_head: dict[str, list[str]] = {}  # changed files, so the code around a change can be shown
     lines_base: dict[str, list[str]] = {}
+    line_counts: dict[str, int] = {}  # every file read, so a "last N lines" read can be placed (coverage.py)
     changed_new = {c.new_path for c in changes if c.new_path}
     with gitio.BlobReader(repo) as blobs:
         gomod = blobs.read(head_sha, "go.mod") if "go.mod" in layout.paths else None
@@ -447,6 +450,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             if len(src) > MAX_FILE_BYTES:
                 unread[p] = f"too large to read (over {MAX_FILE_BYTES // 1000} KB), so its methods are not on the map"
                 continue
+            line_counts[p] = src.count(b"\n") + (0 if src.endswith(b"\n") or not src else 1)
             if p in changed_new:
                 lines_head[p] = file_lines(src)
                 try:
@@ -954,6 +958,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 registrations.append({"name": pretty(d.qual), "path": d.path, "line": d.start, "code": code})
     by_lang = Counter(FAMILY[lang_for(p)] for p in head_defs)
 
+    if graph is not None:
+        graph.update(defs=all_head, deleted=deleted, up=up, line_counts=line_counts, paths=set(tree_paths))
     blob_base = None
     if meta.get("slug") and meta.get("pr"):
         blob_base = f"https://github.com/{meta['slug']}/blob/"

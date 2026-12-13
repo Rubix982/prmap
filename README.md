@@ -113,6 +113,13 @@ flowchart TB
 Because the page contains every changed file whole (up to about 1.5 MB of
 code), share it only with people who may see the repository.
 
+The review commands add three things, each only when you run it: `prmap
+referee` reads a PR's review comments through `gh`, `prmap coverage` reads a
+session log on this computer, and `prmap checks --ask` sends each question,
+with the code in it, to the model command you give it. `prmap mcp` answers the
+agent that starts it. The details are in
+[docs/what-prmap-reads-sends-stores.md](docs/what-prmap-reads-sends-stores.md).
+
 ## Use
 
 ```bash
@@ -123,6 +130,10 @@ prmap --base main --head my-branch             # any two refs in a local repo
 prmap redraw prmap-*.html                      # give map files written earlier the current look
 prmap 123 --text                               # the map as plain text, for a terminal or an AI agent
 prmap text prmap-*.html                        # maps written earlier, as plain text
+prmap mcp                                      # answer an agent's questions over MCP (see "In a review with Claude or Codex")
+prmap checks 123                               # one question per caller of a method whose behaviour changed
+prmap referee 123                              # check what AI review comments claim against the call graph
+prmap coverage claude 123                      # what a Claude Code (or Codex) session looked at
 ```
 
 It writes `prmap-….html` in the current folder and opens it in your browser.
@@ -284,6 +295,138 @@ route annotations and a line on what prmap read, which the agents' logs showed
 they were still looking up, took it to 54%. The setup, every answer and what
 the tests do not show are in
 [experiments/agent-tokens](experiments/agent-tokens/README.md).
+
+## In a review with Claude or Codex
+
+Claude and Codex review pull requests from the diff and whatever files they
+choose to open. prmap gives them, and you, the call graph of the whole
+repository: who calls what, where outside code comes in, and what each changed
+method now does differently, each answer with a file and line.
+
+### As an MCP server
+
+`prmap mcp` lets an agent ask the graph directly instead of searching files.
+For Claude Code, in the repo you review:
+
+```bash
+claude mcp add prmap -- /path/to/prmap/.venv/bin/prmap mcp
+```
+
+For Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.prmap]
+command = "/path/to/prmap/.venv/bin/prmap"
+args = ["mcp"]
+```
+
+The agent then has these tools. It loads a PR once with `pr_map` (a number, a
+URL, `base..head`, or nothing for the current branch); the rest answer about
+that change, for any method in the repository, not only the changed ones.
+
+| Tool | Answers |
+|---|---|
+| `pr_map` | the whole map as text, as `prmap --text` prints it |
+| `callers`, `callees` | who calls a method and what it calls, each call with its line of code, sure or inferred and why; for a changed signature, whether each call still fits |
+| `reach` | the chains from routes, jobs, mains or public methods down to a method |
+| `behaviour` | what a changed method now raises, returns or writes differently, and its changed lines |
+| `entry_points` | each entry point that reaches the change, with the changed methods it reaches |
+| `caller_checks`, `record_check` | one question per caller (below), and a place to record each answer |
+| `check_claim` | the graph's verdict on one claim a review comment makes (below) |
+| `write_map` | the map page, with the answers and verdicts drawn in |
+
+Claude Code started the server and connected to it (`claude mcp get`); the
+tools are tested over standard input and output in `tests/test_review.py`. A
+review session that uses them has not yet been measured against one that
+does not (the token test above gave the text in the prompt instead).
+
+### One question per caller
+
+When a changed method now raises something new, can return something new, or
+stops setting a field, each caller outside the PR may or may not cope.
+`prmap checks 123` writes one small question per such caller: the change, the
+caller's code with the call marked, and how to judge it. An agent can answer
+them through MCP, handing each to a subagent, or prmap can put each to a model:
+
+```bash
+prmap checks 123            # print the questions
+prmap checks 123 --ask      # ask each with `claude -p --model haiku`, after asking you first
+prmap checks 123 --ask "my-model-command"   # any command that reads the question and prints VERDICT: and REASON:
+```
+
+`--ask` costs money and sends each question (the changed lines and the
+caller's code) to the model behind the command, so prmap asks before it runs
+unless you pass `--yes`. Each answer is ok, problem or unclear, with a reason
+naming a line. prmap does not judge them; it records them and draws them on
+the map, on the caller's row and its line. Signature changes are not asked
+about: prmap checks those itself.
+
+### A referee for review comments
+
+`prmap referee 123` reads the comments AI reviewers left on a PR (Claude,
+Codex, CodeRabbit, Copilot, Gemini and others; `--everyone` for people too),
+picks out claims a call graph can check ("`X` calls `Y`", "`Z` is never
+called", "`X` can throw `E`") and gives the graph's verdict on each:
+supported, contradicted (the graph has evidence against it, such as a route
+said to be unused), no such link found (weaker: prmap may have missed it), or
+not checkable. The verdict comes from the graph, never from the reviewer or a
+model.
+
+It was tried on 20 merged PRs reviewed by AI, four each for Codex, Claude,
+CodeRabbit, Copilot and Gemini, picked by a rule fixed before any comment was
+read: the most discussed merged PRs since September 2026 in public repos with
+at least 100 stars, written in the six languages. Of a random 50 of their
+inline comments, read by hand, 17 claim something about what calls what, and
+12 name both ends in the repository, so a call graph could check them.
+prmap's own reading of the comments finds far fewer: on the ten PRs small
+enough to analyse here, 25 claims in 1,950 comments. The graph backed 16. None
+of the other 9 turned out to be the reviewer's mistake. Six were about
+exceptions thrown by library code, which the graph cannot see. Two described
+code that changed after the comment: at the commit Claude reviewed,
+`renderRefreshGroupVersion` did call `preAggregationQueryForSqlEvaluation`.
+One read an error code as an exception's name. All three kinds are now
+reported as not checkable or read correctly. Once, the graph was the one that
+was wrong: Codex (twice) and CodeRabbit wrote that `catalog()` calls `close()`,
+and it does (`await this.close()`), but a top-level function named `close`
+had hidden the method from the lookup. That is fixed.
+
+So on this sample the referee confirmed reviewers' claims with a file and
+line, but caught no AI reviewer saying something false about calls. It reads
+only claims written with code names in backticks or as calls, so an agent
+reading the comments and passing each claim to `check_claim` will find more
+than `prmap referee` does. A call made through a value (a callback,
+`Reflect.apply`) is beyond it.
+
+### What a review looked at
+
+`prmap coverage claude 123` reads the newest Claude Code session in this repo
+(or `codex`, or a log file) and works out which lines it read: the Read tool,
+`cat`, `sed -n`, `head`, `tail`, diffs, and the lines search results showed.
+It then lists the changed methods, the calls into them from outside the PR and
+the entry points that reach them, each as opened, seen in the diff, seen only
+in a search result, or never seen. On the map, the chip "Never looked at" (or
+the R key) dims what the session looked at, so what it never saw stands out.
+With no session read, the page does the same for you: it remembers, in your
+browser, which methods you opened on that commit's map, and R picks out the
+rest.
+
+On the logs of the token test above (60 Claude Code runs on ten
+DolphinScheduler PRs), the runs without prmap's text opened 36 of the 66
+calls from outside the PR into the changed methods. On 3 of the 7 PRs that had
+such calls, none of the three runs opened any of them. On #18602 the one
+outside call to the changed `ScriptSender.executeShellScript` is
+`sendScriptAlert`, in the same file but outside every hunk of the diff, and
+no run opened it. The runs given the text opened 9 of
+the 66, because the text had already shown each call's line. Those logs keep
+each command but not its output, so a call seen only in a search result is not
+counted, and a logged `git diff` is counted as the hunks git shows for it.
+
+### Where it is kept
+
+Answers, verdicts and coverage are kept per repository and head commit in
+`~/.cache/prmap/reviews/`, and the next map of that commit shows them in a
+"From reviews" section, on the rows they concern, and in `--text`. Nothing is
+sent anywhere, apart from the questions `--ask` sends to the model you chose.
 
 ## Tests
 
@@ -473,6 +616,17 @@ a lead to check, not a fact.
 - The page shows other people's code. Everything is inserted as text, and the
   page's security policy only lets its own script run, so a hostile PR cannot
   run code in your browser through it.
+- The review commands are new. `prmap mcp` has been started and connected to
+  by Claude Code, but no paid review session has used it yet, and it has not
+  been tried with Codex. `prmap checks --ask` has only run with a stand-in
+  command in the tests, not with a real model.
+- `prmap referee` reads claims only where comments write code names in
+  backticks or as calls, and only a few phrasings ("calls", "is called from",
+  "is never called", "has no callers", "throws"). A raise it cannot see in a
+  method's own code is "not checkable", not a "no".
+- `prmap coverage` counts what the tools it knows show (Read, Grep, cat, sed,
+  nl, head, tail, git diff and show, grep and rg with their output). A file an
+  agent read another way, or had in its prompt, does not count.
 
 ## Licence
 

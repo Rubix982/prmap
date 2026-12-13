@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 from typing import Callable
 
-from . import gitio
+from . import gitio, review
 from .analyze import analyze
 from .render import model_of, render
 from .text import as_text
@@ -26,6 +26,10 @@ prmap serve                             a page on this computer: paste a PR link
 prmap redraw prmap-*.html               draw map files written earlier with the current look
 prmap 123 --text                        print the map as plain text (for a terminal or an AI agent)
 prmap text prmap-*.html                 print maps written earlier as plain text
+prmap mcp                               answer an agent's questions about a PR over MCP (Claude Code, Codex)
+prmap checks 123 [--ask]                one question per caller of a method whose behaviour changed
+prmap coverage claude|codex|LOG [123]   what a review session looked at, against what the change reaches
+prmap referee 123                       check what AI review comments on a PR claim against the call graph
 """
 
 
@@ -38,6 +42,12 @@ def main(argv: list[str] | None = None) -> int:
         return redraw(argv[1:])
     if argv[:1] == ["text"]:
         return text(argv[1:])
+    if argv[:1] == ["mcp"]:
+        from .mcp import main as mcp
+        return mcp(argv[1:])
+    if argv[:1] in (["checks"], ["coverage"], ["referee"]):
+        from .reviewcli import main as review_main
+        return review_main(argv[0], argv[1:])
     ap = argparse.ArgumentParser(
         prog="prmap",
         description="Draw an interactive map of the methods a pull request adds, changes or removes, "
@@ -78,6 +88,10 @@ def main(argv: list[str] | None = None) -> int:
         if cleanup:
             cleanup()
 
+    model = review.attach(model)
+    if review.summary(model):
+        print(f"prmap: {review.summary(model)} recorded for this commit ({review.path_for(model['meta'])})",
+              file=sys.stderr)
     if args.text:
         sys.stdout.write(as_text(model))
         if not args.out:
@@ -210,6 +224,28 @@ def resolve_target(args) -> tuple[Path, str, str, dict, "Callable[[], None] | No
         "base_label": base, "head_label": head_label, "repo_name": cwd_repo.name,
     }
     return cwd_repo, base, head, meta, None
+
+
+def build(target: str | None = None, repo: Path | None = None, base: str | None = None, head: str | None = None,
+          depth: int | None = None, max_callers: int = 12, time_limit: float = 600) -> tuple[dict, dict]:
+    """The map of a PR or branch and the repo-wide call graph behind it (graph.py). Raises gitio.GitError."""
+    from types import SimpleNamespace
+    if target and ".." in target and not gitio.PR_URL.search(target):
+        base, _, head = target.partition("..")
+        target = None
+    args = SimpleNamespace(target=target or None, repo=repo, base=base or None, head=head or None)
+    raw: dict = {}
+    cleanup = None
+    try:
+        repo_, base_, head_, meta, cleanup = resolve_target(args)
+        print(f"prmap: {meta['title']}", file=sys.stderr)
+        model = analyze(repo_, base_, head_, meta, depth=depth, max_callers=max_callers, time_limit=time_limit,
+                        graph=raw)
+        raw["repo"] = repo_
+    finally:
+        if cleanup:
+            cleanup()
+    return model, raw
 
 
 def pr_meta(pr: gitio.PullRequest) -> dict:

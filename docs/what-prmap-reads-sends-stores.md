@@ -1,8 +1,9 @@
 # What prmap reads, sends and stores
 
-For anyone deciding whether prmap may run on their code. Written 2026-12-10 for version 0.1.0; checked
-against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/template.html` and
-`prmap/static/`.
+For anyone deciding whether prmap may run on their code. Written 2026-12-10 for version 0.1.0 and
+updated 2026-12-13 for the review commands; checked against the code in `prmap/gitio.py`, `prmap/cli.py`,
+`prmap/serve.py`, `prmap/template.html`, `prmap/static/`, `prmap/mcp.py`, `prmap/checks.py`,
+`prmap/referee.py`, `prmap/coverage.py` and `prmap/review.py`.
 
 ## Reads
 
@@ -12,6 +13,11 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
 - **The pull request's details, through the GitHub CLI** (`gh pr view`): number, title, URL, author,
   base and head branch names, base commit and merge commit. Only in PR mode; `--base/--head` mode uses
   git alone.
+- **`prmap referee` only:** the PR's review comments and review summaries, through `gh api` (read only).
+  By default only those by AI reviewers are kept; `--everyone` keeps people's too.
+- **`prmap coverage` only:** the session log you name, on this computer: a Claude Code transcript, a Codex
+  session file, or a log file. Given `claude` or `codex`, it reads the newest one that ran in this repo,
+  under `~/.claude/projects/` or `~/.codex/sessions/`.
 
 ## Sends
 
@@ -19,8 +25,15 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
   as your `gh` login. prmap's git commands borrow gh's credentials for https://github.com, as
   `gh auth setup-git` would, but only for those commands: your git settings are not changed, and a missing
   login fails at once instead of prompting.
-- **Nothing else.** No telemetry, no analytics, no AI model, no prmap server. There is no network call
-  in the analysis itself.
+- **To a model, only when you ask:** `prmap checks --ask` runs the command you give it (by default
+  `claude -p --model haiku`) once per question, with the question on its standard input. Each question holds
+  a changed method's changed lines and one caller's code (up to about 60 lines), so that code goes to whoever
+  runs the model. prmap asks before running it unless you pass `--yes`.
+- **To an agent, when one connects:** `prmap mcp` answers the agent that started it (Claude Code, Codex)
+  over standard input and output, with the same kind of text `--text` prints. What the agent does with it,
+  including sending it to its model, is the agent's business. The server opens no network port.
+- **Nothing else.** No telemetry, no analytics, no prmap server. There is no network call in the analysis
+  itself.
 - **When the map file is opened**, nothing. It uses the system's fonts, and its policy lets it load
   nothing from anywhere.
 - **The page `prmap serve` (or `start.sh`) opens** talks only to that server on 127.0.0.1: its script and
@@ -38,6 +51,10 @@ against the code in `prmap/gitio.py`, `prmap/cli.py`, `prmap/serve.py`, `prmap/t
 - **From the page:** each map and its JSON in `~/.cache/prmap/_maps` (or `--out-dir`), with an index of
   their titles. `prmap --clear-cache` deletes them too. With `--log`, one line per PR in the review log
   you named.
+- **What reviews found, per commit:** answers to caller checks, the verdicts on review comments' claims
+  (with an excerpt of each comment and its link), and what a review session looked at (files and line
+  ranges), in `~/.cache/prmap/reviews/<repo>-<commit>.json` (or `$PRMAP_REVIEWS`). The next map of that
+  commit shows them. `prmap --clear-cache` deletes them.
 - **For a PR from a repo you have not cloned:** a blobless clone in `~/.cache/prmap/<owner>/<repo>`, kept
   so the next run is quick. `prmap --clear-cache` deletes it.
 - **In a repo you have cloned:** the PR's refs under `refs/prmap/…` for the duration of the run, removed
