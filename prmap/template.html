@@ -2377,7 +2377,7 @@ function reachItem(group, b) {
               : kind === "top" ? "Top-level code, run when its file loads"
               : kind === "public" ? "Public API" : "Not called in this repository";
   const guess = e.steps.find(s => !s.sure);
-  const tag = guess ? `inferred: ${guess.why || "matched by name only"}` : "";
+  const tag = guess ? (guess.branch ? `likely not taken: ${guess.why}` : `inferred: ${guess.why || "matched by name only"}`) : "";
   const body = [el("span", { class: kind === "route" ? "nm route" : "nm quiet", text: label }), chain,
                 el("span", { class: "tg" + (tag.length > 28 ? " long" : ""), text: tag })];
   if (drawn) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(drawn.id, true) }, body));

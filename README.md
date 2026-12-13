@@ -359,7 +359,8 @@ it, which the text in a prompt cannot do.
 With the map, agents kept close to its list. prmap listed one route that a
 request never actually takes to the change (a call in the other branch of an
 `if (isCopy)`), and the agents given the map named it five times in six runs,
-while the plain agent left it out every time. In the round before, the
+while the plain agent left it out every time. prmap now marks that step
+"likely not taken" and says why; that has not been measured with agents yet. In the round before, the
 map's two gaps (a route that calls another route's handler, responses that
 change through `@JsonIgnore`) cost the prmap arms endpoints the plain agent
 found; both are now covered, and in a rerun on those PRs every run found the
@@ -743,9 +744,11 @@ a lead to check, not a fact.
   backticks or as calls, and only a few phrasings ("calls", "is called from",
   "is never called", "has no callers", "throws"). A raise it cannot see in a
   method's own code is "not checkable", not a "no".
-- The call graph does not see which branch a call sits in. A method that calls
-  the changed code only when a flag is false is still linked to every caller,
-  including one that always passes true (one wrong endpoint in the agent test).
+- The call graph sees branches only in the plainest case: a method that calls
+  the next step only under `if (flag)` or its `else`, called with `true` or
+  `false` written out. Such a step is kept and marked "likely not taken", with
+  the reason. A branch on anything else (a comparison, an enum, a field) is not
+  read, so a chain through it can name a route a request never takes that way.
 - `prmap description` counts a name as named only when it is written as code;
   it does not read what a plain-English description means.
 - `prmap findings` places a comment by the file and line it names; a comment

@@ -262,7 +262,10 @@ def _trees(boxes: list[dict]) -> tuple[list[tuple[str, dict]], dict]:
                                                      "public": e.get("public")})["kids"]
             for i, st in enumerate(steps):
                 nxt = steps[i + 1] if i + 1 < len(steps) else {"name": b["qual"], "path": b["path"], "line": b["line"]}
-                kids = kids.setdefault((_key(nxt), st["call_line"]), {"node": nxt, "from": st, "kids": {}})["kids"]
+                # A step a literal flag rules out toward one changed method may be sure toward another: keep the two
+                # apart, so the doubt stays on the chain it belongs to.
+                kids = kids.setdefault((_key(nxt), st["call_line"], bool(st.get("branch"))),
+                                       {"node": nxt, "from": st, "kids": {}})["kids"]
     order = sorted(roots.items(), key=lambda kv: (kv[1]["label"] is None, kv[1]["label"] or "", kv[0]))
     trees = [(f"E{i}", tree) for i, (_, tree) in enumerate(order, 1)]
     return trees, {k: f"E{i}" for i, (k, _) in enumerate(order, 1)}
@@ -276,9 +279,10 @@ def _mark(node: dict, boxes: list[dict]) -> str:
 
 
 def _walk(kids: dict, depth: int, out: list[str], where, boxes: list[dict]):
-    for (_, line), child in sorted(kids.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+    for (_, line, _), child in sorted(kids.items(), key=lambda kv: (kv[0][1], kv[0][2], kv[0][0])):
         st, n = child["from"], child["node"]
-        guess = "" if st["sure"] else f" (inferred: {st.get('why') or 'matched by name only'})"
+        guess = ("" if st["sure"] else f" (likely not taken: {st['why']})" if st.get("branch")
+                 else f" (inferred: {st.get('why') or 'matched by name only'})")
         out.append(f"{'  ' * depth}-> {n['name']} {where(st['path'])}:{line}{guess}{_mark(n, boxes)}")
         _walk(child["kids"], depth + 1, out, where, boxes)
 

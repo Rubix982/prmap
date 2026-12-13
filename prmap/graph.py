@@ -358,7 +358,8 @@ def reach_text(g: Graph, h: Hit) -> str:
                    + (f"  ({' '.join(e['evidence'])})" if e.get("evidence") else ""))
         for i, st in enumerate(e["steps"]):
             nxt = e["steps"][i + 1]["name"] if i + 1 < len(e["steps"]) else h.qual
-            guess = "" if st["sure"] else f" (inferred: {st.get('why') or 'matched by name only'})"
+            guess = ("" if st["sure"] else f" (likely not taken: {st['why']})" if st.get("branch")
+                     else f" (inferred: {st.get('why') or 'matched by name only'})")
             out.append(f"    {'  ' * i}-> {nxt}, called at {st['path']}:{st['call_line']}{guess}")
     return "\n".join(out)
 

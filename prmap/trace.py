@@ -13,6 +13,7 @@ import heapq
 import itertools
 import re
 
+from .branch import blocked
 from .entry import entry_of, evidence
 from .model import Def
 from .resolve import is_test_path, pretty
@@ -81,6 +82,13 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
             continue
         for link in live:
             c, conf = link[0], link[1]
+            if nid != id(start):
+                # The caller passes a literal flag that rules out the branch holding the next call: keep the step,
+                # with the reason, as a doubtful one (branch.py).
+                nxt, out_link = toward[nid]
+                why = blocked(c, link[2], d, out_link[2], defs[nxt].name)
+                if why:
+                    link, conf = (c, "branch", link[2], link[3] if len(link) > 3 else None, why), "branch"
             cost = (weak + (conf != "sure"), hops + 1)
             cid = id(c)
             if cid in best and best[cid] <= cost:
@@ -97,7 +105,7 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
             nxt, link = toward[nid]
             c, conf, line, via = link[:4]
             steps.append({"name": pretty(c.qual), "path": c.path, "line": c.start, "call_line": line,
-                          "sure": conf == "sure", "via": via,
+                          "sure": conf == "sure", "via": via, "branch": conf == "branch",
                           "why": None if conf == "sure" else (link[4] if len(link) > 4 and link[4] else "inferred")})
             nid = nxt
         return steps  # from where it comes in, down to the changed method's direct caller

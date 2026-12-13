@@ -283,6 +283,13 @@ No answer named an endpoint outside prmap's list. The arms differed in two ways:
 
 So with the map, the agents again kept close to its list, for better on #18279 and for worse on #18284.
 
+After this run, the trace was changed to check the plainest such branch: a step whose next call sits under
+`if (flag)` or its `else`, reached from a call that passes `true` or `false` written out (`prmap/branch.py`). The
+step is kept, marked "likely not taken" with the reason, and the chain no longer counts as sure. On the ten PRs of
+the sixth and seventh runs this changes two maps: #18284's batch-copy chain, and on #18566 one half of each of
+batch-copy's and batch-move's chains, each of which still reaches a changed method through its own branch. It has
+not been measured with agents.
+
 ## What this does not show
 
 - **One question, the one prmap is built for.** Endpoints reached by a change is exactly what the text

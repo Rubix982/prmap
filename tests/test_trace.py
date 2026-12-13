@@ -158,6 +158,55 @@ def test_a_route_whose_handler_calls_another_routes_handler_is_traced_too(tmp_pa
     assert sorted(e["label"] for e in r["ends"]) == ["POST /runs/batch-start", "POST /runs/start", "main"]
 
 
+def test_a_step_a_literal_flag_rules_out_is_kept_as_unlikely(tmp_path):
+    # DolphinScheduler #18284: batch-copy reached the changed updateDagDefine through the move branch of a shared
+    # method, which a copy request (isCopy=true) never takes.
+    svc = """
+        @RestController
+        @RequestMapping("/defs")
+        public class DefController {
+          private Store store;
+          @PostMapping("/copy") public void copy(String c) { batch(c, true); }
+          @PostMapping("/move") public void move(String c) { batch(c, false); }
+          @PostMapping("/both") public void both(String c, boolean f) { batch(c, f); }
+          void batch(String c, boolean isCopy) {
+            if (isCopy) {
+              store.create(c);
+            } else {
+              store.update(c);
+            }
+          }
+        }
+    """
+    store = "public class Store { public void create(String c) { } public void update(String c) { } }"
+    root = make_repo(tmp_path / "r", {"src/DefController.java": svc, "src/Store.java": store},
+                     {"src/DefController.java": svc, "src/Store.java": store.replace("update(String c) { }",
+                                                                                      "update(String c) { c.trim(); }")})
+    m = run(root)
+    ends = {e["label"]: e for e in box(m, "Store.update")["reach"]["ends"]}
+    assert set(ends) == {"POST /defs/copy", "POST /defs/move", "POST /defs/both"}
+    assert ends["POST /defs/move"]["sure"] and ends["POST /defs/both"]["sure"]
+    copy = ends["POST /defs/copy"]
+    assert not copy["sure"] and copy["steps"][0]["branch"]
+    assert copy["steps"][0]["why"] == "batch calls update only when isCopy is false, and this call passes true"
+    assert "(likely not taken: batch calls update only when isCopy is false, and this call passes true)" in as_text(m)
+
+
+def test_python_flags_by_keyword_and_negation(tmp_path):
+    from prmap import branch
+    src = ("def run(items, dry=False):\n    if not dry:\n        apply(items)\n\n\n"
+           "def apply(items):\n    return items\n\n\n"
+           "def preview():\n    run([], dry=True)\n\n\n"
+           "def real():\n    run([])\n\n\n"
+           "def changing(dry):\n    dry = not dry\n    if dry:\n        apply([])\n")
+    ds = {d.name: d for d in extract("app.py", src.encode())}
+    assert branch.blocked(ds["preview"], 11, ds["run"], 3, "apply") == \
+        "run calls apply only when dry is false, and this call passes True"
+    assert branch.blocked(ds["real"], 15, ds["run"], 3, "apply") is None  # the default is not read
+    assert branch.guards(ds["changing"], 21) == [("dry", True)]
+    assert branch.blocked(ds["preview"], 11, ds["changing"], 21, "apply") is None  # not its callee
+
+
 def defn(name: str, marks=(), path="src/A.java") -> Def:
     return Def(path, "java", "jvm", name, "A", f"A.{name}", "method", 1, 2, "", f"{name}()", marks=list(marks))
 
