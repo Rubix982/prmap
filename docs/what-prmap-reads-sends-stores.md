@@ -3,7 +3,9 @@
 For anyone deciding whether prmap may run on their code. Written 2026-12-10 for version 0.1.0 and
 updated 2026-12-13 for the review commands; checked against the code in `prmap/gitio.py`, `prmap/cli.py`,
 `prmap/serve.py`, `prmap/template.html`, `prmap/static/`, `prmap/mcp.py`, `prmap/checks.py`,
-`prmap/referee.py`, `prmap/coverage.py` and `prmap/review.py`.
+`prmap/referee.py`, `prmap/coverage.py` and `prmap/review.py`; updated again the same day for
+`prmap findings`, `prmap description`, `prmap self-check` and `prmap split` (`prmap/findings.py`,
+`prmap/description.py`, `prmap/selfcheck.py`, `prmap/split.py`).
 
 ## Reads
 
@@ -13,8 +15,15 @@ updated 2026-12-13 for the review commands; checked against the code in `prmap/g
 - **The pull request's details, through the GitHub CLI** (`gh pr view`): number, title, URL, author,
   base and head branch names, base commit and merge commit. Only in PR mode; `--base/--head` mode uses
   git alone.
-- **`prmap referee` only:** the PR's review comments and review summaries, through `gh api` (read only).
-  By default only those by AI reviewers are kept; `--everyone` keeps people's too.
+- **`prmap referee` and `prmap findings` only:** the PR's review comments and review summaries, through
+  `gh api` (read only). By default only those by AI reviewers are kept; `--everyone` keeps people's too.
+- **`prmap description` only:** the PR's title and description, through `gh pr view` (read only), or the
+  file you name with `--file`, or the commit messages of the branch.
+- **`prmap findings --from` only:** the review logs or text files you name, on this computer; given
+  `claude` or `codex`, the newest session that ran in this repo, as for `prmap coverage`. Only the final
+  answer of a session is read.
+- **`prmap self-check` only:** your working tree, uncommitted and untracked files included (not ignored
+  ones, and none larger than 2 MB).
 - **`prmap coverage` only:** the session log you name, on this computer: a Claude Code transcript, a Codex
   session file, or a log file. Given `claude` or `codex`, it reads the newest one that ran in this repo,
   under `~/.claude/projects/` or `~/.codex/sessions/`.
@@ -59,6 +68,14 @@ updated 2026-12-13 for the review commands; checked against the code in `prmap/g
   so the next run is quick. `prmap --clear-cache` deletes it.
 - **In a repo you have cloned:** the PR's refs under `refs/prmap/…` for the duration of the run, removed
   afterwards. Branches and the working tree are not touched.
+- **`prmap self-check`, in your repository:** to read uncommitted files, it writes their contents and a
+  commit holding them into the repository's object store (with a temporary index, as `git stash create`
+  does). No ref points at them, your index and working tree are not touched, and git's own clean-up removes
+  them in time. It keeps each result, the map of the change with the code a map file holds (the changed
+  files and the calling lines), in `~/.cache/prmap/self-check/`, so an unchanged tree is not read twice.
+  `prmap --clear-cache` deletes those.
+- **Findings and the description check** are kept with the other review results above: each finding's
+  reviewer, file, line, link and up to 300 characters of its text, and the names the description uses.
 
 ## Treats as hostile
 

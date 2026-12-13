@@ -342,6 +342,31 @@ def _review_lines(r: dict | None, boxes: list[dict]) -> list[str]:
                        + (f" ({src})" if src else ""))
             out.append(f"    {c['evidence']}")
         out.append("")
+    fs = r.get("findings")
+    if fs and fs.get("items"):
+        names = {b["id"]: b["qual"] for b in boxes}
+        sm = fs.get("summary") or {}
+        who = sm.get("reviewers") or sorted({f["reviewer"] for f in fs["items"]})
+        out.append(f"REVIEW FINDINGS from {', '.join(who)}: {len(fs['items'])} comments, placed by file and line.")
+        if len(who) > 1:
+            out.append("  more than one commented on: " + (", ".join(names.get(k, k) for k in sm.get("both", [])) or "none"))
+            for rv, ks in sorted((sm.get("only") or {}).items()):
+                out.append(f"  only {rv} commented on: " + ", ".join(names.get(k, k) for k in ks))
+        for u in sm.get("unflagged") or []:
+            out.append(f"  no reviewer commented on {u['method']} ({u['why']})")
+        out.append("")
+    d = r.get("description")
+    if d:
+        code = [m["method"] for m in d.get("mentioned", []) if not m.get("test")]
+        out.append(f"THE DESCRIPTION ({d.get('source', '')}) names {len(code)} of the {d.get('changed_code', 0)} changed "
+                   "methods outside tests" + (": " + ", ".join(code[:10]) if code else "") + ".")
+        for c in d.get("same_claims") or []:
+            out.append(f"  it says: \"{c['quote']}\"")
+            for a in c["against"][:6]:
+                out.append(f"    against it: {a['method']} {'; '.join(a['what'])}")
+            for x in (c.get("gets") or [])[:6] if not c["against"] else []:
+                out.append(f"    a GET route reaches changed code: {x['route']} -> {x['method']}")
+        out.append("")
     cov = r.get("coverage")
     if cov:
         changed = [b for b in boxes if b["status"] in ("added", "modified", "deleted") and not b["test"]]

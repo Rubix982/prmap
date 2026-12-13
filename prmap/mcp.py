@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import gitio
 from . import checks as checks_mod
-from . import referee, review
+from . import referee, review, selfcheck, split
 from .graph import (Graph, behaviour_text, callees_text, callers_text, candidates_text, entry_points_text,
                     reach_text)
 from .render import render
@@ -96,6 +96,23 @@ TOOLS = [
                                                      "file:line"},
          "quote": {"type": "string", "description": "The claim in the comment's words (a sentence at most)"},
      }, "required": ["kind", "a"]}},
+    {"name": "self_check", "title": "Check your own change before opening a PR",
+     "description": "Map the branch you are working on against its base, uncommitted and new files included, and "
+                    "list the calls outside your change that it breaks (calls that no longer fit a changed "
+                    "signature, calls to a removed method) and the callers it did not touch that may behave "
+                    "differently (a changed method now raises or returns something else). Run it after writing a "
+                    "change and before opening the PR; fix what it lists under BREAKS. It also loads the change, "
+                    "so callers, reach and behaviour then answer about it.",
+     "inputSchema": {"type": "object", "properties": {
+         "repo": {"type": "string", "description": "The repository (default: the folder the server runs in)"},
+         "base": {"type": "string", "description": "The branch the PR will go into (default: the default branch)"},
+         "committed": {"type": "boolean", "description": "Only what is committed (default: false)"}}}},
+    {"name": "split_plan", "title": "Split the change into smaller PRs",
+     "description": "Propose a stack of smaller PRs for the loaded change, cut along the call graph: each part is "
+                    "whole files with their tests, needs only the parts before it, and the cuts cross as few calls "
+                    "as they can. Returns the plan and the git commands that would build it; changes nothing.",
+     "inputSchema": {"type": "object", "properties": {
+         "size": {"type": "integer", "description": "Changed lines of code per part (default 400)"}}}},
     {"name": "write_map", "title": "Write the map page",
      "description": "Write the map of the loaded change as an HTML page, with the recorded caller checks and checked "
                     "claims drawn in. Returns the file's path.",
@@ -119,6 +136,7 @@ class Server:
         self.graph: Graph | None = None
         self.review: dict | None = None
         self.packets: dict[str, dict] = {}
+        self.repo: Path | None = None
 
     # ---- loading
 
@@ -126,7 +144,7 @@ class Server:
         from .cli import build
         where = Path(repo).expanduser() if repo else self.cwd
         model, raw = (self.builder or build)(target=target or None, repo=where)
-        self.model, self.graph = model, Graph(model, raw)
+        self.model, self.graph, self.repo = model, Graph(model, raw), raw.get("repo")
         self.review = review.load(model["meta"])
         self.packets = {}
         return as_text(review.attach(model, self.review))
@@ -153,6 +171,12 @@ class Server:
     def call(self, name: str, args: dict) -> str:
         if name == "pr_map":
             return self.load(args.get("target") or "", args.get("repo"))
+        if name == "self_check":
+            root, base, head, what = selfcheck.target(Path(args["repo"]).expanduser() if args.get("repo") else self.cwd,
+                                                      args.get("base") or None, bool(args.get("committed")))
+            self.load(f"{base}..{head}", str(root))
+            self.model["meta"]["title"] = what
+            return selfcheck.report_text(self.model, selfcheck.findings(self.model), what)
         if name not in {t["name"] for t in TOOLS}:
             raise ToolError(f"No tool called {name!r}.")
         note = self.need()
@@ -206,6 +230,13 @@ class Server:
                                        "by": "agent (MCP)"})
             review.save(self.model["meta"], self.review)
             return f"{got['verdict']}: {got['evidence']}"
+        if name == "split_plan":
+            meta = self.model["meta"]
+            changes = (split.changes_of(self.repo, meta["base_sha"], meta["head_sha"]) if self.repo
+                       else split.changes_from_model(self.model))
+            size = int(args.get("size") or split.DEFAULT_SIZE)
+            return split.plan_text(self.model, split.plan(self.model, changes, size), meta["base_sha"][:12],
+                                   meta["head_sha"])
         if name == "write_map":
             from .cli import default_name
             out = Path(args["path"]).expanduser() if args.get("path") else self.cwd / default_name(self.model["meta"])

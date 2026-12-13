@@ -22,7 +22,8 @@ def path_for(meta: dict) -> Path:
 
 
 def empty(meta: dict) -> dict:
-    return {"head_sha": meta["head_sha"], "checks": {}, "claims": [], "coverage": None}
+    return {"head_sha": meta["head_sha"], "checks": {}, "claims": [], "coverage": None, "description": None,
+            "findings": None}
 
 
 def load(meta: dict) -> dict:
@@ -50,10 +51,11 @@ def attach(model: dict, data: dict | None = None) -> dict:
     itself if nothing was."""
     data = load(model["meta"]) if data is None else data
     checks = [c for c in data.get("checks", {}).values() if c.get("verdict")]
-    if not (checks or data.get("claims") or data.get("coverage")):
+    if not (checks or data.get("claims") or data.get("coverage") or data.get("description") or data.get("findings")):
         return model
     return {**model, "review": {"checks": checks, "claims": data.get("claims") or [],
-                                "coverage": data.get("coverage")}}
+                                "coverage": data.get("coverage"), "description": data.get("description"),
+                                "findings": data.get("findings")}}
 
 
 def summary(model: dict) -> str | None:
@@ -69,4 +71,8 @@ def summary(model: dict) -> str | None:
         parts.append(f"{len(r['claims'])} review claims checked")
     if r["coverage"]:
         parts.append(f"what {r['coverage'].get('source', 'a review')} looked at")
+    if r.get("description"):
+        parts.append("the description set against the change")
+    if r.get("findings"):
+        parts.append(f"{len(r['findings']['items'])} review findings placed on the map")
     return "with " + ", ".join(parts)

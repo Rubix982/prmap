@@ -157,7 +157,7 @@ def test_the_mcp_server_speaks_the_protocol(users, reviews):
     tools = mcp.handle(s, {"jsonrpc": "2.0", "id": 3, "method": "tools/list"})["result"]["tools"]
     names = [t["name"] for t in tools]
     assert names == ["pr_map", "callers", "callees", "reach", "behaviour", "entry_points", "caller_checks",
-                     "record_check", "check_claim", "write_map"]
+                     "record_check", "check_claim", "self_check", "split_plan", "write_map"]
     assert all(t["inputSchema"]["type"] == "object" and t["description"] for t in tools)
     assert {t["name"] for t in tools if t["annotations"]["readOnlyHint"]} == set(names) - {"record_check", "check_claim",
                                                                                          "write_map"}

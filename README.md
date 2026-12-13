@@ -134,6 +134,10 @@ prmap mcp                                      # answer an agent's questions ove
 prmap checks 123                               # one question per caller of a method whose behaviour changed
 prmap referee 123                              # check what AI review comments claim against the call graph
 prmap coverage claude 123                      # what a Claude Code (or Codex) session looked at
+prmap findings 123 --from claude               # each reviewer's comments on the map, and where reviewers differ
+prmap description 123                          # what the PR's description names, against what the change does
+prmap self-check                               # before opening a PR: what your change breaks outside itself
+prmap split 123                                # a stack of smaller PRs for a large change, cut along the call graph
 ```
 
 It writes `prmap-….html` in the current folder and opens it in your browser.
@@ -289,17 +293,16 @@ it itself, or you can paste it into a prompt.
 
 In tests on Spring PRs from Apache DolphinScheduler, Claude Code (Sonnet 5.5)
 answered "which endpoints reach this change, and what might break?" three
-times with and three times without the text. On five PRs that played no part
-in shaping it, the current text saved 54% of the tokens, 53% of the money and
-54% of the turns, on every PR, and both ways found all 48 endpoints. The text
-got there in steps, each measured: a first version saved 12%; writing each
-entry point once took it to 33% on fresh PRs; adding the diff, interceptors,
-route annotations and a line on what prmap read, which the agents' logs showed
-they were still looking up, took it to 54%. A fifth round, which also gave
-prmap as MCP tools (below), found the cost of leaning on the map: where it
-missed an endpoint, agents given it missed that endpoint more often than
-agents without it. The setup, every answer and what the tests do not show are
-in
+times with and three times without the text. The text got there in steps, each
+measured on PRs that played no part in shaping it: a first version saved 12% of
+the tokens; writing each entry point once took it to 33%; adding the diff,
+interceptors, route annotations and a line on what prmap read, which the
+agents' logs showed they were still looking up, took it to 54%. In the latest
+round, on five more fresh PRs, the text saved 59% of the tokens and 43% of the
+money, and prmap as MCP tools (below) 74% and 60%. The rounds since the fourth
+also found the cost of leaning on the map: where it is wrong or incomplete,
+agents given it follow it more often than agents without it check. The setup,
+every answer and what the tests do not show are in
 [experiments/agent-tokens](experiments/agent-tokens/README.md).
 
 ## In a review with Claude or Codex
@@ -339,19 +342,30 @@ that change, for any method in the repository, not only the changed ones.
 | `entry_points` | each entry point that reaches the change, with the changed methods it reaches |
 | `caller_checks`, `record_check` | one question per caller (below), and a place to record each answer |
 | `check_claim` | the graph's verdict on one claim a review comment makes (below) |
+| `self_check` | before opening a PR: the branch being worked on, uncommitted files included, and what it breaks (below) |
+| `split_plan` | a stack of smaller PRs for the loaded change (below) |
 | `write_map` | the map page, with the answers and verdicts drawn in |
 
-In a fifth round of the token test above (five fresh PRs, three runs each),
-Claude Code with these tools used 74% fewer tokens than without prmap, and
-62% less money; with the text in the prompt it used 59% fewer. Every run
-loaded the map with `pr_map` and used no other tool. On the largest map
-(56 KB), Claude Code kept the result in a file and the agent read part of it,
-which the text in a prompt cannot do. But both prmap arms missed endpoints
-that prmap's map missed and the plain agent found: 143 of 147 without prmap,
-127 with the text, 134 with the tools. One of the two causes, a route whose
-handler calls another route's, is fixed. The other, responses that change
-because a serialised class gained `@JsonIgnore`, prmap does not follow. The
-details are in [experiments/agent-tokens](experiments/agent-tokens/README.md).
+In the token test above, on five PRs that played no part in shaping the map
+(the seventh round, three runs each), Claude Code with these tools used 74%
+fewer tokens and 60% less money than without prmap, and found 58 of the 60
+endpoints, against 57 without. With the text in the prompt instead, it used
+59% fewer tokens and found 59. Most of the saving is the one large PR: on the
+other four, the tools saved 42% of the tokens and the text 31%. Every run with
+the tools loaded the map with `pr_map` and used no other prmap tool; on a
+large map Claude Code keeps the result in a file and the agent reads part of
+it, which the text in a prompt cannot do.
+
+With the map, agents kept close to its list. prmap listed one route that a
+request never actually takes to the change (a call in the other branch of an
+`if (isCopy)`), and the agents given the map named it five times in six runs,
+while the plain agent left it out every time. In the round before, the
+map's two gaps (a route that calls another route's handler, responses that
+change through `@JsonIgnore`) cost the prmap arms endpoints the plain agent
+found; both are now covered, and in a rerun on those PRs every run found the
+first kind and three of six listed the second. The details, and why the money saved
+there is not comparable, are in
+[experiments/agent-tokens](experiments/agent-tokens/README.md).
 
 ### One question per caller
 
@@ -446,9 +460,90 @@ the 66, because the text had already shown each call's line. Those logs keep
 each command but not its output, so a call seen only in a search result is not
 counted, and a logged `git diff` is counted as the hunks git shows for it.
 
+### Findings on the map
+
+`prmap findings 123` places each comment AI reviewers left on the PR (Claude,
+Codex, CodeRabbit, Copilot, Gemini and others) on the method it is about, by
+its file and line: on a changed method, on a caller drawn on the map, or, for
+a line elsewhere, on the method that holds it. A local review counts too:
+`--from claude` or `--from codex` reads the newest session's final answer in
+this repo, and `--from NAME=FILE` reads any log or text file, taking each
+`file:line` it names. With more than one reviewer, each box says "both
+commented" or "only Codex", and the side panel lists the methods only one
+reviewer commented on, and the changed methods with something at stake
+(callers that break, behaviour that changes for callers outside the PR) that no
+reviewer commented on. "Both commented" means both looked there; their points
+may differ.
+
+Tried on the token test's answers as two reviewers of #18560 (a plain agent
+and one given prmap), it placed 7 of their 25 `file:line` mentions on methods
+of the map and 18 on methods elsewhere. No method was named by both: the
+plain agent pointed at the tests, the other at the controller and the
+service.
+
+### What the description says
+
+`prmap description 123` sets the PR's description (from GitHub, `--file` for a
+draft, or the commit messages on a branch) against the change. It lists the
+changed methods and files the description names, what the change does that it
+never names (widest-reaching first: a removed route, a method that now raises
+or returns something else to callers outside the PR, a new signature, changed
+SQL), and code it names that the change does not touch or that the repository
+does not have. A sentence saying behaviour stays the same ("no functional
+change", "read APIs keep their existing behavior") is checked against what
+prmap reads; one about reads is checked against the routes GET requests reach.
+
+On #18561, an AI-assisted PR that moves workflow mutations to a project write
+permission, the description says "Read APIs keep their existing behavior".
+prmap finds two GET routes that reach changed code:
+`GET .../task-definition/{code}/versions/{version}` and its workflow
+counterpart call `switchVersion`, whose permission check the PR changed. They
+switch versions, so the author likely counts them as mutations, but the
+sentence as written does not hold for them. A description in plain words names
+little in code, which is not a fault in itself: names count only when written
+as code (backticks, `foo()`, CamelCase, snake_case, a file name).
+
+### Before opening a PR
+
+`prmap self-check` maps the branch you are on against its base, uncommitted
+and new files included, and lists what the change breaks outside itself
+(calls that no longer fit a changed signature, calls to a removed method,
+under BREAKS) and what to look at (callers it did not touch of a method that
+now raises or returns something else, new methods nothing calls, removed names
+still mentioned). It exits 1 when something breaks. Uncommitted files are read
+from a commit object made for the occasion with a temporary index; no branch,
+index or file of yours changes, and a result is reused while the files and the
+base stay the same.
+
+An agent can run it through MCP (`self_check`) before it opens a PR, or a hook
+can run it every time Claude Code finishes. With `--hook` it prints nothing
+when nothing breaks; when something does, it prints the report to standard
+error and exits 2, which in a Stop hook keeps Claude working with the report
+in front of it:
+
+```json
+{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/path/to/prmap/.venv/bin/prmap self-check --hook"}]}]}}
+```
+
+The same command in `.git/hooks/pre-push` stops a push that breaks a caller,
+for a person or any agent. prmap does not install either hook.
+
+### Splitting a large change
+
+`prmap split 123` (or on a branch) proposes a stack of smaller PRs. Each part
+is whole files, with the tests that call them, and needs only the parts before
+it: a file goes after the files whose new methods or new signatures it calls,
+and a removed method goes after the code that stops calling it. Files that
+need each other stay together. With as few parts as `--size` (changed lines
+of code per part, default 400) allows, the cuts go where the fewest calls
+between changed methods cross. It prints the plan and the git commands that
+would build it, and runs none of them. On #18561 at `--size 60`, it splits 13
+files into four parts, each service with its own tests, none needing another,
+so they could be opened side by side.
+
 ### Where it is kept
 
-Answers, verdicts and coverage are kept per repository and head commit in
+Answers, verdicts, coverage, findings and the description check are kept per repository and head commit in
 `~/.cache/prmap/reviews/`, and the next map of that commit shows them in a
 "From reviews" section, on the rows they concern, and in `--text`. Nothing is
 sent anywhere, apart from the questions `--ask` sends to the model you chose.
@@ -648,6 +743,20 @@ a lead to check, not a fact.
   backticks or as calls, and only a few phrasings ("calls", "is called from",
   "is never called", "has no callers", "throws"). A raise it cannot see in a
   method's own code is "not checkable", not a "no".
+- The call graph does not see which branch a call sits in. A method that calls
+  the changed code only when a flag is false is still linked to every caller,
+  including one that always passes true (one wrong endpoint in the agent test).
+- `prmap description` counts a name as named only when it is written as code;
+  it does not read what a plain-English description means.
+- `prmap findings` places a comment by the file and line it names; a comment
+  about a method that names no line is listed but not placed.
+- `prmap split` cuts by whole files and sees only calls between methods, so a
+  part can still need a constant, a field or configuration from a later one;
+  build and test each part.
+- `prmap self-check --hook` has been run by the tests, not yet as a real
+  Claude Code hook. Whether Claude Code tells the hook it is already
+  continuing because of it (so the hook can let it stop the second time) was
+  not confirmed in its docs; the hook handles that signal if it comes.
 - `prmap coverage` counts what the tools it knows show (Read, Grep, cat, sed,
   nl, head, tail, git diff and show, grep and rg with their output). A file an
   agent read another way, or had in its prompt, does not count.

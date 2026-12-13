@@ -1035,6 +1035,12 @@ function reviewNotes() {
     }
     out.push("");
   }
+  const onlyOne = REV.findings && REVIEWERS.length > 1 ? Object.entries(REV.findings.summary.only || {}) : [];
+  if (onlyOne.length) {
+    out.push("**Where only one reviewer commented**");
+    for (const [r, ids] of onlyOne) for (const id of ids.slice(0, 8)) if (boxes.has(id)) out.push(`- ${mdCode(boxes.get(id).qual)}: only ${md(r)}`);
+    out.push("");
+  }
   out.push("**Methods by component**");
   for (const c of [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order)) {
     const ids = c.files.flatMap(f => f.boxes).map(id => boxes.get(id)).filter(b => b.status !== "context" && !b.test);
@@ -1082,7 +1088,7 @@ async function copyText(text) {
 // Answers to caller checks (prmap checks, or an agent over MCP), review comments' claims checked against the
 // call graph (prmap referee, or an agent's check_claim), and what a review session read (prmap coverage), all
 // for this commit. Each is matched to the map by file and line.
-const REV = { checks: [], claims: [], coverage: null, ...(M.review || {}) };
+const REV = { checks: [], claims: [], coverage: null, findings: null, description: null, ...(M.review || {}) };
 const COV = REV.coverage;
 const pushTo = (map, k, v) => { if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
 const boxAtLine = (path, line) => M.boxes.find(b => b.status !== "deleted" && b.path === path && b.line <= line && line <= b.end);
@@ -1101,6 +1107,23 @@ for (const c of REV.claims) {
             (c.at && M.boxes.find(x => x.path === c.at.path && x.line === c.at.line));
   c._box = b ? b.id : null;
   if (b) pushTo(claimsOn, b.id, c);
+}
+// Review findings (Claude, Codex, CodeRabbit, …) on the method each is about, placed again by file and line.
+const findOn = new Map();
+const FIND = REV.findings ? REV.findings.items : [];
+const REVIEWERS = [...new Set(FIND.map(f => f.reviewer))].sort();
+for (const f of FIND) {
+  const b = f.path && f.line && !f.outdated ? boxAtLine(f.path, f.line) : null;
+  f._box = b ? b.id : null;
+  if (b) pushTo(findOn, b.id, f);
+}
+const whoOn = (b) => [...new Set((findOn.get(b.id) || []).map(f => f.reviewer))].sort();
+function findTag(b) {
+  const who = whoOn(b);
+  if (!who.length) return null;
+  if (REVIEWERS.length < 2) return el("span", { class: "t unsure", text: `${who[0]} commented` });
+  if (who.length > 1) return el("span", { class: "t warn", text: who.length === REVIEWERS.length ? (who.length === 2 ? "both commented" : "all commented") : `${who.length} reviewers` });
+  return el("span", { class: "t unsure", text: `only ${who[0]}` });
 }
 const CHECK_RANK = { problem: 0, unclear: 1, ok: 2 };
 const CHECK_TAG = { problem: ["flag", "✗ may not cope"], unclear: ["unsure", "? unclear"], ok: ["okay", "✓ copes"] };
@@ -1348,6 +1371,9 @@ function boxTip(b) {
     text: `${plural(said.length, "review claim")}: ${listJoin([...new Set(said.map(c => CLAIM_WORD[c.verdict]))])}` }));
   const seen = seenOf(b);
   if (seen !== undefined) rows.push(el("div", { class: "rv", text: seen ? SEEN_WORD[seen] : "The review never looked at it" }));
+  const fs = findOn.get(b.id);
+  if (fs) rows.push(el("div", { class: "rv", text: `${plural(fs.length, "review comment")} from ${listJoin(whoOn(b))}` +
+    (REVIEWERS.length > whoOn(b).length ? `; not from ${listJoin(REVIEWERS.filter(r => !whoOn(b).includes(r)))}` : "") }));
   const what = b.status === "context"
     ? `calls ${plural((outEdges.get(b.id) || []).length, "changed method")}`
     : b.caller_total ? plural(b.caller_total, "caller") : "no callers";
@@ -1442,12 +1468,13 @@ function boxNode(b) {
   const kinds = behKinds(b);
   const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}` +
                 (kinds.length ? `, behaves differently: ${kinds.join(", ")}` : "");
-  const tags = (ctx ? [checkTag(b), claimTag(b)] : [boxTag(b), behTag(b), claimTag(b)]).filter(Boolean);
+  const tags = (ctx ? [checkTag(b), claimTag(b), findTag(b)] : [boxTag(b), behTag(b), claimTag(b), findTag(b)]).filter(Boolean);
   const seen = seenOf(b);
   const cks = checksFrom.get(b.id);
   const said = cks ? `, asked whether it copes: ${CHECK_TAG[worstCheck(cks).verdict][1].slice(2)}` : "";
   const node = el("button", { class: `box ${b.status}` + (kinds.length ? " beh" : ""), type: "button", "data-id": b.id,
-      "aria-label": label + said + (seen === null ? ", the review never looked at it" : ""),
+      "aria-label": label + said + (seen === null ? ", the review never looked at it" : "") +
+                    (whoOn(b).length ? `, review comments from ${listJoin(whoOn(b))}` : ""),
       onclick: () => select(state.sel === b.id ? null : b.id),
       onmouseenter: (ev) => { state.hover = b.id; drawFocus(); showTip(ev, () => boxTip(b)); },
       onmousemove: trackTip,
@@ -2057,6 +2084,7 @@ function notesOf(b) {
   const said = (claimsOn.get(b.id) || []).filter(c => c.verdict !== "not_checkable");
   if (said.length) n.push([said.some(claimBad) ? "flag" : "", said.some(claimBad) ? "claim ✗" : "claim ✓"]);
   if (seenOf(b) === null) n.push(["", "never looked at"]);
+  if (whoOn(b).length) n.push(["", REVIEWERS.length > 1 && whoOn(b).length === 1 ? `only ${whoOn(b)[0]} commented` : `${listJoin(whoOn(b))} commented`]);
   if (b.test) n.push(["", "test"]);
   return n;
 }
@@ -2560,9 +2588,58 @@ function claimSection(cs) {
   return [el("h2", null, "Review comments", el("span", { class: "ct", text: cs.length })),
           el("ul", { class: "claims" }, cs.map(c => claimItem(c, false)))];
 }
+function findingItem(f, withPlace) {
+  const src = f.url ? el("span", null, " · ", el("a", { href: f.url, target: "_blank", rel: "noopener", text: "comment" }))
+                    : f.line ? ` · line ${f.line}` : "";
+  return el("li", null, el("span", { class: "vd", text: f.reviewer }), src,
+    el("span", { class: "ev", text: f.text }),
+    withPlace && f._box ? el("button", { class: "showall", type: "button", onclick: () => select(f._box, true) }, "Show on the map") : null);
+}
+function findingSection(b) {
+  const fs = findOn.get(b.id);
+  const missing = REVIEWERS.filter(r => !whoOn(b).includes(r));
+  return [el("h2", null, "Review findings", el("span", { class: "ct", text: fs.length })),
+          missing.length ? el("p", { class: "rvsum", text: `${listJoin(missing)} did not comment here.` }) : null,
+          el("ul", { class: "claims" }, fs.map(f => findingItem(f, false)))].filter(Boolean);
+}
+// The description against the change: what it names, what it says stays the same, what it leaves out.
+function descriptionOverview(d) {
+  const out = [el("p", { class: "rvsum", text: `The description (${d.source}) names ${d.mentioned.filter(m => !m.test).length} ` +
+    `of the ${plural(d.changed_code, "changed method")} outside tests.` })];
+  for (const c of d.same_claims || []) {
+    const items = c.against.length ? c.against.map(a => `${a.method}: ${a.what.join("; ")}` + (a.routes.length ? ` (from ${a.routes.slice(0, 2).join(", ")})` : ""))
+                : (c.gets || []).map(g => `${g.route} reaches ${g.method}`);
+    out.push(el("p", { class: "rvsum" }, "It says ", el("q", { text: c.quote }),
+      items.length ? (c.against.length ? " Against it:" : " These GET routes reach changed code:") : " prmap found nothing against it."));
+    if (items.length) out.push(el("ul", { class: "claims" }, items.slice(0, 8).map(t => el("li", { text: t }))));
+  }
+  if (d.missing.length) out.push(folded("What the description does not name", d.missing.length,
+    el("ul", { class: "hints" }, d.missing.slice(0, 20).map(r => el("li", { class: "info" },
+      el("button", { type: "button", onclick: () => select(r.box, true) },
+        el("span", { class: "lv", "aria-hidden": "true", text: "i" }), el("span", { text: `${r.method}: ${r.what.join("; ")}` })))))));
+  return out;
+}
+function findingsOverview() {
+  const out = [];
+  const s = REV.findings.summary || { both: [], only: {}, unflagged: [] };
+  const placed = FIND.filter(f => f._box);
+  out.push(el("p", { class: "rvsum", text: `${plural(FIND.length, "review comment")} from ${listJoin(REVIEWERS)}, ${placed.length} on methods of this map` +
+    (REVIEWERS.length > 1 ? `; ${plural(s.both.length, "method")} more than one commented on.` : ".") }));
+  const only = Object.entries(s.only || {}).flatMap(([r, ids]) => ids.filter(id => boxes.has(id)).map(id => [r, id]));
+  if (only.length) out.push(folded("Only one reviewer commented", only.length, el("ul", { class: "hints" }, only.map(([r, id]) =>
+    el("li", { class: "warn" }, el("button", { type: "button", onclick: () => select(id, true) },
+      el("span", { class: "lv", "aria-hidden": "true", text: "~" }), el("span", { text: `${boxes.get(id).qual}: only ${r}` })))))));
+  const quiet = (s.unflagged || []).filter(u => boxes.has(u.box));
+  if (quiet.length) out.push(folded("At stake, and no reviewer commented", quiet.length, el("ul", { class: "hints" }, quiet.map(u =>
+    el("li", { class: "danger" }, el("button", { type: "button", onclick: () => select(u.box, true) },
+      el("span", { class: "lv", "aria-hidden": "true", text: "!" }), el("span", { text: `${u.method}: ${u.why}` })))))));
+  return out;
+}
 // What reviews recorded, in three short lines, each opening to what needs a look.
 function reviewOverview() {
   const out = [el("h2", null, "From reviews")];
+  if (FIND.length) out.push(...findingsOverview());
+  if (REV.description) out.push(...descriptionOverview(REV.description));
   if (REV.checks.length) {
     out.push(el("p", { class: "rvsum", text: `Callers asked whether they cope with a change: ${checkSummary(REV.checks)}.` }));
     const look = REV.checks.filter(c => c.verdict !== "ok").sort((a, b) => CHECK_RANK[a.verdict] - CHECK_RANK[b.verdict]);
@@ -2609,7 +2686,7 @@ function renderOverview() {
       kids.push(rest, btn);
     }
   }
-  if (REV.checks.length || REV.claims.length || COV) kids.push(...reviewOverview());
+  if (REV.checks.length || REV.claims.length || COV || FIND.length || REV.description) kids.push(...reviewOverview());
   if (!COV && opened.size) {
     const changed = M.boxes.filter(b => b.status !== "context" && !b.test);
     const n = changed.filter(b => opened.has(placeOf(b))).length;
@@ -2764,6 +2841,7 @@ function renderDetail(b) {
   }
   if (b.behaviour) kids.push(...behaviourSection(b.behaviour));
   if (claimsOn.has(b.id)) kids.push(...claimSection(claimsOn.get(b.id)));
+  if (findOn.has(b.id)) kids.push(...findingSection(b));
   if (b.diff && b.diff.length) {
     const block = withContext(diffBlock(b.diff), b);
     const wrapBtn = el("button", { class: "toggle", type: "button", "aria-pressed": String(block.classList.contains("wrap")),

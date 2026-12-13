@@ -1,4 +1,4 @@
-"""The review commands: prmap checks, prmap coverage, prmap referee. Each loads the change, works out its part,
+"""The review commands: prmap checks, prmap coverage, prmap referee, prmap description. Each loads the change, works out its part,
 records it for the head commit (review.py), prints it, and with -o writes the map with it drawn in."""
 
 from __future__ import annotations
@@ -9,6 +9,8 @@ from pathlib import Path
 
 from . import checks as checks_mod
 from . import coverage as cov_mod
+from . import description as desc_mod
+from . import findings as find_mod
 from . import gitio, referee, review
 from .graph import Graph
 from .render import render
@@ -37,7 +39,8 @@ def _finish(model: dict, data: dict, out: Path | None) -> None:
 
 def main(cmd: str, argv: list[str]) -> int:
     try:
-        return {"checks": checks, "coverage": coverage, "referee": referee_cmd}[cmd](argv)
+        return {"checks": checks, "coverage": coverage, "referee": referee_cmd, "description": description_cmd,
+                "findings": findings_cmd}[cmd](argv)
     except gitio.GitError as e:
         print(f"prmap: {e}", file=sys.stderr)
         return 1
@@ -151,6 +154,83 @@ def referee_cmd(argv: list[str]) -> int:
                                 "comment": {"author": c["author"], "path": c.get("path"), "line": c.get("line"),
                                             "url": c.get("url"), "excerpt": _excerpt(c["body"])}})
     sys.stdout.write(referee_text(judged))
+    _finish(model, data, args.out)
+    return 0
+
+
+def description_cmd(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(
+        prog="prmap description",
+        description="Set a PR's description against what the change does: the changed methods and files it names, "
+                    "what the change does that it never names (widest-reaching first), and code it names that the "
+                    "change does not touch.")
+    ap.add_argument("target", nargs="?", help="PR number or GitHub PR URL (default: this branch, described by its "
+                                              "commit messages)")
+    _common(ap)
+    ap.add_argument("--file", type=Path, help="read the description from this file (a draft, before opening the PR)")
+    args = ap.parse_args(argv)
+    model, g = _load(args)
+    meta = model["meta"]
+    if args.file:
+        text, source = args.file.read_text(encoding="utf-8"), str(args.file)
+    elif meta.get("slug") and meta.get("pr"):
+        text, source = desc_mod.pr_description(meta["slug"], meta["pr"]), f"#{meta['pr']} on GitHub"
+    else:
+        repo = gitio.repo_root(args.repo or Path.cwd())
+        text, source = desc_mod.branch_description(repo, meta["base_sha"], meta["head_sha"]), "the commit messages"
+    found = desc_mod.compare(model, g, text)
+    sys.stdout.write(desc_mod.compare_text(found, source))
+    data = review.load(meta)
+    data["description"] = {**found, "source": source}
+    _finish(model, data, args.out)
+    return 0
+
+
+def findings_cmd(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(
+        prog="prmap findings",
+        description="Place each AI reviewer's comments on the method they are about, and show where reviewers "
+                    "commented on the same methods, where only one did, and which risky methods none did.")
+    ap.add_argument("target", nargs="?", help="PR number or GitHub PR URL (default: this branch)")
+    _common(ap)
+    ap.add_argument("--from", dest="sources", action="append", default=[], metavar="SOURCE",
+                    help="a review to read besides the PR's GitHub comments: 'claude' or 'codex' for the newest "
+                         "session in this repo, or a log or text file; NAME=FILE names the reviewer. Repeatable.")
+    ap.add_argument("--no-github", action="store_true", help="don't read the PR's comments on GitHub")
+    ap.add_argument("--everyone", action="store_true", help="read every reviewer's GitHub comments, not only AI reviewers'")
+    args = ap.parse_args(argv)
+    model, g = _load(args)
+    meta = model["meta"]
+    items = []
+    if meta.get("slug") and meta.get("pr") and not args.no_github:
+        items += find_mod.from_github(meta["slug"], meta["pr"], everyone=args.everyone)
+    for src in args.sources:
+        name, _, path = src.rpartition("=") if "=" in src else ("", "", src)
+        log = Path(path)
+        if path in ("claude", "codex") and not log.exists():
+            repo = gitio.repo_root(args.repo or Path.cwd()) or Path.cwd()
+            log = cov_mod.newest_session(path, repo)
+            if log is None:
+                print(f"prmap: no {path.title()} session found for {repo}", file=sys.stderr)
+                return 1
+        try:
+            text, kind = find_mod.final_text(log)
+        except OSError as e:
+            print(f"prmap: could not read {log}: {e}", file=sys.stderr)
+            return 1
+        who = name or {"a Codex session": "Codex", "a Claude Code session": "Claude",
+                       "a Claude Code result": "Claude"}.get(kind) or log.stem
+        items += find_mod.from_text(text, who, f"{kind} ({log.name})")
+    if not items and not (meta.get("slug") and meta.get("pr")) and not args.sources:
+        print("prmap: nothing to read: give a PR number or URL, or --from a review session", file=sys.stderr)
+        return 2
+    placed = find_mod.place(model, g, items)
+    data = review.load(meta)
+    now = {f["reviewer"] for f in placed}
+    kept = [f for f in ((data.get("findings") or {}).get("items") or []) if f["reviewer"] not in now]
+    every = kept + placed
+    data["findings"] = {"items": every, "summary": find_mod.summarize(model, every)}
+    sys.stdout.write(find_mod.report_text(model, data["findings"]))
     _finish(model, data, args.out)
     return 0
 

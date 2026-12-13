@@ -30,6 +30,10 @@ prmap mcp                               answer an agent's questions about a PR o
 prmap checks 123 [--ask]                one question per caller of a method whose behaviour changed
 prmap coverage claude|codex|LOG [123]   what a review session looked at, against what the change reaches
 prmap referee 123                       check what AI review comments on a PR claim against the call graph
+prmap findings 123 [--from claude]      place each AI reviewer's comments on the map; where reviewers differ
+prmap description 123 [--file D.md]     what a PR's description names, against what the change does
+prmap self-check                        before opening a PR: what your change breaks or may change outside itself
+prmap split [123]                       propose a stack of smaller PRs for a large change, cut along the call graph
 """
 
 
@@ -45,7 +49,13 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["mcp"]:
         from .mcp import main as mcp
         return mcp(argv[1:])
-    if argv[:1] in (["checks"], ["coverage"], ["referee"]):
+    if argv[:1] == ["split"]:
+        from .split import main as split
+        return split(argv[1:])
+    if argv[:1] == ["self-check"]:
+        from .selfcheck import main as self_check
+        return self_check(argv[1:])
+    if argv[:1] in (["checks"], ["coverage"], ["referee"], ["description"], ["findings"]):
         from .reviewcli import main as review_main
         return review_main(argv[0], argv[1:])
     ap = argparse.ArgumentParser(
