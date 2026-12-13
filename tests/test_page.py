@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 import re
+import select
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -197,6 +199,73 @@ def run_in_browser(page: str, tmp_path: Path, script: str = SMOKE) -> dict:
     m = re.search(r'<pre id="smoke">(.*?)</pre>', dom, re.S)
     assert m, "the page's script did not finish (blocked by the policy, or an error)"
     return json.loads(m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+
+
+def run_live(page: str, tmp_path: Path, script: str, wait: float = 20.0) -> dict:
+    """run_in_browser on the real clock, driven through the DevTools pipe, for a test that needs the browser to
+    draw frames: resize observers and animation frames run only when it does, and the simulated clock of
+    --dump-dom does not promise any after the page has loaded (a card that grew went unnoticed half the time)."""
+    exe = chrome()
+    if not exe:
+        pytest.skip("no headless Chromium found (set PRMAP_CHROME)")
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    page = page.replace("script-src '", f"script-src 'sha256-{digest}' '", 1)
+    page = page.replace("</body>", f"<script>{script}</script></body>")
+    f = tmp_path / "page.html"
+    f.write_text(page)
+    # The browser reads commands from its fd 3 and writes replies to its fd 4, each message ending in a NUL.
+    cmd_r, cmd_w = os.pipe()
+    rep_r, rep_w = os.pipe()
+
+    def wire_fds():
+        os.dup2(cmd_r, 3)
+        os.dup2(rep_w, 4)
+
+    proc = subprocess.Popen([exe, "--headless", "--disable-gpu", "--window-size=1600,1000", "--remote-debugging-pipe",
+                             f"--user-data-dir={tmp_path / 'profile'}", "about:blank"],
+                            pass_fds=(3, 4), preexec_fn=wire_fds,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.close(cmd_r)
+    os.close(rep_w)
+    deadline = time.monotonic() + wait
+    buf, sent = b"", 0
+
+    def call(method, params=None, session=None):
+        nonlocal buf, sent
+        sent += 1
+        msg = {"id": sent, "method": method, "params": params or {}}
+        if session:
+            msg["sessionId"] = session
+        os.write(cmd_w, json.dumps(msg).encode() + b"\0")
+        while True:
+            while b"\0" in buf:
+                raw, buf = buf.split(b"\0", 1)
+                reply = json.loads(raw)
+                if reply.get("id") == sent:
+                    assert "error" not in reply, reply
+                    return reply["result"]
+            ready, _, _ = select.select([rep_r], [], [], max(0.0, deadline - time.monotonic()))
+            assert ready, f"the browser did not answer {method} in time"
+            chunk = os.read(rep_r, 1 << 16)
+            assert chunk, "the browser closed the pipe"
+            buf += chunk
+
+    try:
+        target = call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        session = call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        call("Page.navigate", {"url": f.as_uri()}, session)
+        while True:
+            got = call("Runtime.evaluate", {"expression": "document.getElementById('smoke')?.textContent ?? null",
+                                            "returnByValue": True}, session)["result"].get("value")
+            if got:
+                return json.loads(got)
+            assert time.monotonic() < deadline, "the page's script did not finish (blocked by the policy, or an error)"
+            time.sleep(0.2)
+    finally:
+        proc.kill()
+        proc.wait()
+        os.close(cmd_w)
+        os.close(rep_r)
 
 
 def test_page_draws_and_responds(demo_model, tmp_path):
@@ -409,7 +478,7 @@ setTimeout(() => {
 
 
 def test_arrows_follow_a_card_that_changes_height(demo_model, tmp_path):
-    out = run_in_browser(render(demo_model), tmp_path, REALIGN)
+    out = run_live(render(demo_model), tmp_path, REALIGN)
     assert "error" not in out, out
     assert out["before"] and all(d == 0 for d in out["before"])
     assert out["after"] == out["before"]  # redrawn: still ending at the middle of the box
@@ -624,3 +693,44 @@ def test_methods_that_behave_differently_are_marked_and_can_be_picked_out(demo_m
     assert out["cardLines"] and all(t.startswith("Δ ") and t.endswith("differently") for t in out["cardLines"])
     # Both "now raises" hints wear the same mark; the others keep theirs.
     assert out["hintMarks"][:2] == ["Δ", "Δ"] and "Δ" not in out["hintMarks"][2:]
+
+
+WIDTHS = """
+setTimeout(() => {
+  const qa = s => [...document.querySelectorAll(s)], out = {};
+  try {
+    const cols = () => qa(".col").map(c => c.offsetWidth);
+    // A text cut short by a fraction of a pixel still shows "…": compare the laid-out text with its box.
+    const over = (n) => { const r = document.createRange(); r.selectNodeContents(n);
+                          return r.getBoundingClientRect().width > n.getBoundingClientRect().width + 0.01; };
+    const cut = () => qa(".box:not(.context)").filter(b => b.offsetParent)
+      .filter(b => [...b.querySelectorAll(".n, .own, .t")].some(over))
+      .map(b => b.querySelector(".n").textContent);
+    out.before = cols();
+    out.folded = qa(".file-name[aria-expanded='false']").length;
+    qa(".file-name[aria-expanded='false']").forEach(b => b.click());
+    out.after = cols();
+    out.cut = cut();
+    out.long = qa(".box .n").map(n => n.textContent).find(t => t.startsWith("a_name"));
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_a_column_is_as_wide_as_its_widest_row_and_opening_a_file_does_not_move_it(tmp_path):
+    # 18 changed functions in core.py, a long card that starts folded; one of them has a long name and two tags.
+    core = "".join(f"def f{i}(x):\n    return x + {i}\n\n\n" for i in range(18))
+    use = "from pkg.core import " + ", ".join(f"f{i}" for i in range(18)) + "\n\n\n" + "".join(
+        f"def g{i}(x):\n    return f{i}(x)\n\n\n" for i in range(18))
+    m = run(make_repo(tmp_path / "r", {"pkg/core.py": core, "pkg/use.py": use},
+                      {"pkg/core.py": core.replace("return x + ", "return x * "), "pkg/use.py": use}))
+    b = next(b for b in m["boxes"] if b["qual"] == "f3")
+    b.update(name="a_name_long_enough_to_need_a_wider_column_than_most", qual="a_name_long_enough_to_need_a_wider_column_than_most",
+             sig_changed=True, old_sig="def f3(x)")
+    out = run_in_browser(render(m), tmp_path, WIDTHS)
+    assert "error" not in out, out
+    assert out["folded"] >= 1
+    # Every changed method whole, the long name and both its tags included, and no column moved when its files opened.
+    assert out["long"] == b["name"] and out["cut"] == []
+    assert out["after"] == out["before"] and max(out["before"]) > 288
