@@ -130,7 +130,7 @@ still looked up:
 ## Fourth run: the text with what agents still looked up (2026-12-12)
 
 The third run's logs showed what the agents with the text still fetched, and the text was changed to carry it
-(commit 475d4b4): each changed method's changed lines; every other changed line outside the tests (imports,
+(commit 1ccb215): each changed method's changed lines; every other changed line outside the tests (imports,
 fields, SQL in XML, YAML settings); interceptors, filters and aspects as entry points, with where an
 interceptor is registered; the annotations each route was read from; and a line saying which files prmap
 read. The PRs are the next five the rule picks, none used before: #18602, #18597, #18584, #18590 and #18569.
@@ -152,7 +152,7 @@ The agents with the text stopped reading the diff: `git diff` was called once in
 back 1,659 characters, against 19 calls and 192,165 characters in the third run. In all, they made 33 tool
 calls and got 71,269 characters back; without the text, 90 calls and 457,812 characters. Every PR saved
 tokens, including the two that only remove code, though prmap's text named neither of their removed routes.
-The agents read those from the diff in the text. The text now names them (commit 967a37c).
+The agents read those from the diff in the text. The text now names them (commit cb6acb0).
 
 What the agents with the text still looked up was mostly outside what prmap reads:
 
@@ -215,11 +215,11 @@ the first four runs. Where it was not, they missed what it missed more often tha
 
 ## Sixth run: the same five PRs, with the map shortened again (2026-12-13)
 
-Between the fifth and sixth runs the map changed (commit d879412): one line per newly called method instead of one
+Between the fifth and sixth runs the map changed (commit 0e52c4f): one line per newly called method instead of one
 per interface, implementation and overload; a repeated diff printed once; full paths grouped by folder; whether any
 file at the head still mentions each removed name; for a class whose fields changed, the routes whose declared
 return type names it; and a line saying what a caller list covers. The trace also goes on past a route to the
-routes that call its handler (commit c48baca). On the fifth run's PRs the text became 5% smaller in all (118 KB
+routes that call its handler (commit f16f2f2). On the fifth run's PRs the text became 5% smaller in all (118 KB
 to 112 KB). This run gave arms B and C the same question on the same five PRs, three runs each; arm A was not run
 again, so the fifth run's arm A is the baseline. 30 runs, $1.26. Text in `maps-6/`, answers in `results-6/`.
 
@@ -293,7 +293,7 @@ eighth run measures it.
 
 ## Eighth run: the two PRs the branch check changes (2026-12-13)
 
-#18284 and #18566 mapped again after the branch check (commit fffbce7). Each text differs from the one its PR was
+#18284 and #18566 mapped again after the branch check (commit 6ee5b13). Each text differs from the one its PR was
 last run with (the seventh run's for #18284, the sixth's for #18566) only by the marked lines: one on #18284, two
 on #18566. Arms B and C only, three runs each, the PRs and arms taking turns as before: 12 runs, $0.60. Text in
 `maps-8/`, answers in `results-8/`.

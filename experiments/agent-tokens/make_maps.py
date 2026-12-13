@@ -22,9 +22,9 @@ FRESH = [18729, 18676, 18658, 18664, 18653]
 FRESH_4 = [18602, 18597, 18584, 18590, 18569]
 # The fifth run's, for the arm that gets prmap as MCP tools instead of text: the next five by the rule (2026-12-13).
 FRESH_5 = [18566, 18564, 18561, 18560, 18557]
-# The seventh run's, after the text was shortened again (commit d879412): the next five by the rule (2026-12-13).
+# The seventh run's, after the text was shortened again (commit 0e52c4f): the next five by the rule (2026-12-13).
 # The sixth run maps FRESH_5 again with that text.
-# The eighth maps 18284 and 18566 again after the branch check (commit fffbce7): of the fifth and seventh runs'
+# The eighth maps 18284 and 18566 again after the branch check (commit 6ee5b13): of the fifth and seventh runs'
 # PRs, the only two where it marks a step.
 FRESH_7 = [18368, 18316, 18300, 18284, 18279]
 
