@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-VuxzhojBvwsZkije5hcWD3SXUHYAJMfiE5JPhWWEzm0='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uflVzeTGhpKK2dvVjtWgmYnpUI8P/+H3rz78JoW98xk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#4016 axum: invoke nested router fallback on missing root/slash path</title>
 <style>
 :root {
@@ -20,6 +20,7 @@
   --del: #B3342B;   --del-bg: #F9E2DF;
   --focus: #2350D6; --focus-bg: #E3EAFD;
   --out: #D9480F;   /* what a method calls: orange against the blue of its callers */
+  --beh: #6741D9;   --beh-bg: #EEE9FF;   /* a method that behaves differently: violet, used for nothing else */
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --col: 288px;
@@ -59,6 +60,7 @@
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
   --out: #FF8A3D;
+  --beh: #B197FC;   --beh-bg: #2A2347;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -93,6 +95,7 @@
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
   --out: #FF8A3D;
+  --beh: #B197FC;   --beh-bg: #2A2347;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -189,6 +192,13 @@ h1 {
 .sw.deleted { background: var(--del-bg); color: var(--del); }
 .sw.context { border: 1.5px dashed var(--ctx-sw); color: var(--ink3); }
 .sw.test { background: var(--chip-test); color: var(--ink2); font-size: 11px; }
+.sw.beh { background: var(--beh-bg); color: var(--beh); font-family: var(--sans); }
+/* The behaviour chip is off until pressed, and off looks like any chip, not like a hidden filter. */
+.chip.spot { margin-left: 6px; }
+.chip.spot[aria-pressed="false"] { background: var(--card); border-style: solid; color: inherit; }
+.chip.spot[aria-pressed="false"] .sw { opacity: 1; }
+.chip.spot[aria-pressed="true"] { background: var(--beh-bg); border-color: var(--beh); color: var(--beh); }
+.chip.spot[aria-pressed="true"] .ct { color: var(--beh); }
 .linekey { display: inline-flex; gap: 14px; margin-left: 6px; font-size: 13px; color: var(--ink2); flex-wrap: wrap; }
 .linekey span { display: inline-flex; align-items: center; gap: 6px; }
 .find {
@@ -239,6 +249,9 @@ h1 {
 .ccard .cn { font-weight: 650; font-size: 14px; overflow-wrap: anywhere; }
 .ccard .cm { margin-top: 3px; font-size: 12.5px; color: var(--ink2); }
 .ccard .cw { margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--del); }
+.ccard .cb { margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--beh); }
+/* Only the words step back: a see-through card would show the lines that pass behind it. */
+.spot-beh .ccard:not(.beh) > * { opacity: 0.35; }
 .csvg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .csvg path { fill: none; stroke: var(--ink2); stroke-width: 1.4; }
 .csvg text { font-size: 11.5px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
@@ -600,6 +613,7 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .hints .danger .lv { background: var(--del-bg); color: var(--del); }
 .hints .warn .lv { background: var(--chg-bg); color: var(--chg); }
 .hints .info .lv { background: var(--hint-info); color: var(--ink2); }
+.hints .lv.beh { background: var(--beh-bg); color: var(--beh); font-family: var(--sans); }
 .offmap { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .offmap li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }
 .offmap li + li { border-top: 1px solid var(--hair); }
@@ -673,7 +687,19 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .box .own { flex: 0 100 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 400 12.5px/1.35 var(--mono); color: var(--ink3); }
 .box .n { font-weight: 600; min-width: 0; }
-.box .t { align-self: center; margin-right: 8px; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+/* Tags sit at the row's end and give way after the class prefix, before the name. */
+.box .tags { display: flex; gap: 4px; margin-left: auto; padding-left: 8px; flex: 0 10 auto; min-width: 0; overflow: hidden; align-self: center; }
+.box .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 7px; border-radius: 9px;
+  font: 600 11px/1.4 var(--sans); white-space: nowrap; }
+.box .t.beh { color: var(--beh); background: var(--beh-bg); }
+/* Behaviour changes picked out: everything else steps back. */
+.spot-beh .box:not(.beh) { opacity: 0.25; }
+.spot-beh .wires.base .wire { opacity: 0.25; }
+.fl .fb { margin-left: 8px; padding: 0 6px; border-radius: 8px; font: 600 11px/1.5 var(--sans); color: var(--beh); background: var(--beh-bg); }
+.beh-in { outline: 2px solid var(--beh); outline-offset: 1px; border-radius: 6px; }
+.tip .behline { margin-top: 4px; color: var(--beh); font-weight: 600; }
+.list .beh { color: var(--beh); font-weight: 600; }
+.panel h2.behh .bm { margin-right: 6px; color: var(--beh); }
 .box .t.flag { color: var(--del); background: var(--del-bg); }
 .box .t.warn { color: var(--chg); background: var(--chg-bg); }
 .box.context { min-height: 28px; background: transparent; border: 1px solid transparent; }
@@ -968,6 +994,15 @@ function reviewNotes() {
     }
     out.push("");
   }
+  // A new way to fail reaches callers first, so methods that raise differently lead, then the most called.
+  const changedBeh = M.boxes.filter(b => b.behaviour && !b.test)
+    .sort((a, b) => !!b.behaviour.raises - !!a.behaviour.raises || outsideCallers(b) - outsideCallers(a));
+  if (changedBeh.length) {
+    out.push("**Behaviour changed**");
+    for (const b of changedBeh.slice(0, 12)) out.push(`- ${mdCode(b.qual)}: ${md(behPhrases(b.behaviour).join("; "))} (${link(b.path, b.line, b.base_side)})`);
+    if (changedBeh.length > 12) out.push(`- and ${changedBeh.length - 12} more`);
+    out.push("");
+  }
   out.push("**Methods by component**");
   for (const c of [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order)) {
     const ids = c.files.flatMap(f => f.boxes).map(id => boxes.get(id)).filter(b => b.status !== "context" && !b.test);
@@ -1013,7 +1048,8 @@ async function copyText(text) {
 
 // ---------------------------------------------------------------- bar
 const testCount = M.boxes.filter(b => b.test).length;
-const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false, view: "map" };
+const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false, view: "map", beh: false };
+const behCount = M.boxes.filter(b => b.behaviour && !b.test).length;
 (function bar() {
   const bar = document.getElementById("bar");
   const counts = { added: 0, modified: 0, deleted: 0, context: 0 };
@@ -1044,6 +1080,14 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
       el("span", { class: "sw test", "aria-hidden": "true", text: "T" }), el("span", { text: "Tests" }),
       el("span", { class: "ct", text: testCount }));
     bar.append(chip);
+  }
+  // Not a filter like the chips before it: pressed, it dims every method that behaves as it did.
+  if (behCount) {
+    bar.append(el("button", { class: "chip spot", id: "behchip", "aria-pressed": "false", type: "button",
+      title: "Pick out the methods whose behaviour changed: what they raise, return or write (B)",
+      onclick: () => setSpot(!state.beh) },
+      el("span", { class: "sw beh", "aria-hidden": "true", text: "Δ" }), el("span", { text: "Behaviour changed" }),
+      el("span", { class: "ct", text: behCount })));
   }
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
     el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
@@ -1176,6 +1220,7 @@ function boxTip(b) {
       el("span", { class: "v" + (now.ret ? "" : " none") + (was && was.ret !== now.ret ? " chg" : ""), text: now.ret || "not declared" })));
   }
   if (b.sig_changed && b.old_sig) rows.push(el("div", { class: "was", text: b.old_sig }));
+  if (b.behaviour) rows.push(el("div", { class: "behline", text: "Δ " + behPhrases(b.behaviour).join("; ") }));
   const what = b.status === "context"
     ? `calls ${plural((outEdges.get(b.id) || []).length, "changed method")}`
     : b.caller_total ? plural(b.caller_total, "caller") : "no callers";
@@ -1218,6 +1263,42 @@ for (const b of M.boxes) if (b.status !== "context") {
   const k = b.path + "\0" + ownName(b);
   sameName.set(k, (sameName.get(k) || 0) + 1);
 }
+// How a method behaves differently: what it raises, what it returns, which fields it writes, read from the old
+// and new code. Its row names the kinds; its hover note says what changed in short phrases.
+const BEH_KINDS = ["raises", "returns", "writes"];
+function behKinds(b) { return b.behaviour ? BEH_KINDS.filter(k => b.behaviour[k]) : []; }
+function exceptionName(raised) {
+  let m = raised.match(/^(?:raise|throw)\s+(?:new\s+)?([\w.]+)/);
+  if (m) return m[1].split(".").pop();
+  m = raised.match(/^(panic!?|unreachable!|todo!|unimplemented!)/);
+  return m ? m[1] : null;
+}
+function behPhrases(bh) {
+  const out = [], few = (xs) => xs.length > 2 ? `${xs.slice(0, 2).join(", ")} and ${xs.length - 2} more` : listJoin(xs);
+  if (bh.raises) {
+    const names = (xs) => [...new Set(xs.map(exceptionName).filter(Boolean))];
+    const was = names(bh.raises.before), now = names(bh.raises.now);
+    const added = now.filter(n => !was.includes(n)), gone = was.filter(n => !now.includes(n));
+    if (added.length) out.push(`now raises ${few(added)}`);
+    if (gone.length) out.push(`no longer raises ${few(gone)}`);
+    if (!added.length && !gone.length) out.push("raises in other cases");
+  }
+  if (bh.returns) {
+    const { before, now } = bh.returns;
+    out.push(before.length && now.length ? "returns something else"
+      : now.length ? `${plural(now.length, "new return")}` : `${plural(before.length, "return")} taken out`);
+  }
+  if (bh.writes) {
+    const field = (w) => w.replace(/^(self|this)\./, "");
+    if (bh.writes.now.length) out.push(`now writes ${few(bh.writes.now.map(field))}`);
+    if (bh.writes.before.length) out.push(`no longer writes ${few(bh.writes.before.map(field))}`);
+  }
+  return out;
+}
+function behTag(b) {
+  const kinds = behKinds(b);
+  return kinds.length ? el("span", { class: "t beh", text: "Δ " + kinds.join(", ") }) : null;
+}
 function boxTag(b) {
   const h = hintFor.get(b.id);
   if (h && h.level === "danger") return el("span", { class: "t flag", text: b.status === "deleted" ? "still called" : "callers break" });
@@ -1228,8 +1309,11 @@ function boxTag(b) {
 function boxNode(b) {
   const ctx = b.status === "context";
   const owner = !ctx && b.container && sameName.get(b.path + "\0" + ownName(b)) > 1 ? b.container.split(".").pop() + "." : "";
-  const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}`;
-  const node = el("button", { class: `box ${b.status}`, type: "button", "data-id": b.id, "aria-label": label,
+  const kinds = behKinds(b);
+  const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}` +
+                (kinds.length ? `, behaves differently: ${kinds.join(", ")}` : "");
+  const tags = ctx ? [] : [boxTag(b), behTag(b)].filter(Boolean);
+  const node = el("button", { class: `box ${b.status}` + (kinds.length ? " beh" : ""), type: "button", "data-id": b.id, "aria-label": label,
       onclick: () => select(state.sel === b.id ? null : b.id),
       onmouseenter: (ev) => { state.hover = b.id; drawFocus(); showTip(ev, () => boxTip(b)); },
       onmousemove: trackTip,
@@ -1238,8 +1322,8 @@ function boxNode(b) {
       onblur: () => { state.hover = null; drawFocus(); } },
     el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
     el("span", { class: "b" }, owner ? el("span", { class: "own", text: owner }) : null,
-      el("span", { class: "n", text: ctx ? contextName(b) : ownName(b) })),
-    ctx ? null : boxTag(b));
+      el("span", { class: "n", text: ctx ? contextName(b) : ownName(b) }),
+      tags.length ? el("span", { class: "tags" }, tags) : null));
   boxEl.set(b.id, node);
   return node;
 }
@@ -1343,6 +1427,9 @@ function labelFolds() {
       const what = [changed ? `${changed} changed` : "", callers ? plural(callers, "caller") : ""].filter(Boolean).join(", ");
       const words = el("span", { class: "fl" }, el("span", { class: "fn", text: f.label }));
       if (f.body.hidden && what) words.append(el("span", { class: "fc", text: what }));
+      const beh = f.body.hidden ? shown.filter(id => boxes.get(id).behaviour).length : 0;
+      if (beh) words.append(el("span", { class: "fb", title: `${plural(beh, "method")} here behave${beh === 1 ? "s" : ""} differently`, text: `Δ ${beh}` }));
+      f.row.classList.toggle("beh-in", beh > 0 && state.beh);
       f.row.replaceChildren(el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }), words);
     }
   }
@@ -1410,6 +1497,13 @@ function applyFilters() {
 function matches(b) {
   const q = state.query;
   return q && (b.qual.toLowerCase().includes(q) || b.path.toLowerCase().includes(q));
+}
+function setSpot(on) {
+  state.beh = on && behCount > 0;
+  document.getElementById("main").classList.toggle("spot-beh", state.beh);
+  document.getElementById("behchip")?.setAttribute("aria-pressed", String(state.beh));
+  labelFolds();
+  if (state.view === "list") renderList();
 }
 function applySearch() {
   if (state.view === "list") renderList();
@@ -1787,6 +1881,7 @@ function notesOf(b) {
   if (h && h.level === "danger") n.push(["flag", b.status === "deleted" ? "still called" : "callers break"]);
   else if (b.sig_changed) n.push(["warn", "new signature"]);
   if (b.note) n.push(["", b.note]);
+  if (b.behaviour) n.push(["beh", "Δ " + behKinds(b).join(", ")]);
   if (b.test) n.push(["", "test"]);
   return n;
 }
@@ -1800,7 +1895,7 @@ const COLS = [
   ["notes", "Notes", b => notesOf(b).map(x => x[1]).join(" ")],
 ];
 function renderList() {
-  const rows = M.boxes.filter(b => isVisible(b) && (!state.query || matches(b)));
+  const rows = M.boxes.filter(b => isVisible(b) && (!state.query || matches(b)) && (!state.beh || b.behaviour));
   const col = COLS.find(c => c[0] === listState.key);
   rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (x < y ? -1 : x > y ? 1 : a.qual.localeCompare(b.qual)) * listState.dir; });
   const head = el("tr", null, COLS.map(([key, label]) => el("th", {
@@ -1862,11 +1957,13 @@ function drawComponents() {
     if (n.context) parts.push(`${plural(n.context, "caller")} outside this PR`);
     if (tests) parts.push(plural(tests, "test"));
     const flags = M.hints.filter(h => h.level === "danger" && compOfBox.get(h.box) === c.id).length;
-    const card = el("button", { class: "ccard" + (c.test ? " tests" : ""), type: "button",
+    const beh = c.files.flatMap(f => f.boxes).filter(id => boxes.get(id).behaviour && !boxes.get(id).test).length;
+    const card = el("button", { class: "ccard" + (c.test ? " tests" : "") + (beh ? " beh" : ""), type: "button",
         style: `grid-column: ${c.rank + 1}; grid-row: ${nextRow[c.rank]++}`, onclick: () => openComponent(c.id) },
       el("div", { class: "cn", text: compLabel(c.name) }),
       el("div", { class: "cm", text: parts.join(", ") || "no methods" }),
-      flags ? el("div", { class: "cw", text: `${plural(flags, "change")} that break${flags === 1 ? "s" : ""} callers` }) : null);
+      flags ? el("div", { class: "cw", text: `${plural(flags, "change")} that break${flags === 1 ? "s" : ""} callers` }) : null,
+      beh ? el("div", { class: "cb", text: `Δ ${plural(beh, "method")} behave${beh === 1 ? "s" : ""} differently` }) : null);
     cards.set(c.id, card);
     grid.append(card);
   }
@@ -2100,7 +2197,8 @@ function behaviourSection(bh) {
       }
     }
   }
-  return [el("h2", null, "Behaviour", el("span", { class: "ct", text: n })), box,
+  return [el("h2", { class: "behh" }, el("span", null, el("span", { class: "bm", "aria-hidden": "true", text: "Δ" }), "Behaviour changed"),
+            el("span", { class: "ct", text: n })), box,
           el("p", { class: "more", text: "Read from the old and new code, not run." })];
 }
 
@@ -2214,8 +2312,16 @@ function hintGroups(hints) {
   return groups;
 }
 const HINTS_SHOWN = 3;
+// A hint about how a method now behaves wears the behaviour mark. Maps made before hints had a kind are read
+// by the words prmap wrote for them.
+function isBehHint(h) {
+  const b = boxes.get(h.box);
+  return h.kind === "behaviour" || (!h.kind && !!b && !!b.behaviour && h.text.startsWith(b.qual + " now raises "));
+}
 function hintItem(g) {
-  const lv = el("span", { class: "lv", "aria-hidden": "true", text: g.level === "danger" ? "!" : g.level === "warn" ? "~" : "i" });
+  const beh = g.items.every(isBehHint);
+  const lv = el("span", { class: "lv" + (beh ? " beh" : ""), "aria-hidden": "true",
+                          text: beh ? "Δ" : g.level === "danger" ? "!" : g.level === "warn" ? "~" : "i" });
   if (g.items.length === 1) {
     const h = g.items[0];
     return el("li", { class: g.level }, el("button", { type: "button", onclick: () => select(h.box, true) }, lv, el("span", { text: h.text })));
@@ -2287,7 +2393,7 @@ function renderOverview() {
   const key = (k, what) => el("span", null, el("kbd", { text: k }), what);
   kids.push(el("details", { class: "about", id: "about" }, el("summary", null, "Shortcuts and how this map was made"),
     el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
-      key("C", "components"), key("0", "fit"), key("Esc", "back"), key("?", "this note")),
+      key("C", "components"), key("B", "behaviour changes"), key("0", "fit"), key("Esc", "back"), key("?", "this note")),
     el("p", { class: "foot", text:
       `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` })));
   panel.replaceChildren(...kids);
@@ -2465,6 +2571,7 @@ document.addEventListener("keydown", (ev) => {
     if (about) { about.open = !about.open; if (about.open) about.scrollIntoView({ block: "nearest" }); }
   }
   else if (ev.key === "f" || ev.key === "F") { if (state.sel) setIsolate(!state.isolate); }
+  else if (ev.key === "b" || ev.key === "B") setSpot(!state.beh);
   else if (ev.key === "-" || ev.key === "_") setZoom(zoom / 1.25);
   else if (ev.key === "+" || ev.key === "=") setZoom(zoom * 1.25);
   else if (ev.key === "0") fitZoom();
