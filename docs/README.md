@@ -13,9 +13,3 @@ further.
   cache, command by command.
 - [The agent token test](../experiments/agent-tokens/README.md): eight rounds of Claude Code answering the same
   review question with and without prmap, with every answer kept.
-
-Notes on the project itself:
-
-- [Who prmap is for](who-is-it-for.md), and the two-week test of whether reviewers use it.
-- [Testing demand by hand](demand-test.md): the maps of open PRs and the replies drafted for their reviewers.
-- [Watching a reviewer use it](reviewer-session.md) and [the review log](review-log.md).

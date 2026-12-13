@@ -479,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765, or a free one if taken)")
     ap.add_argument("--out-dir", type=Path, default=MAPS, help=f"where maps are saved (default {MAPS})")
     ap.add_argument("--log", type=Path, help="a review log to add a line to from each map "
-                                             "(a Markdown table, like docs/review-log.md)")
+                                             "(a Markdown table, made if it does not exist)")
     ap.add_argument("--no-open", action="store_true", help="don't open the page in a browser")
     args = ap.parse_args(argv)
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Start prmap's page on this computer: checks what prmap needs, installs it into .venv the first
 # time, and opens the page in your browser. Anything after ./start.sh goes to `prmap serve`
-# (for example --port 9000, or --log docs/review-log.md).
+# (for example --port 9000, or --log my-review-log.md).
 set -eu
 cd "$(dirname "$0")"
 

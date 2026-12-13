@@ -5,10 +5,10 @@
 
 <PR> is the PR's link or any short name for it. --helped: the map showed me something the diff
 didn't. --wrong: it got something wrong (a solid line to the wrong method, a break it missed).
-`prmap serve --log docs/review-log.md` adds the same lines from buttons above each map.
+`prmap serve --log notes/review-log.md` adds the same lines from buttons above each map.
 
-Step 1 of the two-week test in docs/who-is-it-for.md. The log is the Markdown table at the end of
-docs/review-log.md; correct a line by editing the file.
+Step 1 of the two-week test in notes/who-is-it-for.md. The log is the Markdown table at the end of
+notes/review-log.md; correct a line by editing the file.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 from prmap import reviewlog  # noqa: E402
 
-LOG = ROOT / "docs" / "review-log.md"
+LOG = ROOT / "notes" / "review-log.md"
 
 
 def main(argv: list[str] | None = None) -> None:
