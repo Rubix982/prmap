@@ -8,6 +8,8 @@ For the next two weeks (to 2026-12-24) prmap stays a free tool that runs where t
 reviewer's machine, later the customer's own CI. No hosting and no self-hosted product until reviewers
 are seen using it. The repo stays private, and a public post waits until step 2 below has cleared its bar.
 
+On 2026-12-13 the repo was made public, before steps 1 and 2 had started.
+
 **First users, in order:** me (I review PRs every day); maintainers of busy open-source repos who review PRs
 from people they don't know; my team or lab.
 
