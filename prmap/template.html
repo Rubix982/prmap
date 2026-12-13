@@ -913,6 +913,8 @@ function encPath(path) {
     ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase())).join("/");
 }
 
+const PRMAP_HOME = "https://github.com/Rubix982/prmap";
+
 function blobUrl(path, line, baseSide) {
   if (!M.meta.blob_base) return null;
   return `${M.meta.blob_base}${baseSide ? M.meta.base_sha : M.meta.head_sha}/${encPath(path)}#L${Number(line) || 1}`;
@@ -1048,7 +1050,7 @@ function reviewNotes() {
     const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} ${mdCode(b.qual)}${b.sig_changed ? " (new signature)" : ""}`);
     out.push(`- **${md(compLabel(c.name))}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
   }
-  out.push("", "_Map made with prmap. + new, ~ changed, − removed. A dashed line is an inferred call; the side panel says why (a receiver whose type is not known, overloads the arguments fit equally, or one of several implementations of an interface)._");
+  out.push("", "_Map made with [prmap](" + PRMAP_HOME + "). + new, ~ changed, − removed. A dashed line is an inferred call; the side panel says why (a receiver whose type is not known, overloads the arguments fit equally, or one of several implementations of an interface)._");
   return out.join("\n");
 }
 async function copyText(text) {
@@ -2717,8 +2719,9 @@ function renderOverview() {
       key("C", "components"), key("B", "behaviour changes"),
       COV ? key("R", "never looked at") : opened.size ? key("R", "not opened yet") : null, key("0", "fit"),
       key("Esc", "back"), key("?", "this note")),
-    el("p", { class: "foot", text:
-      `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` })));
+    el("p", { class: "foot" },
+      `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated} by `,
+      el("a", { href: PRMAP_HOME, target: "_blank", rel: "noopener", text: "prmap" }), ".")));
   panel.replaceChildren(...kids);
 }
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8GxUZNZ5hksrwHN/BLtVIO4V63H/6c+3pz2x65NT6m8='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u3bvJxog+Vnteb1I9iSls9+tC7pxg9MZIFC3XJJs3Mk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Rate limit checkout and make order creation idempotent</title>
 <style>
 :root {
@@ -20,6 +20,7 @@
   --del: #B3342B;   --del-bg: #F9E2DF;
   --focus: #2350D6; --focus-bg: #E3EAFD;
   --out: #D9480F;   /* what a method calls: orange against the blue of its callers */
+  --beh: #6741D9;   --beh-bg: #EEE9FF;   /* a method that behaves differently: violet, used for nothing else */
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --col: 288px;
@@ -59,6 +60,7 @@
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
   --out: #FF8A3D;
+  --beh: #B197FC;   --beh-bg: #2A2347;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -93,6 +95,7 @@
   --del: #F47F74;   --del-bg: #3B2021;
   --focus: #86ACFF; --focus-bg: #1D2A48;
   --out: #FF8A3D;
+  --beh: #B197FC;   --beh-bg: #2A2347;
   --hair: #252D38;
   --grid-dot: rgba(230, 235, 241, 0.06);
   --panel: #161B22;
@@ -189,6 +192,13 @@ h1 {
 .sw.deleted { background: var(--del-bg); color: var(--del); }
 .sw.context { border: 1.5px dashed var(--ctx-sw); color: var(--ink3); }
 .sw.test { background: var(--chip-test); color: var(--ink2); font-size: 11px; }
+.sw.beh { background: var(--beh-bg); color: var(--beh); font-family: var(--sans); }
+/* The behaviour chip is off until pressed, and off looks like any chip, not like a hidden filter. */
+.chip.spot { margin-left: 6px; }
+.chip.spot[aria-pressed="false"] { background: var(--card); border-style: solid; color: inherit; }
+.chip.spot[aria-pressed="false"] .sw { opacity: 1; }
+.chip.spot[aria-pressed="true"] { background: var(--beh-bg); border-color: var(--beh); color: var(--beh); }
+.chip.spot[aria-pressed="true"] .ct { color: var(--beh); }
 .linekey { display: inline-flex; gap: 14px; margin-left: 6px; font-size: 13px; color: var(--ink2); flex-wrap: wrap; }
 .linekey span { display: inline-flex; align-items: center; gap: 6px; }
 .find {
@@ -224,6 +234,7 @@ h1 {
   padding: 34px 48px 72px;
 }
 .board.isolating { padding-top: 72px; }
+.board.with-mini { padding-right: 220px; padding-bottom: 230px; }
 .viewtoggle { display: inline-flex; border: 1px solid var(--rule); border-radius: 15px; overflow: hidden; height: 30px; }
 .viewtoggle button { border: 0; background: var(--card); padding: 0 12px; cursor: pointer; font-size: 13.5px; }
 .viewtoggle button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
@@ -238,6 +249,9 @@ h1 {
 .ccard .cn { font-weight: 650; font-size: 14px; overflow-wrap: anywhere; }
 .ccard .cm { margin-top: 3px; font-size: 12.5px; color: var(--ink2); }
 .ccard .cw { margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--del); }
+.ccard .cb { margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--beh); }
+/* Only the words step back: a see-through card would show the lines that pass behind it. */
+.spot-beh .ccard:not(.beh) > * { opacity: 0.35; }
 .csvg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .csvg path { fill: none; stroke: var(--ink2); stroke-width: 1.4; }
 .csvg text { font-size: 11.5px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
@@ -298,10 +312,11 @@ h1 {
   z-index: 6; cursor: col-resize; touch-action: none;
 }
 .resizer:hover, .resizer:focus-visible, .resizer.dragging { background: linear-gradient(90deg, transparent 4px, var(--focus) 4px, var(--focus) 6px, transparent 6px); outline: none; }
-.col { position: relative; z-index: 1; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
+.col { position: relative; z-index: 1; flex: none; width: var(--col); display: flex; flex-direction: column; gap: 30px; }
 .wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .wires.base { z-index: 0; }
-.wires.top { z-index: 3; }
+.wires.over { z-index: 3; }  /* not "top": that is the page header's class, and its padding and
+                               display:none (when embedded) landed on this layer */
 
 .comp {
   background: var(--sheet);
@@ -368,7 +383,6 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .fold:hover, button.file-name:hover { color: var(--ink); }
 .fold .g { text-align: center; }
 .fold.match, .file-name.match { outline: 2px solid var(--accent, #3b82f6); outline-offset: 1px; }
-.comp.long .box .sg { display: none; }
 
 .box {
   position: relative;
@@ -402,20 +416,6 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.box .s {
-  display: block;
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--ink2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.box .s .flag { color: var(--del); font-weight: 600; }
-.box .s .warn { color: var(--chg); font-weight: 600; }
-.box .d { padding: 7px 8px 0 0; font: 11px/1.3 var(--mono); text-align: right; white-space: nowrap; }
-.box .d .p { color: var(--new); display: block; }
-.box .d .m { color: var(--del); display: block; }
 .box.deleted .n { text-decoration: line-through; text-decoration-color: var(--del); }
 .box.context {
   min-height: 34px;
@@ -613,6 +613,7 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .hints .danger .lv { background: var(--del-bg); color: var(--del); }
 .hints .warn .lv { background: var(--chg-bg); color: var(--chg); }
 .hints .info .lv { background: var(--hint-info); color: var(--ink2); }
+.hints .lv.beh { background: var(--beh-bg); color: var(--beh); font-family: var(--sans); }
 .offmap { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .offmap li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }
 .offmap li + li { border-top: 1px solid var(--hair); }
@@ -649,7 +650,8 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .bar { padding: 6px 24px 10px; gap: 8px; background: transparent; border-top: 0; }
 .chip { height: 28px; padding: 0 10px 0 5px; border-radius: 9px; font-size: 13px; gap: 7px; }
 .chip .sw { width: 18px; height: 18px; border-radius: 6px; font-size: 11.5px; }
-.linekey { font-size: 12px; gap: 12px; margin-left: 4px; }
+.linekey { display: flex; font-size: 12.5px; gap: 16px; margin: 8px 0 0; }
+.act.icon { width: 30px; padding: 0; font-size: 15px; line-height: 1; }
 .viewtoggle { height: 28px; border-radius: 9px; }
 .viewtoggle button { font-size: 13px; padding: 0 11px; }
 .find { height: 28px; border-radius: 9px; font-size: 13px; }
@@ -673,20 +675,61 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .boxes { gap: 1px; }
 .box {
   grid-template-columns: 24px minmax(0, 1fr) auto;
-  min-height: 36px;
+  min-height: 30px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 7px;
 }
 .box:hover { border-color: transparent; background: color-mix(in srgb, var(--focus) 7%, transparent); }
-.box .g { width: 16px; height: 16px; margin: 9px 0 0 7px; border-radius: 5px; font-size: 11.5px; align-self: start; }
-.box .b { padding: 5px 8px; }
-.box .n { font-weight: 600; }
-.box .d { padding-top: 6px; }
+.box .g { width: 16px; height: 16px; margin: 6px 0 0 7px; border-radius: 5px; font-size: 11.5px; align-self: start; }
+.box .b { display: flex; align-items: baseline; padding: 5px 8px; }
+/* When a row is short of room, the class in front of the name gives way first. */
+.box .own { flex: 0 100 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 400 12.5px/1.35 var(--mono); color: var(--ink3); }
+.box .n { font-weight: 600; min-width: 0; }
+/* Tags sit at the row's end and give way after the class prefix, before the name. */
+.box .tags { display: flex; gap: 4px; margin-left: auto; padding-left: 8px; flex: 0 10 auto; min-width: 0; overflow: hidden; align-self: center; }
+.box .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 7px; border-radius: 9px;
+  font: 600 11px/1.4 var(--sans); white-space: nowrap; }
+.box .t.beh { color: var(--beh); background: var(--beh-bg); }
+/* While columns are measured, a changed method takes the width its name and tags need. */
+.board.measuring .box:not(.context) { width: max-content; }
+/* Behaviour changes picked out: everything else steps back. */
+.spot-beh .box:not(.beh) { opacity: 0.25; }
+.spot-beh .wires.base .wire { opacity: 0.25; }
+.fl .fb { margin-left: 8px; padding: 0 6px; border-radius: 8px; font: 600 11px/1.5 var(--sans); color: var(--beh); background: var(--beh-bg); }
+.beh-in { outline: 2px solid var(--beh); outline-offset: 1px; border-radius: 6px; }
+.tip .behline { margin-top: 4px; color: var(--beh); font-weight: 600; }
+.list .beh { color: var(--beh); font-weight: 600; }
+.panel h2.behh .bm { margin-right: 6px; color: var(--beh); }
+.box .t.flag { color: var(--del); background: var(--del-bg); }
+.box .t.warn { color: var(--chg); background: var(--chg-bg); }
+/* What reviews recorded: a caller's answer to its check, a review comment's claim, what a review session read. */
+.box .t.okay { color: var(--new); background: var(--new-bg); }
+.box .t.unsure { color: var(--ink2); background: var(--hint-info); }
+.spot-seen .box.looked { opacity: 0.22; }
+.spot-seen .box.glimpsed { opacity: 0.55; }
+.spot-seen .box.unlooked { outline: 2px dashed var(--ink2); outline-offset: -2px; }
+.spot-seen .wires.base .wire { opacity: 0.25; }
+.sw.seen { background: var(--hint-info); color: var(--ink2); font-family: var(--sans); }
+.chip.spot.seen[aria-pressed="true"] { background: var(--hint-info); border-color: var(--ink2); color: var(--ink); }
+.chip.spot.seen[aria-pressed="true"] .ct { color: var(--ink); }
+.tip .rv { margin-top: 4px; font-weight: 600; color: var(--ink2); }
+.tip .rv.problem { color: var(--del); }
+.tip .rv.ok { color: var(--new); }
+.note.problem { color: var(--del); }
+.rel .ckr { display: block; margin-top: 2px; font-size: 12.5px; color: var(--ink2); }
+.rvsum { margin: 10px 0 4px; font-size: 14px; color: var(--ink2); }
+.claims li { margin: 8px 0; font-size: 13.5px; }
+.claims q { display: block; color: var(--ink); }
+.claims .vd { font-weight: 600; }
+.claims .vd.bad { color: var(--del); }
+.claims .vd.good { color: var(--new); }
+.claims .ev { display: block; color: var(--ink2); font-size: 12.5px; }
 .box.context { min-height: 28px; background: transparent; border: 1px solid transparent; }
 .box.context .g { margin-top: 5px; }
+.box.context .b { padding: 4px 8px; }
 .box.context .n { font-weight: 400; }
-.box.context .s { display: none; }
 .box.sel { border-color: var(--focus); box-shadow: none; background: color-mix(in srgb, var(--focus) 13%, transparent); }
 .box.in { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 8%, transparent); }
 .box.in2 { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 4%, transparent); }
@@ -701,7 +744,29 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .panel h2 { font-size: 13px; margin-top: 22px; }
 .howto { font-size: 13.5px; }
 .hints button { font-size: 13.5px; padding: 6px; }
-.keys { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 28px; font-size: 12px; color: var(--ink3); }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 12px; color: var(--ink3); }
+/* Grouped hints open to their classes; past the first three, hints wait behind one button. */
+.hints .group .chev { display: inline-block; margin-left: 6px; width: 0; height: 0; vertical-align: middle;
+  border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--ink3); transition: transform 0.15s; }
+.hints .group [aria-expanded="true"] .chev { transform: rotate(180deg); }
+.hintsub { list-style: none; margin: 0 0 4px 32px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.hintsub button { display: inline-block; width: auto; margin: 0; padding: 2px 8px; font: 12px/1.5 var(--mono);
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--card); }
+.showmore { margin: 4px 0 0 26px; padding: 3px 8px; border: 0; border-radius: 6px; background: none; cursor: pointer;
+  font-size: 13px; color: var(--focus); }
+.showmore:hover { background: var(--focus-bg); }
+/* Sections a reader opens when they want them. */
+details.fold-sec > summary, details.about > summary { list-style: none; cursor: pointer; }
+details.fold-sec > summary::-webkit-details-marker, details.about > summary::-webkit-details-marker { display: none; }
+details.fold-sec > summary h2 { justify-content: flex-start; gap: 8px; }
+details.fold-sec > summary h2::before, details.about > summary::before { content: ""; align-self: center; width: 0; height: 0;
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--ink3); transition: transform 0.15s; }
+details[open].fold-sec > summary h2::before, details[open].about > summary::before { transform: rotate(90deg); }
+details.fold-sec > summary h2 .ct { margin-left: auto; }
+details.about { margin-top: 30px; font-size: 12px; color: var(--ink3); }
+details.about > summary { display: flex; align-items: center; gap: 8px; width: fit-content; }
+details.about > summary:hover { color: var(--ink); }
+details.about .foot { margin-top: 10px; }
 .keys kbd { display: inline-block; min-width: 18px; padding: 1px 5px; margin-right: 4px; text-align: center;
   font: 11px/1.5 var(--mono); color: var(--ink2); background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }
 .wire { stroke-width: 2; opacity: 0.78; }
@@ -711,13 +776,12 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .wire.bundle { opacity: 0.55; stroke-linecap: round; }
 .wire.bundle.lit { opacity: 0.95; }
 .focusing .wires.base .wire.bundle { opacity: 0.1; }
-.bundle-n { font: 600 11px var(--sans); fill: var(--ink2); paint-order: stroke; stroke: var(--bg, #0f141b); stroke-width: 3px; }
+.bundle-n { font: 600 11px var(--sans); fill: var(--ink2); paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
 .focusing .wires.base .bundle-n { opacity: 0.2; }
-.box .sg { display: block; font: 11px/1.45 var(--mono); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.box .sg .pa.add { color: var(--new); font-weight: 600; }
-.box .sg .pa.gone { color: var(--del); text-decoration: line-through; }
-.box .sg .rt { color: var(--ink); }
-.box .sg .rt.chg { color: var(--chg); font-weight: 600; }
+.tip .sg .pa.add { color: var(--new); font-weight: 600; }
+.tip .sg .pa.gone { color: var(--del); text-decoration: line-through; }
+.tip .v.chg { color: var(--chg); font-weight: 600; }
+.tip .meta .p { color: var(--new); } .tip .meta .m { color: var(--del); }
 .tip { position: fixed; z-index: 50; max-width: min(440px, calc(100vw - 16px)); padding: 9px 11px; border-radius: 9px;
   background: var(--card); border: 1px solid var(--rule); box-shadow: 0 8px 24px rgba(20, 30, 45, 0.16);
   font-size: 12.5px; line-height: 1.45; pointer-events: none; }
@@ -750,6 +814,7 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
   .minimap { display: none !important; }
   .mapwrap { height: 68vh; }
   .board { padding: 20px 20px 48px; }
+  .board.with-mini { padding: 20px 20px 48px; }
   .panel { padding: 16px 16px 40px; border-top: 1px solid var(--rule); }
 }
 @media (max-width: 640px) {
@@ -848,6 +913,8 @@ function encPath(path) {
     ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase())).join("/");
 }
 
+const PRMAP_HOME = "https://github.com/Rubix982/prmap";
+
 function blobUrl(path, line, baseSide) {
   if (!M.meta.blob_base) return null;
   return `${M.meta.blob_base}${baseSide ? M.meta.base_sha : M.meta.head_sha}/${encPath(path)}#L${Number(line) || 1}`;
@@ -860,12 +927,14 @@ function blobUrl(path, line, baseSide) {
   document.getElementById("top").append(top);
   const repoLine = el("div", { class: "repo" });
   if (m.url) repoLine.append(el("a", { href: m.url, target: "_blank", rel: "noopener" }, `${m.slug} #${m.pr}`));
-  else repoLine.append(m.repo_name || "");
+  else repoLine.append(m.slug && m.pr ? `${m.slug} #${m.pr}` : m.repo_name || "");
   top.append(repoLine, el("h1", { text: m.title || "Changes" }));
-  const refs = el("div", { class: "refs" }, "Merging ", el("code", { text: m.head_label }), " into ",
-                  el("code", { text: m.base_label }));
-  if (m.author) refs.append(`, opened by ${m.author}`);
-  top.append(refs);
+  if (m.head_label && m.base_label) {
+    const refs = el("div", { class: "refs" }, "Merging ", el("code", { text: m.head_label }), " into ",
+                    el("code", { text: m.base_label }));
+    if (m.author) refs.append(`, opened by ${m.author}`);
+    top.append(refs);
+  }
 
   const did = [];
   if (s.added) did.push(`adds ${plural(s.added, "method")}`);
@@ -909,11 +978,17 @@ const store = {
 };
 const THEMES = ["auto", "light", "dark"];
 const THEME_LABEL = { auto: "Theme: match system", light: "Theme: light", dark: "Theme: dark" };
+const THEME_ICON = { auto: "◐", light: "☀", dark: "☾" };
 let themeBtn;
+function setThemeBtn(mode) {
+  themeBtn.textContent = THEME_ICON[mode];
+  themeBtn.setAttribute("aria-label", THEME_LABEL[mode]);
+  themeBtn.title = `${THEME_LABEL[mode]}. Click to switch between light, dark and your system's setting`;
+}
 function applyTheme(mode) {
   if (mode === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = mode;
-  if (themeBtn) themeBtn.textContent = THEME_LABEL[mode];
+  if (themeBtn) setThemeBtn(mode);
   paintMarkers();
 }
 
@@ -945,6 +1020,29 @@ function reviewNotes() {
     }
     out.push("");
   }
+  // A new way to fail reaches callers first, so methods that raise differently lead, then the most called.
+  const changedBeh = M.boxes.filter(b => b.behaviour && !b.test)
+    .sort((a, b) => !!b.behaviour.raises - !!a.behaviour.raises || outsideCallers(b) - outsideCallers(a));
+  if (changedBeh.length) {
+    out.push("**Behaviour changed**");
+    for (const b of changedBeh.slice(0, 12)) out.push(`- ${mdCode(b.qual)}: ${md(behPhrases(b.behaviour).join("; "))} (${link(b.path, b.line, b.base_side)})`);
+    if (changedBeh.length > 12) out.push(`- and ${changedBeh.length - 12} more`);
+    out.push("");
+  }
+  const asked = REV.checks.filter(c => c.verdict !== "ok");
+  if (asked.length) {
+    out.push("**Callers that may not cope with the change**");
+    for (const c of asked.sort((a, b) => CHECK_RANK[a.verdict] - CHECK_RANK[b.verdict]).slice(0, 12)) {
+      out.push(`- ${c.verdict === "problem" ? "May not cope" : "Unclear"}: ${mdCode(c.caller)} calling ${mdCode(c.method)} (${link(c.path, c.line, false)}): ${md(c.reason)}`);
+    }
+    out.push("");
+  }
+  const onlyOne = REV.findings && REVIEWERS.length > 1 ? Object.entries(REV.findings.summary.only || {}) : [];
+  if (onlyOne.length) {
+    out.push("**Where only one reviewer commented**");
+    for (const [r, ids] of onlyOne) for (const id of ids.slice(0, 8)) if (boxes.has(id)) out.push(`- ${mdCode(boxes.get(id).qual)}: only ${md(r)}`);
+    out.push("");
+  }
   out.push("**Methods by component**");
   for (const c of [...M.components].sort((a, b) => a.rank - b.rank || a.order - b.order)) {
     const ids = c.files.flatMap(f => f.boxes).map(id => boxes.get(id)).filter(b => b.status !== "context" && !b.test);
@@ -952,7 +1050,7 @@ function reviewNotes() {
     const shown = ids.slice(0, 12).map(b => `${GLYPH[b.status]} ${mdCode(b.qual)}${b.sig_changed ? " (new signature)" : ""}`);
     out.push(`- **${md(compLabel(c.name))}**: ${shown.join(", ")}${ids.length > 12 ? `, and ${ids.length - 12} more` : ""}`);
   }
-  out.push("", "_Map made with prmap. + new, ~ changed, − removed. A dashed line is an inferred call; the side panel says why (a receiver whose type is not known, overloads the arguments fit equally, or one of several implementations of an interface)._");
+  out.push("", "_Map made with [prmap](" + PRMAP_HOME + "). + new, ~ changed, − removed. A dashed line is an inferred call; the side panel says why (a receiver whose type is not known, overloads the arguments fit equally, or one of several implementations of an interface)._");
   return out.join("\n");
 }
 async function copyText(text) {
@@ -971,7 +1069,7 @@ async function copyText(text) {
 (function actions() {
   const box = el("div", { class: "actions" });
   let mode = store.get("theme", "auto");
-  themeBtn = el("button", { class: "act", type: "button", title: "Switch between light, dark and your system's setting",
+  themeBtn = el("button", { class: "act icon", type: "button",
     onclick: () => { mode = THEMES[(THEMES.indexOf(mode) + 1) % THEMES.length]; store.set("theme", mode); applyTheme(mode); } });
   const copyBtn = el("button", { class: "act", type: "button", title: "Copy the summary and the warnings as Markdown, to paste into the PR",
     onclick: async () => {
@@ -983,14 +1081,109 @@ async function copyText(text) {
     } }, "Copy review notes");
   box.append(copyBtn, themeBtn);
   document.getElementById("top").append(box);
-  themeBtn.textContent = THEME_LABEL[mode];
+  setThemeBtn(mode);
   if (mode !== "auto") document.documentElement.dataset.theme = mode;
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => paintMarkers());
 })();
 
+// ---------------------------------------------------------------- what reviews recorded
+// Answers to caller checks (prmap checks, or an agent over MCP), review comments' claims checked against the
+// call graph (prmap referee, or an agent's check_claim), and what a review session read (prmap coverage), all
+// for this commit. Each is matched to the map by file and line.
+const REV = { checks: [], claims: [], coverage: null, findings: null, description: null, ...(M.review || {}) };
+const COV = REV.coverage;
+const pushTo = (map, k, v) => { if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
+const boxAtLine = (path, line) => M.boxes.find(b => b.status !== "deleted" && b.path === path && b.line <= line && line <= b.end);
+const checksTo = new Map(), checksFrom = new Map(), claimsOn = new Map();
+for (const c of REV.checks) {
+  const to = M.boxes.find(b => b.status !== "context" && b.path === c.method_path && b.qual === c.method);
+  const from = boxAtLine(c.path, c.line);
+  c._to = to ? to.id : null;
+  c._from = from ? from.id : null;
+  if (to) pushTo(checksTo, to.id, c);
+  if (from) pushTo(checksFrom, from.id, c);
+}
+for (const c of REV.claims) {
+  const cm = c.comment || {};
+  const b = (cm.path && cm.line && boxAtLine(cm.path, cm.line)) ||
+            (c.at && M.boxes.find(x => x.path === c.at.path && x.line === c.at.line));
+  c._box = b ? b.id : null;
+  if (b) pushTo(claimsOn, b.id, c);
+}
+// Review findings (Claude, Codex, CodeRabbit, …) on the method each is about, placed again by file and line.
+const findOn = new Map();
+const FIND = REV.findings ? REV.findings.items : [];
+const REVIEWERS = [...new Set(FIND.map(f => f.reviewer))].sort();
+for (const f of FIND) {
+  const b = f.path && f.line && !f.outdated ? boxAtLine(f.path, f.line) : null;
+  f._box = b ? b.id : null;
+  if (b) pushTo(findOn, b.id, f);
+}
+const whoOn = (b) => [...new Set((findOn.get(b.id) || []).map(f => f.reviewer))].sort();
+function findTag(b) {
+  const who = whoOn(b);
+  if (!who.length) return null;
+  if (REVIEWERS.length < 2) return el("span", { class: "t unsure", text: `${who[0]} commented` });
+  if (who.length > 1) return el("span", { class: "t warn", text: who.length === REVIEWERS.length ? (who.length === 2 ? "both commented" : "all commented") : `${who.length} reviewers` });
+  return el("span", { class: "t unsure", text: `only ${who[0]}` });
+}
+const CHECK_RANK = { problem: 0, unclear: 1, ok: 2 };
+const CHECK_TAG = { problem: ["flag", "✗ may not cope"], unclear: ["unsure", "? unclear"], ok: ["okay", "✓ copes"] };
+const worstCheck = (cs) => cs.reduce((w, c) => CHECK_RANK[c.verdict] < CHECK_RANK[w.verdict] ? c : w);
+function checkSummary(cs) {
+  const n = (v) => cs.filter(c => c.verdict === v).length;
+  return listJoin([n("problem") ? `${n("problem")} may not cope` : "", n("unclear") ? `${n("unclear")} unclear` : "",
+                   n("ok") ? `${n("ok")} ${n("ok") === 1 ? "copes" : "cope"}` : ""].filter(Boolean));
+}
+function checkTag(b) {
+  const cs = checksFrom.get(b.id);
+  if (!cs) return null;
+  const [cls, text] = CHECK_TAG[worstCheck(cs).verdict];
+  return el("span", { class: "t " + cls, text });
+}
+const CLAIM_WORD = { supported: "supported", contradicted: "contradicted", not_found: "no such link found",
+                     not_checkable: "not checkable" };
+const claimBad = (c) => c.verdict === "contradicted" || c.verdict === "not_found";
+function claimTag(b) {
+  const cs = claimsOn.get(b.id);
+  if (!cs || cs.every(c => c.verdict === "not_checkable")) return null;
+  const bad = cs.some(claimBad);
+  return el("span", { class: "t " + (bad ? "flag" : "okay"), text: bad ? "claim ✗" : "claim ✓" });
+}
+const placeOf = (b) => (b.status === "deleted" ? "-" : "") + b.path + ":" + b.line;
+// undefined: no session was read, or the method was not on the map it was read against; null: never looked at.
+function seenOf(b) { return COV && placeOf(b) in COV.boxes ? COV.boxes[placeOf(b)] : undefined; }
+const SEEN_WORD = { opened: "The review opened it", diff: "The review saw it in the diff",
+                    search: "The review saw it only in a search result" };
+const unseenCount = COV ? M.boxes.filter(b => !b.test && seenOf(b) === null).length : 0;
+// With no review session read, the reader's own: the methods they opened on this map, kept in the browser for
+// this commit, so R picks out what they have not opened yet. Nothing else on the page changes for it.
+const OPENED_KEY = "opened-" + M.meta.head_sha;
+const opened = new Set((() => { try { return JSON.parse(store.get(OPENED_KEY, "[]")); } catch { return []; } })());
+function lookOf(b) {
+  if (COV) return seenOf(b);
+  return opened.size ? (opened.has(placeOf(b)) ? "opened" : null) : undefined;
+}
+function paintSeen() {
+  for (const [id, node] of boxEl) {
+    const s = lookOf(boxes.get(id));
+    node.classList.toggle("looked", s === "opened" || s === "diff");
+    node.classList.toggle("glimpsed", s === "search");
+    node.classList.toggle("unlooked", s === null);
+  }
+}
+function markOpened(b) {
+  if (COV || opened.has(placeOf(b))) return;
+  opened.add(placeOf(b));
+  store.set(OPENED_KEY, JSON.stringify([...opened]));
+  paintSeen();
+}
+
 // ---------------------------------------------------------------- bar
 const testCount = M.boxes.filter(b => b.test).length;
-const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false, view: "map" };
+const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null, query: "", isolate: false, view: "map", beh: false,
+                seen: false };
+const behCount = M.boxes.filter(b => b.behaviour && !b.test).length;
 (function bar() {
   const bar = document.getElementById("bar");
   const counts = { added: 0, modified: 0, deleted: 0, context: 0 };
@@ -1022,19 +1215,21 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
       el("span", { class: "ct", text: testCount }));
     bar.append(chip);
   }
-  const sample = (cls) => {
-    const s = document.createElementNS(SVGNS, "svg");
-    s.setAttribute("width", "30"); s.setAttribute("height", "10"); s.setAttribute("aria-hidden", "true");
-    const p = document.createElementNS(SVGNS, "path");
-    p.setAttribute("d", "M1,5 L23,5"); p.setAttribute("class", "wire " + cls);
-    p.setAttribute("marker-end", `url(#arrow-${cls.includes("hot-in") ? "in" : "base"})`);
-    p.style.opacity = 1;
-    s.append(p);
-    return s;
-  };
-  bar.append(el("span", { class: "linekey" },
-    el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "inferred calls")));
+  // Not a filter like the chips before it: pressed, it dims every method that behaves as it did.
+  if (behCount) {
+    bar.append(el("button", { class: "chip spot", id: "behchip", "aria-pressed": "false", type: "button",
+      title: "Pick out the methods whose behaviour changed: what they raise, return or write (B)",
+      onclick: () => setSpot(!state.beh) },
+      el("span", { class: "sw beh", "aria-hidden": "true", text: "Δ" }), el("span", { text: "Behaviour changed" }),
+      el("span", { class: "ct", text: behCount })));
+  }
+  // Pressed, it dims what the review session looked at, so what it never saw stands out.
+  if (COV) {
+    bar.append(el("button", { class: "chip spot seen", id: "seenchip", "aria-pressed": "false", type: "button",
+      title: `Pick out what ${COV.source} never looked at (R)`, onclick: () => setSeen(!state.seen) },
+      el("span", { class: "sw seen", "aria-hidden": "true", text: "◌" }), el("span", { text: "Never looked at" }),
+      el("span", { class: "ct", text: unseenCount })));
+  }
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
     el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
                    title: "Components and the calls between them (C)" }, "Components"),
@@ -1063,9 +1258,9 @@ let fromComponents = false, compsScroll = { left: 0, top: 0 };
 // fold to one row. A folded box keeps its lines, drawn from the row that stands for it.
 const folds = [];          // { row, body, ids, kind: "file" | "callers", label }
 const foldsOf = new Map(); // box id -> the folds it sits in, outermost first
-const LONG_CARD = 15;      // boxes in a card past which callers fold and signatures drop
+const LONG_CARD = 15;      // boxes in a card past which its files and callers start folded
 const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
-const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires top");
+const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires over");
 const markerPaths = {};
 function paintMarkers() {
   const css = getComputedStyle(document.documentElement);
@@ -1124,19 +1319,6 @@ function splitSig(sig, lang) {
 
 // "(cart, coupon, idempotency_key=None) → Order", with a changed signature's new parameters marked,
 // its dropped ones struck through and a changed return type in amber.
-function sigLine(b) {
-  const now = splitSig(b.sig || "", b.lang);
-  if (!now) return null;
-  const was = b.sig_changed && b.old_sig ? splitSig(b.old_sig, b.lang) : null;
-  const parts = now.params.map(p => el("span", { class: was && !was.params.includes(p) ? "pa add" : "pa", text: p }));
-  if (was) for (const p of was.params) if (!now.params.includes(p)) parts.push(el("span", { class: "pa gone", text: p }));
-  const line = el("span", { class: "sg" }, "(");
-  parts.forEach((n, i) => { if (i) line.append(", "); line.append(n); });
-  line.append(")");
-  if (now.ret) line.append(" → ", el("span", { class: was && was.ret !== now.ret ? "rt chg" : "rt", text: now.ret }));
-  return line;
-}
-
 // ---------------------------------------------------------------- tooltips
 // A short note beside the pointer, for a method or a line, after a moment's hover.
 const tip = el("div", { class: "tip", role: "tooltip", hidden: true });
@@ -1167,16 +1349,40 @@ function boxTip(b) {
   const now = splitSig(b.sig || "", b.lang);
   const rows = [el("div", { class: "tt", text: b.qual })];
   if (now) {
-    rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Takes" }),
-      el("span", { class: "v" + (now.params.length ? "" : " none"), text: now.params.length ? now.params.join(", ") : "nothing" })));
+    // A parameter the change added is marked, and one it took away is shown struck through.
+    const was = b.sig_changed && b.old_sig ? splitSig(b.old_sig, b.lang) : null;
+    const params = now.params.map(p => el("span", { class: was && !was.params.includes(p) ? "pa add" : "pa", text: p }));
+    if (was) for (const p of was.params) if (!now.params.includes(p)) params.push(el("span", { class: "pa gone", text: p }));
+    const takes = el("span", { class: "v sg" + (params.length ? "" : " none") });
+    if (params.length) params.forEach((n, i) => { if (i) takes.append(", "); takes.append(n); });
+    else takes.append("nothing");
+    rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Takes" }), takes));
     rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Returns" }),
-      el("span", { class: "v" + (now.ret ? "" : " none"), text: now.ret || "not declared" })));
+      el("span", { class: "v" + (now.ret ? "" : " none") + (was && was.ret !== now.ret ? " chg" : ""), text: now.ret || "not declared" })));
   }
   if (b.sig_changed && b.old_sig) rows.push(el("div", { class: "was", text: b.old_sig }));
+  if (b.behaviour) rows.push(el("div", { class: "behline", text: "Δ " + behPhrases(b.behaviour).join("; ") }));
+  for (const c of checksFrom.get(b.id) || []) {
+    rows.push(el("div", { class: "rv " + c.verdict, text: `${CHECK_TAG[c.verdict][1]} with ${c.method}'s change: ${c.reason}` }));
+  }
+  const asked = checksTo.get(b.id);
+  if (asked) rows.push(el("div", { class: "rv " + (asked.some(c => c.verdict === "problem") ? "problem" : "ok"),
+                                   text: `Callers asked: ${checkSummary(asked)}` }));
+  const said = (claimsOn.get(b.id) || []).filter(c => c.verdict !== "not_checkable");
+  if (said.length) rows.push(el("div", { class: "rv " + (said.some(claimBad) ? "problem" : "ok"),
+    text: `${plural(said.length, "review claim")}: ${listJoin([...new Set(said.map(c => CLAIM_WORD[c.verdict]))])}` }));
+  const seen = seenOf(b);
+  if (seen !== undefined) rows.push(el("div", { class: "rv", text: seen ? SEEN_WORD[seen] : "The review never looked at it" }));
+  const fs = findOn.get(b.id);
+  if (fs) rows.push(el("div", { class: "rv", text: `${plural(fs.length, "review comment")} from ${listJoin(whoOn(b))}` +
+    (REVIEWERS.length > whoOn(b).length ? `; not from ${listJoin(REVIEWERS.filter(r => !whoOn(b).includes(r)))}` : "") }));
   const what = b.status === "context"
     ? `calls ${plural((outEdges.get(b.id) || []).length, "changed method")}`
     : b.caller_total ? plural(b.caller_total, "caller") : "no callers";
-  rows.push(el("div", { class: "meta", text: `${WORD[b.status]}, ${what}` }));
+  const meta = el("div", { class: "meta", text: `${WORD[b.status]}, ${what}` });
+  if (b.plus || b.minus) meta.append(", ", el("span", { class: "p", text: "+" + (b.plus || 0) }), " ",
+                                     el("span", { class: "m", text: "−" + (b.minus || 0) }), " lines");
+  rows.push(meta);
   rows.push(el("div", { class: "where", text: `${b.path}:${b.line}` }));
   return rows;
 }
@@ -1192,6 +1398,9 @@ function edgeTip(e) {
   else if (to.status === "deleted") rows.push(el("div", { class: "bad", text: "Calls a method this PR removes" }));
   else if (c && c.fit === "ok" && to.sig_changed) rows.push(el("div", { class: "ok", text: "Still fits the new signature" }));
   if (e.confidence === "likely") rows.push(el("div", { class: "meta", text: `Inferred: ${e.why || (c && c.why) || "matched by name only"}` }));
+  const ck = (checksFrom.get(e.from) || []).find(k => k._to === e.to);
+  if (ck) rows.push(el("div", { class: ck.verdict === "problem" ? "bad" : ck.verdict === "ok" ? "ok" : "meta",
+                                text: `Asked: ${CHECK_TAG[ck.verdict][1]}. ${ck.reason}` }));
   return rows;
 }
 
@@ -1202,27 +1411,72 @@ function contextName(b) {
   const owner = (b.container || "").split(".").pop();
   return owner && owner === file && b.qual.startsWith(b.container + ".") ? b.qual.slice(b.container.length + 1) : b.qual;
 }
-function boxNode(b) {
-  const sub = [];
-  if (b.status === "context") {
-    const hits = (outEdges.get(b.id) || []).length;
-    sub.push(`calls ${plural(hits, "changed method")}`);
-  } else {
-    if (b.container) sub.push(b.container);
-    sub.push(b.caller_total ? plural(b.caller_total, "caller") : "no callers");
+// A changed method is one line: its mark, its name and, only when something needs a look, a short tag.
+// Its signature, class, callers and line counts are in the hover note and the side panel. The name keeps an
+// overload's mark (deserialize #2), and the class goes in front only when the file has two methods of that
+// name in different classes (Client.send and AsyncClient.send).
+const ownName = (b) => b.container && b.qual.startsWith(b.container + ".") ? b.qual.slice(b.container.length + 1) : b.name;
+const sameName = new Map();
+for (const b of M.boxes) if (b.status !== "context") {
+  const k = b.path + "\0" + ownName(b);
+  sameName.set(k, (sameName.get(k) || 0) + 1);
+}
+// How a method behaves differently: what it raises, what it returns, which fields it writes, read from the old
+// and new code. Its row names the kinds; its hover note says what changed in short phrases.
+const BEH_KINDS = ["raises", "returns", "writes"];
+function behKinds(b) { return b.behaviour ? BEH_KINDS.filter(k => b.behaviour[k]) : []; }
+function exceptionName(raised) {
+  let m = raised.match(/^(?:raise|throw)\s+(?:new\s+)?([\w.]+)/);
+  if (m) return m[1].split(".").pop();
+  m = raised.match(/^(panic!?|unreachable!|todo!|unimplemented!)/);
+  return m ? m[1] : null;
+}
+function behPhrases(bh) {
+  const out = [], few = (xs) => xs.length > 2 ? `${xs.slice(0, 2).join(", ")} and ${xs.length - 2} more` : listJoin(xs);
+  if (bh.raises) {
+    const names = (xs) => [...new Set(xs.map(exceptionName).filter(Boolean))];
+    const was = names(bh.raises.before), now = names(bh.raises.now);
+    const added = now.filter(n => !was.includes(n)), gone = was.filter(n => !now.includes(n));
+    if (added.length) out.push(`now raises ${few(added)}`);
+    if (gone.length) out.push(`no longer raises ${few(gone)}`);
+    if (!added.length && !gone.length) out.push("raises in other cases");
   }
-  const s = el("span", { class: "s" }, sub.join(", "));
+  if (bh.returns) {
+    const { before, now } = bh.returns;
+    out.push(before.length && now.length ? "returns something else"
+      : now.length ? `${plural(now.length, "new return")}` : `${plural(before.length, "return")} taken out`);
+  }
+  if (bh.writes) {
+    const field = (w) => w.replace(/^(self|this)\./, "");
+    if (bh.writes.now.length) out.push(`now writes ${few(bh.writes.now.map(field))}`);
+    if (bh.writes.before.length) out.push(`no longer writes ${few(bh.writes.before.map(field))}`);
+  }
+  return out;
+}
+function behTag(b) {
+  const kinds = behKinds(b);
+  return kinds.length ? el("span", { class: "t beh", text: "Δ " + kinds.join(", ") }) : null;
+}
+function boxTag(b) {
   const h = hintFor.get(b.id);
-  if (h && h.level === "danger") s.prepend(el("span", { class: "flag", text: b.status === "deleted" ? "still called" : "callers break" }), ", ");
-  else if (b.sig_changed) s.prepend(el("span", { class: "warn", text: "new signature" }), ", ");
-  else if (b.note) s.prepend(el("span", { class: "warn", text: b.note.startsWith("Renamed") ? "renamed" : "moved" }), ", ");
-
-  const delta = el("span", { class: "d", "aria-hidden": "true" });
-  if (b.plus) delta.append(el("span", { class: "p", text: "+" + b.plus }));
-  if (b.minus) delta.append(el("span", { class: "m", text: "−" + b.minus }));
-
-  const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}`;
-  const node = el("button", { class: `box ${b.status}`, type: "button", "data-id": b.id, "aria-label": label,
+  if (h && h.level === "danger") return el("span", { class: "t flag", text: b.status === "deleted" ? "still called" : "callers break" });
+  if (b.sig_changed) return el("span", { class: "t warn", text: "new signature" });
+  if (b.note) return el("span", { class: "t warn", text: b.note.startsWith("Renamed") ? "renamed" : "moved" });
+  return null;
+}
+function boxNode(b) {
+  const ctx = b.status === "context";
+  const owner = !ctx && b.container && sameName.get(b.path + "\0" + ownName(b)) > 1 ? b.container.split(".").pop() + "." : "";
+  const kinds = behKinds(b);
+  const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}` +
+                (kinds.length ? `, behaves differently: ${kinds.join(", ")}` : "");
+  const tags = (ctx ? [checkTag(b), claimTag(b), findTag(b)] : [boxTag(b), behTag(b), claimTag(b), findTag(b)]).filter(Boolean);
+  const seen = seenOf(b);
+  const cks = checksFrom.get(b.id);
+  const said = cks ? `, asked whether it copes: ${CHECK_TAG[worstCheck(cks).verdict][1].slice(2)}` : "";
+  const node = el("button", { class: `box ${b.status}` + (kinds.length ? " beh" : ""), type: "button", "data-id": b.id,
+      "aria-label": label + said + (seen === null ? ", the review never looked at it" : "") +
+                    (whoOn(b).length ? `, review comments from ${listJoin(whoOn(b))}` : ""),
       onclick: () => select(state.sel === b.id ? null : b.id),
       onmouseenter: (ev) => { state.hover = b.id; drawFocus(); showTip(ev, () => boxTip(b)); },
       onmousemove: trackTip,
@@ -1230,9 +1484,9 @@ function boxNode(b) {
       onfocus: () => { state.hover = b.id; drawFocus(); },
       onblur: () => { state.hover = null; drawFocus(); } },
     el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
-    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? contextName(b) : b.name }),
-      b.status === "context" ? null : sigLine(b), s),
-    delta);
+    el("span", { class: "b" }, owner ? el("span", { class: "own", text: owner }) : null,
+      el("span", { class: "n", text: ctx ? contextName(b) : ownName(b) }),
+      tags.length ? el("span", { class: "tags" }, tags) : null));
   boxEl.set(b.id, node);
   return node;
 }
@@ -1312,6 +1566,31 @@ function boxNode(b) {
   board.prepend(base);
   board.append(topSvg);
 })();
+paintSeen();
+
+// Each column is as wide as its widest changed method needs, name and tags whole. Outside callers do not widen
+// it: they are one line with their full name in the hover note, and a long test name had pushed the changed code
+// off screen. It counts what the filters leave on screen, folded files included, so opening a file never moves
+// a column; a filter re-sizes them. A name past COL_MAX still ends in "…".
+const COL_MIN = 288, COL_MAX = 640;
+function sizeColumns() {
+  const shut = [mapEl, ...folds.map(f => f.body)].filter(n => n.hidden);
+  shut.forEach(n => { n.hidden = false; });
+  const card = compEl.values().next().value;
+  const cs = card ? getComputedStyle(card) : null;
+  const chrome = cs ? ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((n, k) => n + parseFloat(cs[k]), 0) : 0;
+  board.classList.add("measuring");
+  const need = colEls.map(() => COL_MIN);
+  for (const [id, node] of boxEl) {
+    if (node.hidden || node.classList.contains("context")) continue;
+    const k = compOf.get(boxes.get(id).component).rank;
+    // Fractional width, and a pixel over: a name a fraction of a pixel too wide still gets its "…".
+    need[k] = Math.max(need[k], Math.ceil(node.getBoundingClientRect().width / zoom + chrome) + 1);
+  }
+  board.classList.remove("measuring");
+  shut.forEach(n => { n.hidden = true; });
+  colEls.forEach((col, i) => { col.style.width = `${Math.min(COL_MAX, need[i])}px`; });
+}
 
 function toggleFold(fold, open) {
   const show = open ?? fold.body.hidden;
@@ -1336,6 +1615,9 @@ function labelFolds() {
       const what = [changed ? `${changed} changed` : "", callers ? plural(callers, "caller") : ""].filter(Boolean).join(", ");
       const words = el("span", { class: "fl" }, el("span", { class: "fn", text: f.label }));
       if (f.body.hidden && what) words.append(el("span", { class: "fc", text: what }));
+      const beh = f.body.hidden ? shown.filter(id => boxes.get(id).behaviour).length : 0;
+      if (beh) words.append(el("span", { class: "fb", title: `${plural(beh, "method")} here behave${beh === 1 ? "s" : ""} differently`, text: `Δ ${beh}` }));
+      f.row.classList.toggle("beh-in", beh > 0 && state.beh);
       f.row.replaceChildren(el("span", { class: "chev", "aria-hidden": "true", text: f.body.hidden ? "▸" : "▾" }), words);
     }
   }
@@ -1396,6 +1678,7 @@ function applyFilters() {
   }
   for (const col of colEls) col.hidden = ![...col.children].some(c => !c.hidden);
   labelFolds();
+  sizeColumns();
   if (state.sel && !isVisible(boxes.get(state.sel))) select(null);
   route();
   if (state.view === "list") renderList();
@@ -1403,6 +1686,23 @@ function applyFilters() {
 function matches(b) {
   const q = state.query;
   return q && (b.qual.toLowerCase().includes(q) || b.path.toLowerCase().includes(q));
+}
+function setSeen(on) {
+  state.seen = on && (!!COV || opened.size > 0);
+  if (state.seen && state.beh) setSpot(false);
+  document.getElementById("main").classList.toggle("spot-seen", state.seen);
+  document.getElementById("seenchip")?.setAttribute("aria-pressed", String(state.seen));
+  const btn = document.getElementById("seenbtn");
+  if (btn) btn.textContent = state.seen ? "Show everything again (R)" : COV ? "Show what it never looked at (R)" : "Show what you have not opened (R)";
+  if (state.view === "list") renderList();
+}
+function setSpot(on) {
+  state.beh = on && behCount > 0;
+  if (state.beh && state.seen) setSeen(false);
+  document.getElementById("main").classList.toggle("spot-beh", state.beh);
+  document.getElementById("behchip")?.setAttribute("aria-pressed", String(state.beh));
+  labelFolds();
+  if (state.view === "list") renderList();
 }
 function applySearch() {
   if (state.view === "list") renderList();
@@ -1681,8 +1981,26 @@ function route() {
   drawFocus();
 }
 
+// Before drawing a method's own lines, check that the boxes they join are still where the lines were worked
+// out; if any has moved (a reviewer saw arrows land beside their boxes, a cause we could not reproduce), work
+// them out again first. route() ends by calling drawFocus, with fresh positions.
+function moved(id) {
+  if (!geo || !geo.pos.has(id)) return false;
+  const node = boxEl.get(id);
+  if (!node || node.hidden) return false;
+  const folded = (foldsOf.get(id) || []).find(f => f.body.hidden);
+  const r = (folded ? folded.row : node).getBoundingClientRect(), o = board.getBoundingClientRect();
+  const cy = ((r.top + r.bottom) / 2 - o.top) / zoom, x = (r.left - o.left) / zoom;
+  const was = geo.pos.get(id);
+  return Math.abs(cy - was.cy) > 1.5 || Math.abs(x - was.l) > 1.5;
+}
+let healing = false;
 function drawFocus() {
   const id = state.hover || state.sel;
+  if (id && !healing) {
+    const ends = [id, ...(inEdges.get(id) || []).map(e => e.from), ...(outEdges.get(id) || []).map(e => e.to)];
+    if (ends.some(moved)) { healing = true; try { route(); } finally { healing = false; } return; }
+  }
   topSvg.replaceChildren();
   board.classList.toggle("focusing", !!id);
   document.getElementById("focuskey").hidden = !id || state.view !== "map";
@@ -1762,6 +2080,13 @@ function notesOf(b) {
   if (h && h.level === "danger") n.push(["flag", b.status === "deleted" ? "still called" : "callers break"]);
   else if (b.sig_changed) n.push(["warn", "new signature"]);
   if (b.note) n.push(["", b.note]);
+  if (b.behaviour) n.push(["beh", "Δ " + behKinds(b).join(", ")]);
+  const cks = checksFrom.get(b.id);
+  if (cks) { const v = worstCheck(cks).verdict; n.push([v === "problem" ? "flag" : "", CHECK_TAG[v][1]]); }
+  const said = (claimsOn.get(b.id) || []).filter(c => c.verdict !== "not_checkable");
+  if (said.length) n.push([said.some(claimBad) ? "flag" : "", said.some(claimBad) ? "claim ✗" : "claim ✓"]);
+  if (seenOf(b) === null) n.push(["", "never looked at"]);
+  if (whoOn(b).length) n.push(["", REVIEWERS.length > 1 && whoOn(b).length === 1 ? `only ${whoOn(b)[0]} commented` : `${listJoin(whoOn(b))} commented`]);
   if (b.test) n.push(["", "test"]);
   return n;
 }
@@ -1775,7 +2100,8 @@ const COLS = [
   ["notes", "Notes", b => notesOf(b).map(x => x[1]).join(" ")],
 ];
 function renderList() {
-  const rows = M.boxes.filter(b => isVisible(b) && (!state.query || matches(b)));
+  const rows = M.boxes.filter(b => isVisible(b) && (!state.query || matches(b)) && (!state.beh || b.behaviour)
+                                   && (!state.seen || lookOf(b) === null));
   const col = COLS.find(c => c[0] === listState.key);
   rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (x < y ? -1 : x > y ? 1 : a.qual.localeCompare(b.qual)) * listState.dir; });
   const head = el("tr", null, COLS.map(([key, label]) => el("th", {
@@ -1837,11 +2163,13 @@ function drawComponents() {
     if (n.context) parts.push(`${plural(n.context, "caller")} outside this PR`);
     if (tests) parts.push(plural(tests, "test"));
     const flags = M.hints.filter(h => h.level === "danger" && compOfBox.get(h.box) === c.id).length;
-    const card = el("button", { class: "ccard" + (c.test ? " tests" : ""), type: "button",
+    const beh = c.files.flatMap(f => f.boxes).filter(id => boxes.get(id).behaviour && !boxes.get(id).test).length;
+    const card = el("button", { class: "ccard" + (c.test ? " tests" : "") + (beh ? " beh" : ""), type: "button",
         style: `grid-column: ${c.rank + 1}; grid-row: ${nextRow[c.rank]++}`, onclick: () => openComponent(c.id) },
       el("div", { class: "cn", text: compLabel(c.name) }),
       el("div", { class: "cm", text: parts.join(", ") || "no methods" }),
-      flags ? el("div", { class: "cw", text: `${plural(flags, "change")} that break${flags === 1 ? "s" : ""} callers` }) : null);
+      flags ? el("div", { class: "cw", text: `${plural(flags, "change")} that break${flags === 1 ? "s" : ""} callers` }) : null,
+      beh ? el("div", { class: "cb", text: `Δ ${plural(beh, "method")} behave${beh === 1 ? "s" : ""} differently` }) : null);
     cards.set(c.id, card);
     grid.append(card);
   }
@@ -1924,11 +2252,14 @@ function openComponent(id, push = true) {
 // ---------------------------------------------------------------- mini-map
 const mini = document.getElementById("minimap");
 let miniScale = 1;
+// Only a map more than twice the screen gets one, and then the board leaves room past its last cards, so
+// any card can be scrolled out from under it.
 function drawMinimap() {
-  const big = geo && state.view === "map" && (board.offsetWidth * zoom > mapEl.clientWidth + 40 || board.offsetHeight * zoom > mapEl.clientHeight + 40);
+  const big = !!geo && state.view === "map" && (board.offsetWidth * zoom > 2 * mapEl.clientWidth || board.offsetHeight * zoom > 2 * mapEl.clientHeight);
   mini.hidden = !big;
+  if (board.classList.contains("with-mini") !== big) board.classList.toggle("with-mini", big);
   if (!big) return;
-  const W = 180, H = 140;
+  const W = 150, H = 120;
   miniScale = Math.min(W / geo.w, H / geo.h);
   const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("width", Math.ceil(geo.w * miniScale)); svg.setAttribute("height", Math.ceil(geo.h * miniScale));
@@ -1986,6 +2317,11 @@ function relItem(c, kind) {
   else if (kind === "callee" && c.new) { tags.push("new call"); tagCls += " newcall"; }
   if (c.fit === "breaks") { tags.unshift(`doesn't fit: ${c.fit_reason}`); tagCls = "tg dead"; }
   else if (c.fit === "ok") { tags.unshift("fits the new signature"); if (!c.touched) tagCls = "tg fits"; }
+  if (c.check) {
+    tags.unshift(CHECK_TAG[c.check.verdict][1]);
+    if (c.check.verdict === "problem") tagCls = "tg dead";
+    else if (c.check.verdict === "ok" && tagCls === "tg") tagCls = "tg fits";
+  }
   if (c.test) tags.push("test");
   if (c.confidence === "likely") tags.push(`inferred: ${c.why || "matched by name only"}`);
   else if (c.via) tags.push(`through ${c.via}`);
@@ -1994,7 +2330,8 @@ function relItem(c, kind) {
   const where = kind === "callee" && c.call_line ? `${c.path}:${c.line}, called on line ${c.call_line}` : `${c.path}:${c.line}`;
   const body = [el("span", { class: "nm", text: c.name }), el("span", { class: "wh", text: where }),
                 c.code ? el("code", { class: "cd", title: c.code, text: c.code }) : null,
-                el("span", { class: tagCls + (tags.join(", ").length > 28 ? " long" : ""), text: tags.join(", ") })];
+                el("span", { class: tagCls + (tags.join(", ").length > 28 ? " long" : ""), text: tags.join(", ") }),
+                c.check && c.check.reason ? el("span", { class: "ckr", text: c.check.reason }) : null];
   if (on) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true) }, body));
   const url = blobUrl(c.path, c.line, false);
   if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
@@ -2042,7 +2379,7 @@ function reachItem(group, b) {
               : kind === "top" ? "Top-level code, run when its file loads"
               : kind === "public" ? "Public API" : "Not called in this repository";
   const guess = e.steps.find(s => !s.sure);
-  const tag = guess ? `inferred: ${guess.why || "matched by name only"}` : "";
+  const tag = guess ? (guess.branch ? `likely not taken: ${guess.why}` : `inferred: ${guess.why || "matched by name only"}`) : "";
   const body = [el("span", { class: kind === "route" ? "nm route" : "nm quiet", text: label }), chain,
                 el("span", { class: "tg" + (tag.length > 28 ? " long" : ""), text: tag })];
   if (drawn) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(drawn.id, true) }, body));
@@ -2072,7 +2409,8 @@ function behaviourSection(bh) {
       }
     }
   }
-  return [el("h2", null, "Behaviour", el("span", { class: "ct", text: n })), box,
+  return [el("h2", { class: "behh" }, el("span", null, el("span", { class: "bm", "aria-hidden": "true", text: "Δ" }), "Behaviour changed"),
+            el("span", { class: "ct", text: n })), box,
           el("p", { class: "more", text: "Read from the old and new code, not run." })];
 }
 
@@ -2168,20 +2506,200 @@ function withContext(block, b) {
   return block;
 }
 
+// Hints that say the same thing about a method of the same name in several classes ("ContentDecoder.has_data is
+// new", "GZipDecoder.has_data is new") read as one line, which opens to the classes. A hint with a number in it
+// stays on its own: "65 callers, in 3 classes" would read as 65 in all, not 65 each.
+function hintGroups(hints) {
+  const groups = [], byKey = new Map();
+  for (const h of hints) {
+    const b = boxes.get(h.box);
+    let rest = b && b.qual !== b.name && h.text.startsWith(b.qual) ? h.text.slice(b.qual.length) : null;
+    if (rest && /\d/.test(rest)) rest = null;
+    const key = rest === null ? null : `${h.level}\0${b.name}\0${rest}`;
+    if (key && byKey.has(key)) { byKey.get(key).items.push(h); continue; }
+    const g = { level: h.level, items: [h], name: b && b.name, rest, lang: b && b.lang };
+    if (key) byKey.set(key, g);
+    groups.push(g);
+  }
+  return groups;
+}
+const HINTS_SHOWN = 3;
+// A hint about how a method now behaves wears the behaviour mark. Maps made before hints had a kind are read
+// by the words prmap wrote for them.
+function isBehHint(h) {
+  const b = boxes.get(h.box);
+  return h.kind === "behaviour" || (!h.kind && !!b && !!b.behaviour && h.text.startsWith(b.qual + " now raises "));
+}
+function hintItem(g) {
+  const beh = g.items.every(isBehHint);
+  const lv = el("span", { class: "lv" + (beh ? " beh" : ""), "aria-hidden": "true",
+                          text: beh ? "Δ" : g.level === "danger" ? "!" : g.level === "warn" ? "~" : "i" });
+  if (g.items.length === 1) {
+    const h = g.items[0];
+    return el("li", { class: g.level }, el("button", { type: "button", onclick: () => select(h.box, true) }, lv, el("span", { text: h.text })));
+  }
+  const unit = ["go", "rust"].includes(g.lang) ? "types" : "classes";
+  const sub = el("ul", { class: "hintsub", hidden: true }, g.items.map(h => {
+    const b = boxes.get(h.box);
+    return el("li", null, el("button", { type: "button", onclick: () => select(h.box, true) }, b.qual.slice(0, -b.name.length - 1)));
+  }));
+  const head = el("button", { type: "button", "aria-expanded": "false",
+    onclick: () => { sub.hidden = !sub.hidden; head.setAttribute("aria-expanded", String(!sub.hidden)); } },
+    lv, el("span", null, `${g.name}${g.rest}, in ${g.items.length} ${unit}`, el("span", { class: "chev", "aria-hidden": "true" })));
+  return el("li", { class: g.level + " group" }, head, sub);
+}
+// A section the reader opens when they want it: a heading with its count.
+function folded(title, count, ...body) {
+  return el("details", { class: "fold-sec" }, el("summary", null, el("h2", null, title, el("span", { class: "ct", text: count }))), ...body);
+}
+function lineKey() {
+  const sample = (cls) => {
+    const s = document.createElementNS(SVGNS, "svg");
+    s.setAttribute("width", "26"); s.setAttribute("height", "10"); s.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", "M1,5 L19,5"); p.setAttribute("class", "wire " + cls);
+    p.setAttribute("marker-end", "url(#arrow-base)");
+    p.style.opacity = 1;
+    s.append(p);
+    return s;
+  };
+  return el("p", { class: "linekey" }, el("span", null, sample(""), "calls"), el("span", null, sample("likely"), "inferred calls"));
+}
+
+function withChecks(b, callers) {
+  const asked = checksTo.get(b.id) || [];
+  return callers.map(c => {
+    const ck = asked.find(k => k.path === c.path && k.line === c.line);
+    return ck ? { ...c, check: ck } : c;
+  });
+}
+function claimItem(c, withPlace) {
+  const cm = c.comment || {};
+  const who = cm.author || c.by || "";
+  const where = withPlace && c._box ? boxes.get(c._box).qual : "";
+  const head = el("span", { class: "vd " + (claimBad(c) ? "bad" : c.verdict === "supported" ? "good" : ""), text: CLAIM_WORD[c.verdict] });
+  const src = cm.url || (/^https?:/.test(c.source || "") ? c.source : "");
+  return el("li", null,
+    el("q", { text: c.quote || `${c.kind} ${c.a}${c.b ? " " + c.b : ""}` }),
+    head, who || where ? ` · ${[who, where].filter(Boolean).join(", ")}` : "",
+    src ? el("span", null, " · ", el("a", { href: src, target: "_blank", rel: "noopener", text: "comment" })) : null,
+    el("span", { class: "ev", text: c.evidence }),
+    withPlace && c._box ? el("button", { class: "showall", type: "button", onclick: () => select(c._box, true) }, "Show on the map") : null);
+}
+function claimSection(cs) {
+  return [el("h2", null, "Review comments", el("span", { class: "ct", text: cs.length })),
+          el("ul", { class: "claims" }, cs.map(c => claimItem(c, false)))];
+}
+function findingItem(f, withPlace) {
+  const src = f.url ? el("span", null, " · ", el("a", { href: f.url, target: "_blank", rel: "noopener", text: "comment" }))
+                    : f.line ? ` · line ${f.line}` : "";
+  return el("li", null, el("span", { class: "vd", text: f.reviewer }), src,
+    el("span", { class: "ev", text: f.text }),
+    withPlace && f._box ? el("button", { class: "showall", type: "button", onclick: () => select(f._box, true) }, "Show on the map") : null);
+}
+function findingSection(b) {
+  const fs = findOn.get(b.id);
+  const missing = REVIEWERS.filter(r => !whoOn(b).includes(r));
+  return [el("h2", null, "Review findings", el("span", { class: "ct", text: fs.length })),
+          missing.length ? el("p", { class: "rvsum", text: `${listJoin(missing)} did not comment here.` }) : null,
+          el("ul", { class: "claims" }, fs.map(f => findingItem(f, false)))].filter(Boolean);
+}
+// The description against the change: what it names, what it says stays the same, what it leaves out.
+function descriptionOverview(d) {
+  const out = [el("p", { class: "rvsum", text: `The description (${d.source}) names ${d.mentioned.filter(m => !m.test).length} ` +
+    `of the ${plural(d.changed_code, "changed method")} outside tests.` })];
+  for (const c of d.same_claims || []) {
+    const items = c.against.length ? c.against.map(a => `${a.method}: ${a.what.join("; ")}` + (a.routes.length ? ` (from ${a.routes.slice(0, 2).join(", ")})` : ""))
+                : (c.gets || []).map(g => `${g.route} reaches ${g.method}`);
+    out.push(el("p", { class: "rvsum" }, "It says ", el("q", { text: c.quote }),
+      items.length ? (c.against.length ? " Against it:" : " These GET routes reach changed code:") : " prmap found nothing against it."));
+    if (items.length) out.push(el("ul", { class: "claims" }, items.slice(0, 8).map(t => el("li", { text: t }))));
+  }
+  if (d.missing.length) out.push(folded("What the description does not name", d.missing.length,
+    el("ul", { class: "hints" }, d.missing.slice(0, 20).map(r => el("li", { class: "info" },
+      el("button", { type: "button", onclick: () => select(r.box, true) },
+        el("span", { class: "lv", "aria-hidden": "true", text: "i" }), el("span", { text: `${r.method}: ${r.what.join("; ")}` })))))));
+  return out;
+}
+function findingsOverview() {
+  const out = [];
+  const s = REV.findings.summary || { both: [], only: {}, unflagged: [] };
+  const placed = FIND.filter(f => f._box);
+  out.push(el("p", { class: "rvsum", text: `${plural(FIND.length, "review comment")} from ${listJoin(REVIEWERS)}, ${placed.length} on methods of this map` +
+    (REVIEWERS.length > 1 ? `; ${plural(s.both.length, "method")} more than one commented on.` : ".") }));
+  const only = Object.entries(s.only || {}).flatMap(([r, ids]) => ids.filter(id => boxes.has(id)).map(id => [r, id]));
+  if (only.length) out.push(folded("Only one reviewer commented", only.length, el("ul", { class: "hints" }, only.map(([r, id]) =>
+    el("li", { class: "warn" }, el("button", { type: "button", onclick: () => select(id, true) },
+      el("span", { class: "lv", "aria-hidden": "true", text: "~" }), el("span", { text: `${boxes.get(id).qual}: only ${r}` })))))));
+  const quiet = (s.unflagged || []).filter(u => boxes.has(u.box));
+  if (quiet.length) out.push(folded("At stake, and no reviewer commented", quiet.length, el("ul", { class: "hints" }, quiet.map(u =>
+    el("li", { class: "danger" }, el("button", { type: "button", onclick: () => select(u.box, true) },
+      el("span", { class: "lv", "aria-hidden": "true", text: "!" }), el("span", { text: `${u.method}: ${u.why}` })))))));
+  return out;
+}
+// What reviews recorded, in three short lines, each opening to what needs a look.
+function reviewOverview() {
+  const out = [el("h2", null, "From reviews")];
+  if (FIND.length) out.push(...findingsOverview());
+  if (REV.description) out.push(...descriptionOverview(REV.description));
+  if (REV.checks.length) {
+    out.push(el("p", { class: "rvsum", text: `Callers asked whether they cope with a change: ${checkSummary(REV.checks)}.` }));
+    const look = REV.checks.filter(c => c.verdict !== "ok").sort((a, b) => CHECK_RANK[a.verdict] - CHECK_RANK[b.verdict]);
+    if (look.length) out.push(el("ul", { class: "hints" }, look.map(c => el("li", { class: c.verdict === "problem" ? "danger" : "info" },
+      el("button", { type: "button", onclick: () => select(c._from || c._to, true) },
+        el("span", { class: "lv", "aria-hidden": "true", text: c.verdict === "problem" ? "✗" : "?" }),
+        el("span", { text: `${c.caller} → ${c.method}: ${c.reason}` }))))));
+  }
+  const claims = REV.claims.filter(c => c.verdict !== "not_checkable");
+  if (claims.length) {
+    const n = (v) => claims.filter(c => c.verdict === v).length;
+    out.push(el("p", { class: "rvsum", text: `Review comments' claims checked against the call graph: ` +
+      listJoin(["supported", "not_found", "contradicted"].filter(v => n(v)).map(v => `${n(v)} ${CLAIM_WORD[v]}`)) + "." }));
+    const bad = claims.filter(claimBad);
+    if (bad.length) out.push(folded("Claims the graph does not back", bad.length, el("ul", { class: "claims" }, bad.map(c => claimItem(c, true)))));
+  }
+  if (COV) {
+    const changed = M.boxes.filter(b => b.status !== "context" && !b.test);
+    const seenN = changed.filter(b => seenOf(b)).length;
+    const calls = COV.callers || [];
+    out.push(el("p", { class: "rvsum", text: `What ${COV.source} looked at: ${seenN} of ${plural(changed.length, "changed method")}` +
+      (calls.length ? `, ${calls.filter(c => c.seen === "opened").length} of ${plural(calls.length, "call")} from outside the PR opened.` : ".") }));
+    if (unseenCount) out.push(el("button", { class: "showmore", id: "seenbtn", type: "button", onclick: () => setSeen(!state.seen) },
+      state.seen ? "Show everything again (R)" : "Show what it never looked at (R)"));
+  }
+  return out;
+}
 function renderOverview() {
-  const kids = [el("p", { class: "howto", text: "Click a method to see its callers and its change." })];
+  const kids = [el("p", { class: "howto", text: "Click a method to see its callers and its change." }), lineKey()];
   if (M.hints.length) {
-    kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: M.hints.length })));
-    kids.push(el("ul", { class: "hints" }, M.hints.map(h => el("li", { class: h.level },
-      el("button", { type: "button", onclick: () => select(h.box, true) },
-        el("span", { class: "lv", "aria-hidden": "true", text: h.level === "danger" ? "!" : h.level === "warn" ? "~" : "i" }),
-        el("span", { text: h.text }))))));
+    const groups = hintGroups(M.hints);
+    kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: groups.length })));
+    // One more hint behind a button saves nothing: show it.
+    const more = groups.length > HINTS_SHOWN + 1 ? groups.slice(HINTS_SHOWN) : [];
+    const rest = el("ul", { class: "hints", hidden: true }, more.map(hintItem));
+    kids.push(el("ul", { class: "hints" }, groups.slice(0, groups.length - more.length).map(hintItem)));
+    if (more.length) {
+      const btn = el("button", { class: "showmore", type: "button", "aria-expanded": "false",
+        onclick: () => {
+          rest.hidden = !rest.hidden;
+          btn.setAttribute("aria-expanded", String(!rest.hidden));
+          btn.textContent = rest.hidden ? `Show ${more.length} more` : "Show fewer";
+        } }, `Show ${more.length} more`);
+      kids.push(rest, btn);
+    }
+  }
+  if (REV.checks.length || REV.claims.length || COV || FIND.length || REV.description) kids.push(...reviewOverview());
+  if (!COV && opened.size) {
+    const changed = M.boxes.filter(b => b.status !== "context" && !b.test);
+    const n = changed.filter(b => opened.has(placeOf(b))).length;
+    kids.push(el("p", { class: "rvsum", text: `You have opened ${n} of ${plural(changed.length, "changed method")} on this map.` }));
+    if (n < changed.length) kids.push(el("button", { class: "showmore", id: "seenbtn", type: "button", onclick: () => setSeen(!state.seen) },
+      state.seen ? "Show everything again (R)" : "Show what you have not opened (R)"));
   }
   if (M.off_map.length) {
-    kids.push(el("h2", null, "Changed files not on the map", el("span", { class: "ct", text: M.off_map.length })));
-    kids.push(el("ul", { class: "offmap" }, M.off_map.map(f => el("li", null,
+    kids.push(folded("Changed files not on the map", M.off_map.length, el("ul", { class: "offmap" }, M.off_map.map(f => el("li", null,
       el("span", { class: "p", text: f.path }), el("span", { class: "r", text: f.reason }),
-      el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted }))))));
+      el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted })))))));
   }
   if (M.stopped_early) {
     kids.push(el("p", { class: "more warnline", text:
@@ -2190,17 +2708,20 @@ function renderOverview() {
   }
   const pr = M.partly_read || { changed: [], total: 0 };
   if (pr.total) {
-    kids.push(el("h2", null, "Files prmap could only partly read", el("span", { class: "ct", text: pr.total })));
-    kids.push(el("p", { class: "more", text: pr.changed.length
+    kids.push(folded("Files prmap could only partly read", pr.total, el("p", { class: "more", text: pr.changed.length
       ? `Methods in these changed files may be missing from the map, and so may calls from them: ${pr.changed.join(", ")}.` +
         (pr.total > pr.changed.length ? ` ${pr.total - pr.changed.length} more such files elsewhere in the repo may hide callers.` : "")
-      : `None of them is changed by this PR, but calls made from them may be missing.` }));
+      : `None of them is changed by this PR, but calls made from them may be missing.` })));
   }
   const key = (k, what) => el("span", null, el("kbd", { text: k }), what);
-  kids.push(el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
-    key("C", "components"), key("0", "fit"), key("Esc", "back")));
-  kids.push(el("p", { class: "foot", text:
-    `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+  kids.push(el("details", { class: "about", id: "about" }, el("summary", null, "Shortcuts and how this map was made"),
+    el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
+      key("C", "components"), key("B", "behaviour changes"),
+      COV ? key("R", "never looked at") : opened.size ? key("R", "not opened yet") : null, key("0", "fit"),
+      key("Esc", "back"), key("?", "this note")),
+    el("p", { class: "foot" },
+      `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated} by `,
+      el("a", { href: PRMAP_HOME, target: "_blank", rel: "noopener", text: "prmap" }), ".")));
   panel.replaceChildren(...kids);
 }
 
@@ -2224,6 +2745,16 @@ function renderDetail(b) {
   const h = M.hints.filter(x => x.box === b.id);
   for (const x of h) kids.push(el("p", { class: "note " + x.level, text: x.text + "." }));
   if (b.note) kids.push(el("p", { class: "note", text: b.note + "." }));
+  const seen = seenOf(b);
+  if (seen !== undefined) kids.push(el("p", { class: "note" + (seen ? "" : " problem"),
+                                              text: (seen ? SEEN_WORD[seen] : "The review never looked at it") + "." }));
+  const asked = checksTo.get(b.id);
+  if (asked) kids.push(el("p", { class: "note" + (asked.some(c => c.verdict === "problem") ? " problem" : ""),
+                                 text: `Callers outside this PR were asked whether they cope with its change: ${checkSummary(asked)}.` }));
+  for (const c of checksFrom.get(b.id) || []) {
+    kids.push(el("p", { class: "note" + (c.verdict === "problem" ? " problem" : ""),
+                        text: `Asked whether it copes with ${c.method}'s change: ${CHECK_TAG[c.verdict][1].slice(2)}. ${c.reason}` }));
+  }
   if ((inEdges.get(b.id) || []).length || (outEdges.get(b.id) || []).length) {
     kids.push(el("button", { class: "act isolate-btn", type: "button", onclick: () => setIsolate(!state.isolate) },
       state.isolate ? "Show the whole map (F)" : "Show only its neighbours (F)"));
@@ -2254,7 +2785,7 @@ function renderDetail(b) {
     const code = b.callers.filter(c => !c.test).sort((x, y) => order(x) - order(y));
     const tests = b.callers.filter(c => c.test).sort((x, y) => order(x) - order(y));
     kids.push(el("h2", null, el("span", null, el("span", { class: "sw in", "aria-hidden": "true" }), "Called by"), el("span", { class: "ct", text: b.callers.length })));
-    if (code.length) kids.push(...relList(code, "caller"));
+    if (code.length) kids.push(...relList(withChecks(b, code), "caller"));
     else if (!tests.length) kids.push(el("p", { class: "more", text: b.status === "deleted"
       ? "Nothing in the new code calls it." : "No callers in this repository." }));
     else kids.push(el("p", { class: "more", text: "Only tests call it." }));
@@ -2312,6 +2843,8 @@ function renderDetail(b) {
       b.lost_calls.flatMap((n, i) => [i ? ", " : "", el("code", { text: n })])));
   }
   if (b.behaviour) kids.push(...behaviourSection(b.behaviour));
+  if (claimsOn.has(b.id)) kids.push(...claimSection(claimsOn.get(b.id)));
+  if (findOn.has(b.id)) kids.push(...findingSection(b));
   if (b.diff && b.diff.length) {
     const block = withContext(diffBlock(b.diff), b);
     const wrapBtn = el("button", { class: "toggle", type: "button", "aria-pressed": String(block.classList.contains("wrap")),
@@ -2349,6 +2882,7 @@ function select(id, reveal) {
       applyFilters();
     }
     unfoldFor(id);
+    markOpened(b);
     renderDetail(b);
     history.replaceState(history.state, "", "#" + id);
     if (reveal) boxEl.get(id).scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
@@ -2370,7 +2904,14 @@ document.addEventListener("keydown", (ev) => {
   }
   if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   if (ev.key === "/") { ev.preventDefault(); document.querySelector(".find").focus(); }
+  else if (ev.key === "?") {
+    if (state.sel) select(null);
+    const about = document.getElementById("about");
+    if (about) { about.open = !about.open; if (about.open) about.scrollIntoView({ block: "nearest" }); }
+  }
   else if (ev.key === "f" || ev.key === "F") { if (state.sel) setIsolate(!state.isolate); }
+  else if (ev.key === "b" || ev.key === "B") setSpot(!state.beh);
+  else if ((ev.key === "r" || ev.key === "R") && (COV || opened.size)) setSeen(!state.seen);
   else if (ev.key === "-" || ev.key === "_") setZoom(zoom / 1.25);
   else if (ev.key === "+" || ev.key === "=") setZoom(zoom * 1.25);
   else if (ev.key === "0") fitZoom();
@@ -2417,8 +2958,16 @@ const settle = () => { if (!fontsReady) { fontsReady = true; route(); } };
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
 setTimeout(settle, 1200);
 let raf = 0;
-new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(board);
-new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => route()); }).observe(mapEl);
+// Lines are drawn from where the boxes are, so they are drawn again whenever any of that moves: the map, the
+// board, or any one card (a card in a short column can change height without the board changing size, and its
+// arrows then landed beside the boxes they meant).
+const relayout = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (state.view === "map") route(); }); };
+const watch = new ResizeObserver(relayout);
+watch.observe(board);
+watch.observe(mapEl);
+for (const region of compEl.values()) watch.observe(region);
+addEventListener("pageshow", relayout);  // a page brought back from the browser's cache
+document.addEventListener("visibilitychange", () => { if (!document.hidden) relayout(); });
 })();
 </script>
 </body>

@@ -573,6 +573,8 @@ setTimeout(() => {
     out.aboutClosed = !document.getElementById("about").open;
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }));
     out.aboutOpen = document.getElementById("about").open;
+    const home = document.querySelector("#about .foot a");
+    out.home = home ? [home.textContent, home.getAttribute("href"), home.rel] : null;
     out.keyInPanel = !!document.querySelector(".panel .linekey");
     out.keyInBar = !!document.querySelector("#bar .linekey");
     const theme = document.querySelector(".act.icon");
@@ -618,6 +620,8 @@ def test_the_page_starts_quiet_and_opens_on_request(demo_model, tmp_path):
     assert out["selected"] == "K1.probe"
     # Shortcuts and sources wait behind one line that ? opens; the line key sits with the panel, not the bar.
     assert out["aboutClosed"] and out["aboutOpen"]
+    # The note says which tool made the map, with a link, so a map passed on leads back to it.
+    assert out["home"] == ["prmap", "https://github.com/Rubix982/prmap", "noopener"]
     assert out["keyInPanel"] and not out["keyInBar"]
     assert out["theme"] == ["◐", "Theme: match system"]
     # Without branch names there is no "Merging into" line; the PR is still named.
