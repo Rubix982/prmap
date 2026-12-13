@@ -1,10 +1,12 @@
 # Maps of open pull requests
 
+This branch is the site at https://rubix982.github.io/prmap/; prmap's code is on `main`.
+
 Each of the first five pages maps one open pull request: the methods it adds, changes or removes, everything in the repository
 that calls them, and the routes they are reached from. They were made with [prmap](https://github.com/Rubix982/prmap), an open-source tool I'm building, to ask
 the people reviewing these pull requests whether a map shows them anything the diff doesn't.
 
-Open them at https://rubix982.github.io/prmap-maps/. Each page is a single static file and loads nothing from
+Open them at https://rubix982.github.io/prmap/. Each page is a single static file and loads nothing from
 the network.
 
 - [encode/httpx #3927](httpx-3927.html): Harden decompression bounds, Content-Encoding depth, URL/header parsing, and DigestAuth ([the pull request](https://github.com/encode/httpx/pull/3927), commit be05123a6d)
@@ -15,4 +17,4 @@ the network.
 - [The demo](demo.html): a small made-up pull request to a shop, from prmap's own [example repository](https://github.com/Rubix982/prmap/tree/main/examples), showing each thing a map can point out
 
 Each page contains code from the pull request it maps, which belongs to its authors under that project's
-licence. For a question or a correction, open an issue here.
+licence. For a question or a correction, open an issue in [prmap](https://github.com/Rubix982/prmap/issues).
