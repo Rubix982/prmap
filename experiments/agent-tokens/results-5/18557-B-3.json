@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "B",
+ "rep": "3",
+ "turns": 2,
+ "cost": 0.0226488,
+ "wall_s": 11,
+ "input": 6,
+ "cache_write": 5546,
+ "cache_read": 7818,
+ "output": 799,
+ "prompt_chars": 11611,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14169,
+ "answer": "I searched the head checkout for every removed symbol and found no remaining references. The terms were `CMD_DYNAMIC_START_PARAMS`, `queryAllSubWorkflowInstance`, `DynamicSubWorkflow`, `query-dynamic-sub-workflows`, `queryDynamicSub` and `dynamicParams`. The search covered Java, XML, UI and docs, with `node_modules` and `.git` excluded. I did not read the changed files themselves.\n\n1. The PR only removes code. The one endpoint that reached the changed code, `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`, is itself deleted. Its call chain was the controller method, then `WorkflowInstanceService`/`WorkflowInstanceServiceImpl`, then `RelationSubWorkflowMapper.queryAllSubWorkflowInstance`. No other controller reaches that code, so no surviving endpoint is affected.\n2. No remaining call site references the removed symbols, so nothing in the repo is at risk of a compile or runtime break. The only outside effect is for external clients: any client of the deleted endpoint will now get a 404.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR; no remaining endpoint reaches the changed code)\n\nAT RISK\n(none)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"CMD_DYNAMIC_START_PARAMS|queryAllSubWorkflowInstance|DynamicSubWorkflow|query-dynamic-sub-workflows|queryDynamicSub|dynamicParams\" . --include=* -I --exclude-dir=node_modules --exclude-dir=.git | head -30"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -1,0 +1,71 @@
+{
+ "pr": "18560",
+ "arm": "C",
+ "rep": "2",
+ "turns": 7,
+ "cost": 0.05036290000000001,
+ "wall_s": 38,
+ "input": 16,
+ "cache_write": 9124,
+ "cache_read": 56409,
+ "output": 2188,
+ "prompt_chars": 1191,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 67737,
+ "answer": "Only `GET /users/list-all` runs code the PR edited directly. The `User.java` change also reaches every endpoint that serializes a `User`. I confirmed that from the controller signatures. I did not check the code behind `list-paging`, `list` or `get-user-info`.\n\n**Endpoints**\n- `GET /users/list-all` is the only endpoint that reaches the changed methods:\n  - `UsersController.listAll` (`UsersController.java:297-302`) calls `UsersService.queryUserList(User)` at line 301.\n  - That method is implemented by `UsersServiceImpl.queryUserList` (`UsersServiceImpl.java:800-809`).\n  - Nothing else in the repo calls this method.\n- The `@JsonIgnore` on `User.userPassword` changes the JSON of every endpoint that returns a `User`:\n  - `POST /users/create`, `POST /users/update`, `GET /users/get-user-info`, `GET /users/list`, `POST /users/register` and `POST /users/activate` return `User` or `List<User>`.\n  - `GET /users/list-paging` returns `User` objects inside a page result, so it is probably affected too.\n  - `GET /users/list` is the same call shape as `list-all`. It returns `Result<List<User>>` from a different service method, so only the password field changes there.\n\n**Behaviour changes**\n- **`list-all` response:** it now returns `UserSimpleInfoVO` with only `id` and `userName`, where it returned full `User` objects before. Any client that reads other fields from it breaks. The PR edits `dolphinscheduler-ui/src/service/modules/users/types.ts` for this.\n- **`list-all` permission:** the check changed from `canOperatorPermissions(... USER_MANAGER)` to `isAdmin`. Non-admin users who held the `USER_MANAGER` permission now get `USER_NO_OPERATION_PERM`.\n- **Query:** `UserMapper.xml` `queryEnabledUsers` now selects only `id, user_name`. Its only caller is `UsersServiceImpl.java:806`, which maps the result to the VO. That means the other `User` fields are null there.\n\n**AT RISK**\nNothing outside the changed code calls the changed methods, so these are the places whose behaviour shifts. The first two are the points where `User` JSON changes.\n\nENDPOINTS\nGET /users/list-all\nPOST /users/create\nPOST /users/update\nGET /users/get-user-info\nGET /users/list\nGET /users/list-paging\nPOST /users/register\nPOST /users/activate\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:301\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:89\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:138\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:284\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:293\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:326\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl.java:806",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "ffeba8f906e1dd6e2e459c41d4d6a932e93a24da..HEAD"
+   },
+   "result_chars": 8530,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f HEAD -- dolphinscheduler-dao/src/main; grep -rn \"queryEnabledUsers\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 2372,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java; grep -rnE \"Result<(List<)?User>?>|getUserPassword|setUserPassword\" . | head -30; grep -rn \"queryUserList\" . | head"
+   },
+   "result_chars": 3054,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller; grep -n -B8 \"Result<User>\\|listUser\" UsersController.java | grep -E \"Mapping|Result<\"; sed -n 286,296p UsersController.java"
+   },
+   "result_chars": 246,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "pwd; grep -nE \"Mapping|Result<.*User|public Result\" UsersController.java | sed -n 1,80p"
+   },
+   "result_chars": 162,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -nE \"Mapping\\(|Result<.*User\" org/apache/dolphinscheduler/api/controller/UsersController.java"
+   },
+   "result_chars": 3039,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

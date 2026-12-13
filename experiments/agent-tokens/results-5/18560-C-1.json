@@ -1,0 +1,63 @@
+{
+ "pr": "18560",
+ "arm": "C",
+ "rep": "1",
+ "turns": 6,
+ "cost": 0.057691900000000004,
+ "wall_s": 45,
+ "input": 14,
+ "cache_write": 11536,
+ "cache_read": 40939,
+ "output": 2473,
+ "prompt_chars": 1191,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 54962,
+ "answer": "Only `GET /users/list-all` reaches code the PR changes through a call path. Five other `/users` endpoints are affected by the `@JsonIgnore` change on `User.userPassword`. I did not trace endpoints in other controllers that return `User` objects, and I did not look at whether a `User` is ever deserialized from JSON.\n\n**Question 1: endpoints that reach changed code**\n\n- **`GET /users/list-all`** is `UsersController.listAll`. It calls `UsersService.queryUserList` and `UsersServiceImpl.queryUserList`, and both are changed. It now returns `UserSimpleInfoVO` (id and userName only) instead of `User`. The permission check changed from `canOperatorPermissions(... USER_MANAGER)` to `isAdmin`, so a non-admin who held the `USER_MANAGER` permission now gets `USER_NO_OPERATION_PERM`.\n- **`@JsonIgnore` on `User.userPassword`:** this changes JSON serialization of every `User`, so the endpoints below no longer return `userPassword` in their responses.\n  - `POST /users/create`\n  - `POST /users/update`\n  - `GET /users/get-user-info`\n  - `GET /users/list`\n  - `POST /users/register`\n  - `POST /users/activate`\n  - `GET /users/list-paging` returns a page of `User` objects, so I included it. I did not confirm the page's element type.\n\n**Question 2: calls outside the PR's changed code that might behave differently**\n\n- **`UserMapper.xml` `queryEnabledUsers`:** it now selects only `id, user_name`. Its only caller is `UsersServiceImpl.queryUserList` (line 806 via `UserDaoImpl.queryEnabledUsers`, `UserDaoImpl.java:105`), which is changed code. Any other `User` field from that query is now null, and I found no other caller.\n- **`UserDaoImpl.java:105`** calls the changed mapper query. The `List<User>` return type is the same, but its rows are now partial.\n- **`UsersController.java:301`** calls `queryUserList`, whose return type changed from `List<User>` to `List<UserSimpleInfoVO>`. This call is in the PR, and it was updated to match.\n- **`ui/src/service/modules/users/types.ts`:** the UI type for the list-all response was trimmed in this PR. Any UI code that reads the removed fields, such as email, phone or tenantId, from that response would now get undefined. I did not check the UI consumers.\n- **`UsersController.java:284`, `:293`, `:89`, `:138`, `:326` and `:348`** are the `getUserInfo`, `listUser`, `createUser`, `updateUser`, `registerUser` and `activateUser` signatures. They serialize `User` and now drop the password field. Any client that read `userPassword` from these responses would break.\n\nENDPOINTS\nGET /users/list-all\nGET /users/list\nGET /users/get-user-info\nGET /users/list-paging\nPOST /users/create\nPOST /users/update\nPOST /users/register\nPOST /users/activate\n\nAT RISK\ndolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/impl/UserDaoImpl.java:105\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:284\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:293\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:89\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:138\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:326\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:348\ndolphinscheduler-ui/src/service/modules/users/types.ts:100",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "ffeba8f906e1dd6e2e459c41d4d6a932e93a24da..HEAD"
+   },
+   "result_chars": 8530,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f HEAD -- dolphinscheduler-dao/src/main | head -60; grep -rn \"queryEnabledUsers\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 2372,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java; grep -rnE \"Result<(List<|PageInfo<)?User>|Map<String, Object>\" org/apache/dolphinscheduler/api/controller/UsersController.java | head -30; grep -rn \"queryUserList\" . | head; grep -rnE \"(toJsonString|parseObject)\\(.*[uU]ser\" /private/tmp 2>/dev/null | head -0; cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560; grep -rnE \"User\\.class|<User>\" --include=*.java . | grep -E \"JSONUtils|Json\" | grep -v /test/ | head"
+   },
+   "result_chars": 154,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -nE \"public Result|Map<String, Object>|PageInfo\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java | head -40; grep -rnE \"User\\.class|<User>\" --include=*.java . | grep -E \"JSONUtils|Json\" | grep -v /test/ | head"
+   },
+   "result_chars": 2380,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -nE \"Mapping\\(\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java; sed -n 286,296p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java"
+   },
+   "result_chars": 1270,
+   "error": false
+  }
+ ],
+ "stderr": "Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer."
+}

@@ -1,0 +1,39 @@
+{
+ "pr": "18557",
+ "arm": "C",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.0217732,
+ "wall_s": 26,
+ "input": 8,
+ "cache_write": 5562,
+ "cache_read": 15822,
+ "output": 627,
+ "prompt_chars": 1194,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22019,
+ "answer": "Nothing in the repository still references the removed code, so I found no calls outside the PR that would break. I loaded the PR with prmap, then grepped the checkout for the removed names. I did not compile the project.\n\nThe grep covered the removed method names, `DynamicSubWorkflowDto`, `CMD_DYNAMIC_START_PARAMS` and the path `query-dynamic-sub`. It ran over all file types, including XML and the web UI.\n\nThe PR removes the only endpoint that reached the changed code. That endpoint was `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`. Its controller method called the service method, which called `RelationSubWorkflowMapper.queryAllSubWorkflowInstance`. All of those are now deleted. No other route reaches changed code.\n\nThe only effect outside the code is for API clients. Any client still calling that URL will now get a 404.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none \u2014 no remaining references found in the repository)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "d661eeae7a2322579f7c010355e117490f7aa146..HEAD"
+   },
+   "result_chars": 10515,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"CMD_DYNAMIC_START_PARAMS|queryAllSubWorkflowInstance|DynamicSubWorkflowDto|queryDynamicSubWorkflow|query-dynamic-sub\" --include=* . -I 2>/dev/null | grep -v \"/target/\\|node_modules\" | head"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

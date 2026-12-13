@@ -1,0 +1,79 @@
+{
+ "pr": "18564",
+ "arm": "B",
+ "rep": "2",
+ "turns": 8,
+ "cost": 0.055038000000000004,
+ "wall_s": 21,
+ "input": 16,
+ "cache_write": 11810,
+ "cache_read": 68110,
+ "output": 1867,
+ "prompt_chars": 15835,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 81803,
+ "answer": "Two endpoints reach the changed code, and one outside caller is at risk.\n\n**Endpoints.** Each controller method calls its service method directly:\n- `GET /datasources/unauth-datasource` calls `DataSourceController.getUnauthorizedDatasourceList`, which calls `dataSourceService.unAuthDatasource` (`DataSourceController.java:302`).\n- `GET /datasources/authed-datasource` calls `DataSourceController.getAuthorizedDatasourceList`, which calls `dataSourceService.authedDatasource` (`DataSourceController.java:322`).\n\n**Why other code is mostly safe.**\n- The only callers of the two service methods are those controller lines, which the PR already updates.\n- `DataSourceMapper.xml` now selects only `id` and `name` for `queryAuthedDatasource` and `queryDatasourceExceptUserId`. Their only callers outside tests are in `DataSourceServiceImpl` (lines 323, 329 and 346), inside the changed methods. The set subtraction at line 329 still works because `DataSource.equals` and `hashCode` use only `id` and `name`.\n- The response objects change from full `DataSource` entities to `{id, name}`. The UI reads only `id` and `name`, so that part is safe.\n\n**What is at risk.** The PR now makes both service methods throw `ServiceException(USER_NO_OPERATION_PERM)` for non-admin users. Before, `unAuthDatasource` returned a non-admin's own data sources, and `authedDatasource` had no permission check. The UI calls both endpoints together in one `Promise.all` inside `getDatasources`, at `use-authorize.ts:125-126`. If either call is rejected for a non-admin, the whole data-source authorization dialog fails to load.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:126",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff a247ec5f940afee5fb4eb73004872231d67bc794 HEAD -- '*.xml'; grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|\\.unAuthDatasource\\(|\\.authedDatasource\\(\" --include=*.java --include=*.xml --include=*.ts . | grep -v /test/"
+   },
+   "result_chars": 4053,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 315,350p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java; grep -rn \"unauth-datasource\\|authed-datasource\" --include=*.ts --include=*.js --include=*.py . | head"
+   },
+   "result_chars": 1819,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 55,70p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/BaseServiceImpl.java"
+   },
+   "result_chars": 345,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"equals\\|hashCode\\|@Data\\|@EqualsAndHashCode\" dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/DataSource.java; grep -n \"unauth\\|authed\" -B3 -A12 dolphinscheduler-ui/src/service/modules/data-source/index.ts | head -60"
+   },
+   "result_chars": 1010,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"unAuthDatasource|authedDatasource\" . | grep -v \"service/modules\""
+   },
+   "result_chars": 343,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src/views/security/user-manage/components; sed -n 115,160p use-authorize.ts"
+   },
+   "result_chars": 162,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 115,160p views/security/user-manage/components/use-authorize.ts"
+   },
+   "result_chars": 1309,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

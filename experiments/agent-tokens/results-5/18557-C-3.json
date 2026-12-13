@@ -1,0 +1,39 @@
+{
+ "pr": "18557",
+ "arm": "C",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.0224707,
+ "wall_s": 26,
+ "input": 8,
+ "cache_write": 5577,
+ "cache_read": 15822,
+ "output": 693,
+ "prompt_chars": 1194,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22100,
+ "answer": "I found no remaining references to the removed items, so I found no calls outside the PR's changed code that would break.\n\n**Question 1: endpoints that reach changed code.** The only one is `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`, and the PR removes it. Its controller method, `WorkflowInstanceController.queryDynamicSubWorkflowInstances`, calls the removed service method, which calls the removed mapper method. No other endpoint reaches the changed code.\n\n**Question 2: calls that might break.**\n- I searched the whole repository, including XML, docs and JS/TS, for these names: `CMD_DYNAMIC_START_PARAMS`, `DynamicSubWorkflowDto`, `queryAllSubWorkflowInstance`, `queryDynamicSubWorkflowInstances` and `query-dynamic-sub-workflows`. The search skipped `target/`, `node_modules/` and `.git/` and found nothing.\n- External API clients that still call the removed endpoint will now get a 404. That is intended by the PR and is not a call in this repository.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows\n\nAT RISK\n(none)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "d661eeae7a2322579f7c010355e117490f7aa146..HEAD"
+   },
+   "result_chars": 10515,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"CMD_DYNAMIC_START_PARAMS|DynamicSubWorkflowDto|queryAllSubWorkflowInstance|queryDynamicSubWorkflowInstances|query-dynamic-sub-workflows\" --include=* . 2>/dev/null | grep -v \"/target/\\|node_modules\\|\\.git/\" | head"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

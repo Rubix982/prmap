@@ -1,0 +1,79 @@
+{
+ "pr": "18564",
+ "arm": "B",
+ "rep": "3",
+ "turns": 8,
+ "cost": 0.0585724,
+ "wall_s": 23,
+ "input": 18,
+ "cache_write": 12196,
+ "cache_read": 80164,
+ "output": 2003,
+ "prompt_chars": 15835,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 94381,
+ "answer": "Two endpoints reach the changed code, and I found one call outside the PR that is worth a look.\n\n**Endpoints.** Each controller method calls the changed service method directly. Nothing else calls either service method or the changed DAO/mapper methods.\n\n**Calls outside the PR's changed code**\n- `dolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125-126` calls both endpoints through `authedDatasource` and `unAuthDatasource`. The responses now contain only `id` and `name`. This caller reads only `id` and `name` (lines 129-136), so it keeps working. A non-admin caller now gets a permission error on both endpoints, where before it got a list.\n- `DataSourceServiceImpl.java:329` calls `queryAuthedDatasource` inside `unAuthDatasource`, and `DataSourceMapper.xml:70-79` now selects only `id, name` for that query and for `queryDatasourceExceptUserId`. The `HashSet.removeAll` at line 333 depends on `DataSource.equals` and `hashCode`, which use only `id` and `name` (`DataSource.java:63-83`). Both sides are now partial rows, so the set difference still works.\n\nI found no other callers of `queryAuthedDatasource` or `queryDatasourceExceptUserId` outside tests. The existing controller tests (`DataSourceControllerTest.java:221` and `:236`) hit both endpoints. I did not read them.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:126\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|\\.unAuthDatasource|\\.authedDatasource|unauth-datasource|authed-datasource\" --include=*.java --include=*.xml --include=*.ts --include=*.py --include=*.js . | grep -v \"/test/\"; sed -n 60,85p dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml"
+   },
+   "result_chars": 4437,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"queryUnauthorizedDatasource|queryAuthorizedDatasource|unauth-datasource|authed-datasource\" . | head; sed -n 40,55p service/modules/data-source/index.ts; sed -n 80,90p service/modules/data-source/index.ts"
+   },
+   "result_chars": 638,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rnE \"unAuthDatasource|authedDatasource\" . | grep -v \"service/modules/data-source/index.ts\"; cd ../..; grep -rnE \"unauth-datasource|authed-datasource\" --include=*.py --include=*.java . | grep -v \"^./dolphinscheduler-api/src/main\""
+   },
+   "result_chars": 1107,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src/views/security/user-manage/components; sed -n 115,160p use-authorize.ts"
+   },
+   "result_chars": 1309,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 318,350p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java"
+   },
+   "result_chars": 150,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18564; sed -n 318,350p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java"
+   },
+   "result_chars": 1536,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"EqualsAndHashCode\\|@Data\\|equals\\|hashCode\" dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/DataSource.java"
+   },
+   "result_chars": 220,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

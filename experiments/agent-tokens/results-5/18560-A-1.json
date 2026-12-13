@@ -1,0 +1,127 @@
+{
+ "pr": "18560",
+ "arm": "A",
+ "rep": "1",
+ "turns": 14,
+ "cost": 0.1417403,
+ "wall_s": 53,
+ "input": 28,
+ "cache_write": 24425,
+ "cache_read": 206118,
+ "output": 6001,
+ "prompt_chars": 756,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 236572,
+ "answer": "The PR changes one endpoint's behaviour directly. A second change, `@JsonIgnore` on `User.userPassword`, alters the JSON of eight more endpoints. I checked this by reading the code, and I didn't run any tests.\n\n**What the PR changes**\n- `UsersServiceImpl.queryUserList(User)` now returns `List<UserSimpleInfoVO>` with only `id` and `userName`.\n- `UsersServiceImpl.queryUserList(User)` is now admin-only (`isAdmin`). Before, it used the `canOperatorPermissions` check with `ACCESS_TOKEN`/`USER_MANAGER`.\n- The `queryEnabledUsers` mapper query now selects only `id` and `user_name`. Only this service method calls it.\n- `@JsonIgnore` on `User.userPassword` applies to every Jackson serialization of a `User`.\n\n**Q1: Endpoints**\n- `GET /users/list-all` calls `queryUserList(User)` directly. Its response type, payload and permission check all change.\n- These eight endpoints return a `User`, a list of `User`, or a page of `User`, so their JSON no longer contains `userPassword`:\n  - `POST /users/create`\n  - `POST /users/update`\n  - `GET /users/get-user-info`\n  - `GET /users/list`\n  - `GET /users/list-paging`\n  - `POST /users/register`\n  - `POST /users/activate`\n  - `GET /projects/authed-user`\n- `POST /users/batch/activate` returns only maps of user names and messages, so it is not affected.\n- The other `User` lookups (queue, tenant, project list, workflow and task instance) use `User` objects internally and don't serialize them, so I left them out.\n\n**Q2: At risk**\n- **`UsersController.java:89, 138, 284, 293, 326, 348` and `ProjectController.java:292`:** these controller methods return `Result<User>` or `Result<List<User>>`. Any client that reads `userPassword` from their JSON gets nothing now. It was an MD5 hash, so this is the intended hardening, but it is a visible behaviour change.\n- **`UsersController.java:114` (delegating to `UsersServiceImpl.queryUserList(...)` at line 287):** `list-paging` returns a `PageInfo` of `User`, so `userPassword` is dropped here as well.\n- **`dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85`:** this is the only caller of `GET /users/list-all`. It reads only `id` and `userName`, so it keeps working. The UI only calls it for non-`GENERAL_USER` accounts (`token-modal.tsx:100`), so the new admin-only check doesn't break it. The trimmed `UserListRes` type in `types.ts` matches.\n- **`dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java:183`:** this test hits `/users/list-all` and now has to match the two-field shape.\n- **`dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java:237, 246`:** these tests call `queryUserList(User)`, and the PR already updates them to the new return type and permission check.\n- **Non-admin users holding the ACCESS_TOKEN permission:** `queryUserList(User)` now throws `USER_NO_OPERATION_PERM` for them, where it used to allow them. The only in-repo caller is `list-all`, whose UI caller is not reached by general users, so only direct API clients are affected.\n\nENDPOINTS\nGET /users/list-all\nPOST /users/create\nPOST /users/update\nGET /users/get-user-info\nGET /users/list\nGET /users/list-paging\nPOST /users/register\nPOST /users/activate\nGET /projects/authed-user\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:89\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:114\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:138\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:284\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:293\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:326\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ProjectController.java:292\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/UsersControllerTest.java:183\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java:237\ndolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/UsersServiceTest.java:246",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f906e1dd6e2e459c41d4d6a932e93a24da HEAD"
+   },
+   "result_chars": 13034,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"queryEnabledUsers\\|queryUserList(\" --include=*.java . | grep -v \"/test/\"; grep -rn \"getUserPassword\\|userPassword\" --include=*.java --include=*.xml . | grep -v \"/test/\" | head -40"
+   },
+   "result_chars": 9399,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"Mapping\\|^    public\\|User\" controller/UsersController.java | grep -n \"Mapping\\|User>\\|Result\" | head -120; grep -rln \"Result<User>\\|List<User>\\|PageInfo<User>\" . ; cd /tmp 2>/dev/null"
+   },
+   "result_chars": 161,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"(toJsonString|parseObject|parseArray)\\(.*[uU]ser[,)]|User\\.class|<User>\" --include=*.java . | grep -v \"/test/\" | grep -iE \"json|class\" | head -30"
+   },
+   "result_chars": 31,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"Mapping(\\|^    public\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java; grep -rnE \"User>|User\\.class\" --include=*.java dolphinscheduler-api/src/main dolphinscheduler-master/src/main dolphinscheduler-service/src/main 2>/dev/null | grep -v \"^dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/UsersServiceImpl\" | head -40"
+   },
+   "result_chars": 6356,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 535,565p service/impl/ProjectServiceImpl.java; grep -n \"queryAuthorizedUser\\|queryUnauthorizedProject\\|AuthedUser\" -r controller service/ProjectService.java | head; grep -rn \"queryAllGeneralUsers\\|getUserInfo\\|activateUser\\|batchActivateUser\" --include=*.java . | grep -v \"^./controller/UsersController\"|head -20; grep -rln \"\\bUser\\b\" --include=*.java /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560 2>/dev/null | grep \"src/main\" | grep -v \"dolphinscheduler-api/\" | head -30"
+   },
+   "result_chars": 7326,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -rn \"toJsonString\" audit | head; grep -rn \"list-all\\|users/list\\|queryUserList\\|UserListRes\" /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560/dolphinscheduler-ui/src /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560/dolphinscheduler-python 2>/dev/null | head -20; sed -n 280,296p controller/UsersController.java; grep -n \"queryAllGeneralUsers\" -A8 service/impl/UsersServiceImpl.java|head -15"
+   },
+   "result_chars": 2986,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"listAll\\b\\|listAll(\" dolphinscheduler-ui/src | head; grep -rn \"list-all\\|list_all\" --include=*.py --include=*.java -r . 2>/dev/null | grep -i user | head; grep -rn \"userPassword\\|user_password\" dolphinscheduler-ui/src --include=*.ts --include=*.tsx | head -20; grep -rn \"ProjectController\\|@RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ProjectController.java | head -3; sed -n 283,292p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ProjectController.java"
+   },
+   "result_chars": 495,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560; grep -rn \"listAll\\b\" dolphinscheduler-ui/src | head; grep -rn \"list-all\" --include=*.py --include=*.java --include=*.ts . | grep -i user | head; grep -rn \"userPassword\" dolphinscheduler-ui/src --include=*.ts --include=*.tsx | head; grep -n \"RequestMapping\\|authed-user\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ProjectController.java | head"
+   },
+   "result_chars": 1773,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560; sed -n 80,100p dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts; grep -rnE \"JSONUtils\\.\\w+\\([^)]*\\b(user|loginUser|User)\\b\" --include=*.java . | grep -v /test/ | head; grep -rn \"selectUserOptions\\|userList\" dolphinscheduler-ui/src/views/security/token-manage -r | head -5"
+   },
+   "result_chars": 412,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560; grep -rn \"getListData\\|userType\\|isAdmin\" dolphinscheduler-ui/src/views/security/token-manage | head"
+   },
+   "result_chars": 1414,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560; grep -rn \"queryEnabledUsers\\|queryUserList(\" --include=*.java . | grep /test/; grep -rn \"getUserPassword\\|userPassword\" --include=*.java . | grep -E \"get|json\" -i | grep -v \"/test/\\|UsersServiceImpl\\|Controller\" | head"
+   },
+   "result_chars": 920,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18560/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"batchActivateUser\" -A40 service/impl/UsersServiceImpl.java | grep -n \"put\\|User\" | head; grep -rn \"setData(.*[uU]ser\\|<User>\" service/impl/*.java | grep -v UsersServiceImpl | head -20"
+   },
+   "result_chars": 1372,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

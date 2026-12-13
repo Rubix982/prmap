@@ -1,0 +1,55 @@
+{
+ "pr": "18557",
+ "arm": "A",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.0401373,
+ "wall_s": 16,
+ "input": 10,
+ "cache_write": 9209,
+ "cache_read": 22748,
+ "output": 1482,
+ "prompt_chars": 759,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 33449,
+ "answer": "I found no endpoint that still reaches the changed code, and no remaining call that could break. This comes from reading the diff and grepping the repo. I did not compile or run the tests.\n\n**1. Endpoints**\n\nThe PR deletes one endpoint, `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`. The controller class is mapped to `/projects/{projectCode}/workflow-instances`. The deleted handler was `WorkflowInstanceController.queryDynamicSubWorkflowInstances`. It called `WorkflowInstanceService.queryDynamicSubWorkflowInstances`, which used `RelationSubWorkflowMapper.queryAllSubWorkflowInstance`, `DynamicSubWorkflowDto` and `CMD_DYNAMIC_START_PARAMS`.\n\nBecause that route no longer exists, no live endpoint reaches the changed code. The other changes are unused-import and field removals, which do not alter the other methods in `WorkflowInstanceServiceImpl`. Calls to the deleted route will now fail with a 404. The PR records this as an incompatible change in the upgrade docs.\n\n**2. At risk**\n\nA repo-wide grep (excluding `target/` and `node_modules`) found no remaining references to any removed symbol:\n- `queryDynamicSubWorkflowInstances`\n- `DynamicSubWorkflowDto`\n- `CMD_DYNAMIC_START_PARAMS`\n- `queryAllSubWorkflowInstance`\n- the `dynamicParams` string\n- the route `query-dynamic-sub-workflows`\n\nI also found no use of `relationSubWorkflowMapper` elsewhere in `dolphinscheduler-api/src`. I found no references in the UI, the API tests or the e2e tests either. The only breakage is for external clients that call the removed route.\n\nENDPOINTS\n(none \u2014 the only affected endpoint, GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows, is removed by this PR)\n\nAT RISK\n(none \u2014 no remaining in-repo callers of the removed code)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff d661eeae7a2322579f7c010355e117490f7aa146 HEAD --stat; git diff d661eeae7a2322579f7c010355e117490f7aa146 HEAD | head -700"
+   },
+   "result_chars": 16838,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryDynamicSubWorkflowInstances|DynamicSubWorkflowDto|CMD_DYNAMIC_START_PARAMS|queryAllSubWorkflowInstance|query-dynamic-sub-workflows|dynamicParams\" --include=* . -I 2>/dev/null | grep -v \"/target/\\|node_modules\" | head -30"
+   },
+   "result_chars": 31,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"relationSubWorkflowMapper\\|RelationSubWorkflowMapper\" -r dolphinscheduler-api/src | head"
+   },
+   "result_chars": 31,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java | head -3; grep -rn \"dynamic-sub\\|DynamicSub\" dolphinscheduler-ui dolphinscheduler-api-test e2e 2>/dev/null | head"
+   },
+   "result_chars": 130,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

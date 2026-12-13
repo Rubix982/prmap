@@ -1,0 +1,55 @@
+{
+ "pr": "18564",
+ "arm": "C",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.044760799999999996,
+ "wall_s": 33,
+ "input": 12,
+ "cache_write": 10210,
+ "cache_read": 42318,
+ "output": 1498,
+ "prompt_chars": 1195,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 54038,
+ "answer": "Two HTTP endpoints reach code this PR changes. The only inputs to the changed code that I found outside it are the mapper XML queries, and their other caller still works. I didn't run anything. I used prmap's call graph, a grep for the two mapper methods, and a read of `DataSource.equals`/`hashCode`.\n\n**Endpoints**\n- `GET /datasources/unauth-datasource` hits `DataSourceController.getUnauthorizedDatasourceList`, which calls `DataSourceService.unAuthDatasource`.\n- `GET /datasources/authed-datasource` hits `DataSourceController.getAuthorizedDatasourceList`, which calls `DataSourceService.authedDatasource`.\n\nBoth responses now carry only `id` and `name` per data source instead of the full entity.\n\n**What else the change touches**\n- `unAuthDatasource` and `authedDatasource` each have exactly one non-test caller, the controller methods above (`DataSourceController.java:302` and `:322`). Both were updated in the PR, and the new return types fit.\n- Both service methods now throw `ServiceException(USER_NO_OPERATION_PERM)` for any non-admin.\n  - `authedDatasource` used to run for any logged-in user.\n  - `unAuthDatasource` used to give non-admins their own data sources. That fallback is gone.\n  - The controllers don't catch the exception, so non-admin callers of these endpoints now get an error instead of data.\n- The `DataSourceMapper.xml` queries `queryAuthedDatasource` and `queryDatasourceExceptUserId` now select only `id` and `name`. `DataSourceServiceImpl.java:323`, `:329` and `:346` are the only main-code callers of those queries.\n  - Line 329 is inside `unAuthDatasource`, which the PR changed.\n  - It builds a set difference using `DataSource.equals`/`hashCode`, which compare only `id` and `name`. The narrower columns therefore don't change the result.\n- The existing tests `DataSourceServiceTest` and `DataSourceMapperTest` call these methods. The PR already updated them.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java:302\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java:322\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a247ec5f940afee5fb4eb73004872231d67bc794..HEAD"
+   },
+   "result_chars": 14737,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId\" --include=*.java --include=*.xml . | grep -v /test/; sed -n 60,85p dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml"
+   },
+   "result_chars": 3469,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 316,350p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java"
+   },
+   "result_chars": 1543,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n -B3 -A25 \"equals\\|hashCode\\|^@\" dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/DataSource.java | head -60"
+   },
+   "result_chars": 1276,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

@@ -1,0 +1,39 @@
+{
+ "pr": "18557",
+ "arm": "C",
+ "rep": "2",
+ "turns": 3,
+ "cost": 0.023083199999999998,
+ "wall_s": 26,
+ "input": 8,
+ "cache_write": 5562,
+ "cache_read": 15822,
+ "output": 758,
+ "prompt_chars": 1194,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22150,
+ "answer": "The PR removes the only endpoint that reached the changed code, so no endpoint reaches it any more. I found no remaining callers of the removed code.\n\nI loaded the PR with prmap and then ran a repository-wide grep. The grep covered `CMD_DYNAMIC_START_PARAMS`, `queryAllSubWorkflowInstance`, `queryDynamicSubWorkflow`, `DynamicSubWorkflowDto` and `query-dynamic-sub`. It returned nothing, so no Java, XML, frontend or other file still references them.\n\nThe one affected endpoint was `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`. It called `WorkflowInstanceController.queryDynamicSubWorkflowInstances`, then `WorkflowInstanceService.queryDynamicSubWorkflowInstances` (the implementation is `WorkflowInstanceServiceImpl`), then `RelationSubWorkflowMapper.queryAllSubWorkflowInstance`. The PR deletes all of these together with the endpoint, plus `DynamicSubWorkflowDto`, the `CMD_DYNAMIC_START_PARAMS` constant and the mapper's XML query. Any external client that still calls that URL will now get an error.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR, so it no longer exists)\n\nAT RISK\n(none)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "d661eeae7a2322579f7c010355e117490f7aa146..HEAD"
+   },
+   "result_chars": 10515,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"CMD_DYNAMIC_START_PARAMS|queryAllSubWorkflowInstance|queryDynamicSubWorkflow|DynamicSubWorkflowDto|query-dynamic-sub\" --include=* . -I 2>/dev/null | grep -v \"/target/\\|node_modules\" | head"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

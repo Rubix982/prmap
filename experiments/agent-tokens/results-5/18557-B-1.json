@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "B",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.0234263,
+ "wall_s": 10,
+ "input": 6,
+ "cache_write": 5569,
+ "cache_read": 7818,
+ "output": 871,
+ "prompt_chars": 11611,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14264,
+ "answer": "Nothing outside the PR's changed code still uses the removed items. A repo-wide grep (excluding `target`, `node_modules` and `.git`) found no remaining reference to any of these:\n- `queryDynamicSubWorkflowInstances`\n- `queryAllSubWorkflowInstance`\n- `DynamicSubWorkflowDto`\n- `CMD_DYNAMIC_START_PARAMS`\n- `dynamicParams`\n- `query-dynamic-sub-workflows`\n\nThat grep covers all file types. It therefore covers the front-end, XML, SQL and YAML files that prmap does not read. I did not read the diff itself, only searched the head checkout.\n\n**Endpoints:** The only endpoint that reached the changed code was the one this PR deletes. It ran through `WorkflowInstanceServiceImpl.queryDynamicSubWorkflowInstances` and `RelationSubWorkflowMapper.queryAllSubWorkflowInstance`. No other controller reaches any changed method, so no other endpoint is affected. The removed route will now return 404, so any external client of it will break. Nothing in this repo calls it.\n\n**At risk:** None found inside the repo.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"CMD_DYNAMIC_START_PARAMS|queryAllSubWorkflowInstance|DynamicSubWorkflowDto|query-dynamic-sub-workflows|queryDynamicSubWorkflowInstances|dynamicParams\" --include=* . -I 2>/dev/null | grep -v \"/target/\\|node_modules\\|\\.git/\" | head -30"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

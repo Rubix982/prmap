@@ -1,0 +1,700 @@
+PR apache/dolphinscheduler#18561: [Fix-18559][API] Align workflow mutations with project write permissions
+base 7eed4bf825, head 78724dbb90
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,131 files at the head commit (2,540 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+
+! WorkflowDefinitionServiceImpl.onlineWorkflowDefinition now raises ServiceException, and 6 callers outside this PR may meet it
+! WorkflowDefinitionServiceImpl.offlineWorkflowDefinition now raises ServiceException, and 3 callers outside this PR may meet it
+! WorkflowInstanceServiceImpl.updateWorkflowInstance now raises ServiceException, and 1 caller outside this PR may meet it
+
+CHANGED ExecutorServiceImpl.triggerWorkflowDefinition  triggerWorkflowDefinition(final WorkflowTriggerRequest triggerRequest): Integer  ExecutorServiceImpl.java:124-139  (+2 -5)
+  <- ExecutorController.triggerWorkflowDefinition ExecutorController.java:170
+  <- PythonGateway.execWorkflowInstance PythonGateway.java:378
+  tests calling it: 6, in WorkflowInstanceExecuteFunctionControllerTest.java (4), ExecutorServiceTest.java (2)
+  reached from E9, E28 (2 methods on the way, 6 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 126
+      public Integer triggerWorkflowDefinition(final WorkflowTriggerRequest triggerRequest) {
+    -     // check user access for project
+    -     projectService.checkProjectAndAuthThrowException(
+    -             triggerRequest.getLoginUser(),
+    -             triggerRequest.getProjectCode(),
+    -             ApiFuncIdentificationConstant.RERUN);
+    +     projectService.checkHasProjectWritePermissionThrowException(
+    +             triggerRequest.getLoginUser(), triggerRequest.getProjectCode());
+          final TriggerWorkflowDTO triggerWorkflowDTO = triggerWorkflowRequestTransformer.transform(triggerRequest);
+
+CHANGED ExecutorServiceImpl.backfillWorkflowDefinition  backfillWorkflowDefinition(final WorkflowBackFillRequest workflowBackFillRequest): List<Integer>  ExecutorServiceImpl.java:141-157  (+2 -5)
+  <- ExecutorController.triggerWorkflowDefinition ExecutorController.java:195
+  tests calling it: 2, in ExecutorServiceTest.java (2)
+  reached from E9 (1 method on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 143
+      public List<Integer> backfillWorkflowDefinition(final WorkflowBackFillRequest workflowBackFillRequest) {
+    -     // check user access for project
+    -     projectService.checkProjectAndAuthThrowException(
+    -             workflowBackFillRequest.getLoginUser(),
+    -             workflowBackFillRequest.getProjectCode(),
+    -             ApiFuncIdentificationConstant.RERUN);
+    +     projectService.checkHasProjectWritePermissionThrowException(
+    +             workflowBackFillRequest.getLoginUser(), workflowBackFillRequest.getProjectCode());
+          final BackfillWorkflowDTO backfillWorkflowDTO =
+
+CHANGED ExecutorServiceImpl.controlWorkflowInstance  controlWorkflowInstance(User loginUser, Integer workflowInstanceId, ExecuteType executeType): void  ExecutorServiceImpl.java:220-266  (+1 -5)
+  <- ExecutorController.controlWorkflowInstance ExecutorController.java:316
+  <- ExecutorController.batchControlWorkflowInstance ExecutorController.java:347
+  tests calling it: 1, in ExecutorServiceTest.java
+  reached from E6, E7 (2 methods on the way, 1 test not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException, get
+    @@ 228
+
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(
+    -         loginUser,
+    -         workflowInstance.getProjectCode(),
+    -         ApiFuncIdentificationConstant.map.get(executeType));
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, workflowInstance.getProjectCode());
+
+
+CHANGED ExecutorServiceImpl.executeTask  executeTask(User loginUser, long projectCode, Integer workflowInstanceId, String startNodeList, TaskDependType taskDependType): WorkflowExecuteResponse  ExecutorServiceImpl.java:278-366  (+1 -3)
+  <- ExecutorController.executeTask ExecutorController.java:440
+  tests calling it: 1, in ExecutorServiceTest.java
+  reached from E8 (1 method on the way, 1 test not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  no longer calls: checkProjectAndAuthThrowException, get
+    @@ 286
+
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, projectCode,
+    -         ApiFuncIdentificationConstant.map.get(ExecuteType.EXECUTE_TASK));
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+
+
+CHANGED ExecutorServiceImpl.forceStartTaskInstance  forceStartTaskInstance(User loginUser, int queueId): void  ExecutorServiceImpl.java:368-385  (+6 -4)
+  <- TaskGroupServiceImpl.forceStartTask TaskGroupServiceImpl.java:250
+  tests calling it: 1, in ExecutorServiceTest.java
+  reached from E22 (2 methods on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+    @@ 371
+      // check workflow instance exist
+    - workflowInstanceDao.queryOptionalById(taskGroupQueue.getWorkflowInstanceId())
+    -         .orElseThrow(
+    -                 () -> new ServiceException(Status.WORKFLOW_INSTANCE_NOT_EXIST,
+    -                         taskGroupQueue.getWorkflowInstanceId()));
+    + WorkflowInstance workflowInstance =
+    +         workflowInstanceDao.queryOptionalById(taskGroupQueue.getWorkflowInstanceId())
+    +                 .orElseThrow(
+    +                         () -> new ServiceException(Status.WORKFLOW_INSTANCE_NOT_EXIST,
+    +                                 taskGroupQueue.getWorkflowInstanceId()));
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, workflowInstance.getProjectCode());
+
+
+CHANGED SchedulerServiceImpl.insertSchedule  insertSchedule(User loginUser, long projectCode, long workflowDefinitionCode, String schedule, WarningType warningType, int warningGroupId, FailureStrategy failureStrategy, Priority workflowInstancePriority, String workerGroup, String tenantCode, Long environmentCode): Schedule  SchedulerServiceImpl.java:114-198  (+1 -2)
+  <- SchedulerController.createSchedule SchedulerController.java:120
+  <- PythonGateway.createOrUpdateSchedule PythonGateway.java:334
+  tests calling it: 5, in SchedulerServiceTest.java (4), SchedulerControllerTest.java
+  reached from E10, E27 (3 methods on the way, 5 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 129
+
+    - // check project auth
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, null);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED SchedulerServiceImpl.projectPermCheckByWorkflowCode  projectPermCheckByWorkflowCode(User loginUser, long workflowDefinitionCode): void  SchedulerServiceImpl.java:200-207  (+1 -2)
+  <- SchedulerServiceImpl.deleteSchedulesById SchedulerServiceImpl.java:363
+  reached from E1 (2 methods on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 205
+          Project project = projectDao.queryByCode(workflowDefinition.getProjectCode());
+    -     // check project auth
+    -     this.projectService.checkProjectAndAuthThrowException(loginUser, project, null);
+    +     this.projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+      }
+
+CHANGED SchedulerServiceImpl.updateSchedule  updateSchedule(User loginUser, long projectCode, Integer id, String scheduleExpression, WarningType warningType, int warningGroupId, FailureStrategy failureStrategy, Priority workflowInstancePriority, String workerGroup, String tenantCode, Long environmentCode): Schedule  SchedulerServiceImpl.java:224-261  (+1 -2)
+  <- SchedulerController.updateSchedule SchedulerController.java:177
+  <- PythonGateway.createOrUpdateSchedule PythonGateway.java:342
+  tests calling it: 5, in SchedulerServiceTest.java (4), SchedulerControllerTest.java
+  reached from E24, E27 (3 methods on the way, 5 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 239
+
+    - // check project auth
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, null);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED SchedulerServiceImpl.updateScheduleByWorkflowDefinitionCode  updateScheduleByWorkflowDefinitionCode(User loginUser, long projectCode, long workflowDefinitionCode, String scheduleExpression, WarningType warningType, int warningGroupId, FailureStrategy failureStrategy, Priority workflowInstancePriority, String workerGroup, String tenantCode, long environmentCode): Schedule  SchedulerServiceImpl.java:416-448  (+1 -2)
+  <- SchedulerController.updateScheduleByWorkflowDefinitionCode SchedulerController.java:344
+  tests calling it: 1, in SchedulerServiceTest.java
+  reached from E23 (1 method on the way, 1 test not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 428
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, null);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED SchedulerServiceImpl.onlineScheduler  onlineScheduler(User loginUser, Long projectCode, Integer schedulerId): void  SchedulerServiceImpl.java:450-457  (+2 -1)
+  <- SchedulerController.publishScheduleOnline SchedulerController.java:193
+  <- PythonGateway.createOrUpdateSchedule PythonGateway.java:349
+  tests calling it: 3, in SchedulerServiceTest.java (2), SchedulerControllerTest.java
+  reached from E12, E27 (3 methods on the way, 3 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  -> now calls SchedulerServiceImpl.checkScheduleBelongsToProject SchedulerServiceImpl.java:521
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 452
+      public void onlineScheduler(User loginUser, Long projectCode, Integer schedulerId) {
+    -     projectService.checkProjectAndAuthThrowException(loginUser, projectCode, WORKFLOW_ONLINE_OFFLINE);
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+          Schedule schedule = scheduleDao.queryById(schedulerId);
+    +     checkScheduleBelongsToProject(schedule, projectCode);
+          doOnlineScheduler(schedule);
+
+CHANGED SchedulerServiceImpl.offlineScheduler  offlineScheduler(User loginUser, Long projectCode, Integer schedulerId): void  SchedulerServiceImpl.java:488-495  (+2 -1)
+  <- SchedulerController.offlineSchedule SchedulerController.java:207
+  tests calling it: 3, in SchedulerServiceTest.java (2), SchedulerControllerTest.java
+  reached from E11 (1 method on the way, 3 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  -> now calls SchedulerServiceImpl.checkScheduleBelongsToProject SchedulerServiceImpl.java:521
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 490
+      public void offlineScheduler(User loginUser, Long projectCode, Integer schedulerId) {
+    -     projectService.checkProjectAndAuthThrowException(loginUser, projectCode, WORKFLOW_ONLINE_OFFLINE);
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+          Schedule schedule = scheduleDao.queryById(schedulerId);
+    +     checkScheduleBelongsToProject(schedule, projectCode);
+          doOfflineScheduler(schedule);
+
+NEW SchedulerServiceImpl.checkScheduleBelongsToProject  checkScheduleBelongsToProject(Schedule schedule, long projectCode): void  SchedulerServiceImpl.java:521-530  (+10 -0)
+  <- SchedulerServiceImpl.onlineScheduler SchedulerServiceImpl.java:455  [in this PR]
+  <- SchedulerServiceImpl.offlineScheduler SchedulerServiceImpl.java:493  [in this PR]
+  reached from E11, E12, E27 (6 methods on the way, 4 tests not followed)
+    @@ 521
+    + private void checkScheduleBelongsToProject(Schedule schedule, long projectCode) {
+    +     if (schedule == null) {
+    +         return;
+    +     }
+    +     WorkflowDefinition workflowDefinition =
+    +             workflowDefinitionDao.queryByCode(schedule.getWorkflowDefinitionCode()).orElse(null);
+    +     if (workflowDefinition == null || workflowDefinition.getProjectCode() != projectCode) {
+    +         throw new ServiceException(Status.SCHEDULE_NOT_EXISTS, schedule.getId());
+    +     }
+    + }
+
+CHANGED TaskDefinitionServiceImpl.switchVersion  switchVersion(User loginUser, long projectCode, long taskCode, int version): void  TaskDefinitionServiceImpl.java:500-543  (+1 -2)
+  <- TaskDefinitionController.switchTaskDefinitionVersion TaskDefinitionController.java:149
+  tests calling it: 2, in TaskDefinitionServiceImplTest.java (2)
+  reached from E4 (1 method on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 503
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_SWITCH_TO_THIS_VERSION);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED TaskDefinitionServiceImpl.releaseTaskDefinition  releaseTaskDefinition(User loginUser, long projectCode, long code, ReleaseState releaseState): void  TaskDefinitionServiceImpl.java:640-693  (+1 -2)
+  <- TaskDefinitionController.releaseTaskDefinition TaskDefinitionController.java:245
+  tests calling it: 2, in TaskDefinitionServiceImplTest.java (2)
+  reached from E13 (1 method on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 643
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, null);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED TaskInstanceServiceImpl.forceTaskSuccess  forceTaskSuccess(User loginUser, long projectCode, Integer taskInstanceId): void  TaskInstanceServiceImpl.java:195-229  (+1 -2)
+  <- TaskInstanceController.forceTaskSuccess TaskInstanceController.java:153
+  tests calling it: 5, in TaskInstanceServiceTest.java (5)
+  reached from E14 (1 method on the way, 5 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 197
+      public void forceTaskSuccess(User loginUser, long projectCode, Integer taskInstanceId) {
+    -     // check user access for project
+    -     projectService.checkProjectAndAuthThrowException(loginUser, projectCode, FORCED_SUCCESS);
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+
+
+CHANGED TaskInstanceServiceImpl.taskSavePoint  taskSavePoint(User loginUser, long projectCode, Integer taskInstanceId): Result  TaskInstanceServiceImpl.java:231-252  (+2 -3)
+  <- TaskInstanceController.taskSavePoint TaskInstanceController.java:175
+  tests calling it: 2, in TaskInstanceServiceTest.java (2)
+  reached from E15 (1 method on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+  returned before: result when taskInstance == null
+  now returns: result when taskInstance == null || taskInstance.getProjectCode() != projectCode
+    @@ 235
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, FORCED_SUCCESS);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+      TaskInstance taskInstance = taskInstanceDao.queryById(taskInstanceId);
+    - if (taskInstance == null) {
+    + if (taskInstance == null || taskInstance.getProjectCode() != projectCode) {
+          log.error("Task definition can not be found, projectCode:{}, taskInstanceId:{}.", projectCode,
+
+CHANGED TaskInstanceServiceImpl.stopTask  stopTask(User loginUser, long projectCode, Integer taskInstanceId): Result  TaskInstanceServiceImpl.java:254-278  (+2 -3)
+  <- TaskInstanceController.stopTask TaskInstanceController.java:196
+  tests calling it: 2, in TaskInstanceServiceTest.java (2)
+  reached from E16 (1 method on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+  returned before: result when taskInstance == null
+  now returns: result when taskInstance == null || taskInstance.getProjectCode() != projectCode
+    @@ 258
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, FORCED_SUCCESS);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+      TaskInstance taskInstance = taskInstanceDao.queryById(taskInstanceId);
+    - if (taskInstance == null) {
+    + if (taskInstance == null || taskInstance.getProjectCode() != projectCode) {
+          log.error("Task definition can not be found, projectCode:{}, taskInstanceId:{}.", projectCode,
+
+CHANGED WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode  deleteWorkflowDefinitionByCode(User loginUser, long code): void  WorkflowDefinitionServiceImpl.java:858-912  (+1 -2)
+  <- WorkflowDefinitionController.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:608
+  <- WorkflowDefinitionServiceImpl.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionServiceImpl.java:819
+  tests calling it: 1, in WorkflowDefinitionServiceTest.java
+  reached from E2, E18 (3 methods on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 862
+      Project project = projectDao.queryByCode(workflowDefinition.getProjectCode());
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION_DELETE);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition  batchCopyWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): void  WorkflowDefinitionServiceImpl.java:1257-1267  (+2 -2)
+  <- WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:156
+  tests calling it: 4, in WorkflowDefinitionServiceTest.java (3), WorkflowDefinitionControllerTest.java
+  reached from E17 (1 method on the way, 4 tests not followed)
+    @@ 1262
+                                          long targetProjectCode) {
+    - checkParams(loginUser, projectCode, codes, targetProjectCode, WORKFLOW_BATCH_COPY);
+    + checkParams(loginUser, projectCode, codes, targetProjectCode, WORKFLOW_BATCH_COPY, false);
+      List<String> failedWorkflowList = new ArrayList<>();
+    - doBatchOperateWorkflowDefinition(loginUser, targetProjectCode, failedWorkflowList, codes, true);
+    + doBatchOperateWorkflowDefinition(loginUser, projectCode, targetProjectCode, failedWorkflowList, codes, true);
+      checkBatchOperateResult(projectCode, targetProjectCode, failedWorkflowList, true);
+
+CHANGED WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition  batchMoveWorkflowDefinition(User loginUser, long projectCode, String codes, long targetProjectCode): void  WorkflowDefinitionServiceImpl.java:1278-1293  (+2 -2)
+  <- WorkflowDefinitionController.moveWorkflowDefinition WorkflowDefinitionController.java:181
+  tests calling it: 3, in WorkflowDefinitionServiceTest.java (2), WorkflowDefinitionControllerTest.java
+  reached from E19 (1 method on the way, 3 tests not followed)
+    @@ 1283
+                                          long targetProjectCode) {
+    - checkParams(loginUser, projectCode, codes, targetProjectCode, TASK_DEFINITION_MOVE);
+    + checkParams(loginUser, projectCode, codes, targetProjectCode, TASK_DEFINITION_MOVE, true);
+      if (projectCode == targetProjectCode) {
+    @@ 1290
+      List<String> failedWorkflowList = new ArrayList<>();
+    - doBatchOperateWorkflowDefinition(loginUser, targetProjectCode, failedWorkflowList, codes, false);
+    + doBatchOperateWorkflowDefinition(loginUser, projectCode, targetProjectCode, failedWorkflowList, codes, false);
+      checkBatchOperateResult(projectCode, targetProjectCode, failedWorkflowList, false);
+
+CHANGED WorkflowDefinitionServiceImpl.checkParams  checkParams(User loginUser, long projectCode, String workflowDefinitionCodes, long targetProjectCode, String perm, boolean requireSourceWritePermission): void  WorkflowDefinitionServiceImpl.java:1295-1319  (+11 -5)
+  was checkParams(User loginUser, long projectCode, String workflowDefinitionCodes, long targetProjectCode, String perm): void
+  <- WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionServiceImpl.java:1263  [in this PR]
+  <- WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionServiceImpl.java:1284  [in this PR]
+  reached from E17, E19 (4 methods on the way, 7 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+    @@ 1297
+                           String workflowDefinitionCodes,
+    -                      long targetProjectCode, String perm) {
+    +                      long targetProjectCode,
+    +                      String perm,
+    +                      boolean requireSourceWritePermission) {
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, perm);
+    + if (requireSourceWritePermission) {
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+    + } else {
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, perm);
+    + }
+
+    @@ 1314
+          Project targetProject = projectDao.queryByCode(targetProjectCode);
+    -     // check user access for project
+    -     projectService.checkProjectAndAuthThrowException(loginUser, targetProject, perm);
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, targetProject);
+    + } else if (!requireSourceWritePermission) {
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+      }
+
+CHANGED WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition  doBatchOperateWorkflowDefinition(User loginUser, long sourceProjectCode, long targetProjectCode, List<String> failedWorkflowList, String workflowDefinitionCodes, boolean isCopy): void  WorkflowDefinitionServiceImpl.java:1321-1430  (+7 -3)
+  was doBatchOperateWorkflowDefinition(User loginUser, long targetProjectCode, List<String> failedWorkflowList, String workflowDefinitionCodes, boolean isCopy): void
+  <- WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionServiceImpl.java:1265  [in this PR]
+  <- WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionServiceImpl.java:1291  [in this PR]
+  reached from E17, E19 (4 methods on the way, 7 tests not followed)
+    @@ 1321
+      protected void doBatchOperateWorkflowDefinition(User loginUser,
+    +                                                 long sourceProjectCode,
+                                                      long targetProjectCode,
+    @@ 1329
+          List<WorkflowDefinition> workflowDefinitionList = workflowDefinitionDao.queryByCodes(definitionCodes);
+    -     Set<Long> queryCodes =
+    -             workflowDefinitionList.stream().map(WorkflowDefinition::getCode).collect(Collectors.toSet());
+    +     List<WorkflowDefinition> sourceWorkflowDefinitionList = workflowDefinitionList.stream()
+    +             .filter(workflowDefinition -> workflowDefinition.getProjectCode() == sourceProjectCode)
+    +             .collect(Collectors.toList());
+    +     Set<Long> queryCodes = sourceWorkflowDefinitionList.stream().map(WorkflowDefinition::getCode)
+    +             .collect(Collectors.toSet());
+          // definitionCodes - queryCodes
+    @@ 1338
+          diffCode.forEach(code -> failedWorkflowList.add(code + "[null]"));
+    -     for (WorkflowDefinition workflowDefinition : workflowDefinitionList) {
+    +     for (WorkflowDefinition workflowDefinition : sourceWorkflowDefinitionList) {
+              List<WorkflowTaskRelation> workflowTaskRelations =
+
+CHANGED WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion  switchWorkflowDefinitionVersion(User loginUser, long projectCode, long code, int version): void  WorkflowDefinitionServiceImpl.java:1567-1618  (+1 -2)
+  <- WorkflowDefinitionController.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:312
+  tests calling it: 1, in WorkflowDefinitionServiceTest.java
+  reached from E5 (1 method on the way, 1 test not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 1571
+      Project project = projectDao.queryByCode(projectCode);
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_SWITCH_TO_THIS_VERSION);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+
+
+CHANGED WorkflowDefinitionServiceImpl.onlineWorkflowDefinition  onlineWorkflowDefinition(User loginUser, Long projectCode, Long workflowDefinitionCode): void  WorkflowDefinitionServiceImpl.java:1742-1763  (+4 -1)
+  <- WorkflowDefinitionController.updateWorkflowDefinition WorkflowDefinitionController.java:255
+  <- WorkflowDefinitionController.releaseWorkflowDefinition WorkflowDefinitionController.java:358
+  <- PythonGateway.createOrUpdateWorkflow PythonGateway.java:280
+  <- PythonGateway.createOrUpdateSchedule PythonGateway.java:333
+  <- PythonGateway.execWorkflowInstance PythonGateway.java:365
+  <- PythonGateway.getWorkflowInfo PythonGateway.java:531
+  tests calling it: 2, in WorkflowDefinitionServiceTest.java (2)
+  reached from E20, E25, E27, E28, E29 (6 methods on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  no longer calls: checkProjectAndAuthThrowException
+  now raises: throw new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowDefinitionCode) when projectCode != workflowDefinition.getProjectCode()
+    @@ 1744
+      public void onlineWorkflowDefinition(User loginUser, Long projectCode, Long workflowDefinitionCode) {
+    -     projectService.checkProjectAndAuthThrowException(loginUser, projectCode, WORKFLOW_ONLINE_OFFLINE);
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+
+    @@ 1748
+                  .orElseThrow(() -> new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowDefinitionCode));
+    +     if (projectCode != workflowDefinition.getProjectCode()) {
+    +         throw new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowDefinitionCode);
+    +     }
+
+
+CHANGED WorkflowDefinitionServiceImpl.offlineWorkflowDefinition  offlineWorkflowDefinition(User loginUser, Long projectCode, Long workflowDefinitionCode): void  WorkflowDefinitionServiceImpl.java:1765-1785  (+4 -1)
+  <- WorkflowDefinitionController.releaseWorkflowDefinition WorkflowDefinitionController.java:361
+  <- PythonGateway.createOrUpdateWorkflow PythonGateway.java:260
+  <- PythonGateway.createOrUpdateSchedule PythonGateway.java:341
+  tests calling it: 3, in WorkflowDefinitionServiceTest.java (2), WorkflowDefinitionControllerTest.java
+  reached from E20, E27 (3 methods on the way, 3 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  no longer calls: checkProjectAndAuthThrowException
+  now raises: throw new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowDefinitionCode) when projectCode != workflowDefinition.getProjectCode()
+    @@ 1767
+      public void offlineWorkflowDefinition(User loginUser, Long projectCode, Long workflowDefinitionCode) {
+    -     projectService.checkProjectAndAuthThrowException(loginUser, projectCode, WORKFLOW_ONLINE_OFFLINE);
+    +     projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+
+    @@ 1771
+                  .orElseThrow(() -> new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowDefinitionCode));
+    +     if (projectCode != workflowDefinition.getProjectCode()) {
+    +         throw new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowDefinitionCode);
+    +     }
+
+
+CHANGED WorkflowInstanceServiceImpl.updateWorkflowInstance  updateWorkflowInstance(User loginUser, long projectCode, Integer workflowInstanceId, String taskRelationJson, String taskDefinitionJson, String scheduleTime, Boolean syncDefine, String globalParams, String locations, int timeout): WorkflowDefinition  WorkflowInstanceServiceImpl.java:363-463  (+4 -8)
+  <- WorkflowInstanceController.updateWorkflowInstance WorkflowInstanceController.java:188
+  tests calling it: 3, in WorkflowInstanceServiceTest.java (2), WorkflowInstanceControllerTest.java
+  reached from E26 (1 method on the way, 3 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException ProjectService.java:60
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException ProjectServiceImpl.java:202
+  no longer calls: checkProjectAndAuthThrowException
+  no longer raises: throw new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId) when workflowDefinition0 != null && projectCode != workflowDefinition0.getProjectCode()
+  now raises: throw new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId) when workflowInstance.getProjectCode() != projectCode
+    @@ 370
+                                                   String locations, int timeout) {
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, projectCode,
+    -         ApiFuncIdentificationConstant.INSTANCE_UPDATE);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, projectCode);
+      // check workflow instance exists
+    @@ 375
+      // check workflow instance exists in project
+    - WorkflowDefinition workflowDefinition0 =
+    -         workflowDefinitionDao.queryByCode(workflowInstance.getWorkflowDefinitionCode()).orElse(null);
+    - if (workflowDefinition0 != null && projectCode != workflowDefinition0.getProjectCode()) {
+    -     log.error("workflow definition does not exist, projectCode:{}, workflowDefinitionCode:{}.", projectCode,
+    -             workflowInstance.getWorkflowDefinitionCode());
+    + if (workflowInstance.getProjectCode() != projectCode) {
+    +     log.error("workflow instance does not exist, projectCode:{}, workflowInstanceId:{}.", projectCode,
+    +             workflowInstanceId);
+          throw new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId);
+
+CHANGED WorkflowInstanceServiceImpl.deleteWorkflowInstanceById  deleteWorkflowInstanceById(User loginUser, Integer workflowInstanceId): void  WorkflowInstanceServiceImpl.java:508-526  (+1 -3)
+  <- WorkflowInstanceController.deleteWorkflowInstanceById WorkflowInstanceController.java:265
+  <- WorkflowInstanceController.batchDeleteWorkflowInstanceByIds WorkflowInstanceController.java:386
+  tests calling it: 2, in WorkflowInstanceServiceTest.java (2)
+  reached from E3, E21 (2 methods on the way, 2 tests not followed)
+  -> now calls ProjectService.checkHasProjectWritePermissionThrowException #2 ProjectService.java:62
+  -> now calls ProjectServiceImpl.checkHasProjectWritePermissionThrowException #2 ProjectServiceImpl.java:208
+  no longer calls: checkProjectAndAuthThrowException
+    @@ 516
+      Project project = projectDao.queryByCode(workflowDefinition.getProjectCode());
+    - // check user access for project
+    - projectService.checkProjectAndAuthThrowException(loginUser, project,
+    -         ApiFuncIdentificationConstant.INSTANCE_DELETE);
+    + projectService.checkHasProjectWritePermissionThrowException(loginUser, project);
+      // check workflow instance status
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 DELETE /projects/{projectCode}/schedules/{id}: SchedulerController.deleteScheduleById SchedulerController.java:252
+  (@RequestMapping("/projects/{projectCode}/schedules") @DeleteMapping(value = "/{id}"))
+  -> SchedulerServiceImpl.deleteSchedulesById SchedulerController.java:263
+    -> SchedulerServiceImpl.projectPermCheckByWorkflowCode SchedulerServiceImpl.java:363  [CHANGED]
+
+E2 DELETE /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:597
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @DeleteMapping(value = "/{code}"))
+  -> WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:608  [CHANGED]
+
+E3 DELETE /projects/{projectCode}/workflow-instances/{id}: WorkflowInstanceController.deleteWorkflowInstanceById WorkflowInstanceController.java:254
+  (@RequestMapping("/projects/{projectCode}/workflow-instances") @DeleteMapping(value = "/{id}"))
+  -> WorkflowInstanceServiceImpl.deleteWorkflowInstanceById WorkflowInstanceController.java:265  [CHANGED]
+
+E4 GET /projects/{projectCode}/task-definition/{code}/versions/{version}: TaskDefinitionController.switchTaskDefinitionVersion TaskDefinitionController.java:136
+  (@RequestMapping("projects/{projectCode}/task-definition") @GetMapping(value = "/{code}/versions/{version}"))
+  -> TaskDefinitionServiceImpl.switchVersion TaskDefinitionController.java:149  [CHANGED]
+
+E5 GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}: WorkflowDefinitionController.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:299
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @GetMapping(value = "/{code}/versions/{version}"))
+  -> WorkflowDefinitionServiceImpl.switchWorkflowDefinitionVersion WorkflowDefinitionController.java:312  [CHANGED]
+
+E6 POST /projects/{projectCode}/executors/batch-execute: ExecutorController.batchControlWorkflowInstance ExecutorController.java:328
+  (@RequestMapping("projects/{projectCode}/executors") @PostMapping(value = "/batch-execute"))
+  -> ExecutorServiceImpl.controlWorkflowInstance ExecutorController.java:347  [CHANGED]
+
+E7 POST /projects/{projectCode}/executors/execute: ExecutorController.controlWorkflowInstance ExecutorController.java:304
+  (@RequestMapping("projects/{projectCode}/executors") @PostMapping(value = "/execute"))
+  -> ExecutorServiceImpl.controlWorkflowInstance ExecutorController.java:316  [CHANGED]
+
+E8 POST /projects/{projectCode}/executors/execute-task: ExecutorController.executeTask ExecutorController.java:422
+  (@RequestMapping("projects/{projectCode}/executors") @PostMapping(value = "/execute-task"))
+  -> ExecutorServiceImpl.executeTask ExecutorController.java:440  [CHANGED]
+
+E9 POST /projects/{projectCode}/executors/start-workflow-instance: ExecutorController.triggerWorkflowDefinition ExecutorController.java:103
+  (@RequestMapping("projects/{projectCode}/executors") @PostMapping(value = "start-workflow-instance"))
+  -> ExecutorServiceImpl.triggerWorkflowDefinition ExecutorController.java:170  [CHANGED]
+  -> ExecutorServiceImpl.backfillWorkflowDefinition ExecutorController.java:195  [CHANGED]
+
+E10 POST /projects/{projectCode}/schedules: SchedulerController.createSchedule SchedulerController.java:93
+  (@RequestMapping("/projects/{projectCode}/schedules") @PostMapping())
+  -> SchedulerServiceImpl.insertSchedule SchedulerController.java:120  [CHANGED]
+
+E11 POST /projects/{projectCode}/schedules/{id}/offline: SchedulerController.offlineSchedule SchedulerController.java:197
+  (@RequestMapping("/projects/{projectCode}/schedules") @PostMapping("/{id}/offline"))
+  -> SchedulerServiceImpl.offlineScheduler SchedulerController.java:207  [CHANGED]
+    -> SchedulerServiceImpl.checkScheduleBelongsToProject SchedulerServiceImpl.java:493  [NEW]
+
+E12 POST /projects/{projectCode}/schedules/{id}/online: SchedulerController.publishScheduleOnline SchedulerController.java:183
+  (@RequestMapping("/projects/{projectCode}/schedules") @PostMapping("/{id}/online"))
+  -> SchedulerServiceImpl.onlineScheduler SchedulerController.java:193  [CHANGED]
+    -> SchedulerServiceImpl.checkScheduleBelongsToProject SchedulerServiceImpl.java:455  [NEW]
+
+E13 POST /projects/{projectCode}/task-definition/{code}/release: TaskDefinitionController.releaseTaskDefinition TaskDefinitionController.java:231
+  (@RequestMapping("projects/{projectCode}/task-definition") @PostMapping(value = "/{code}/release"))
+  -> TaskDefinitionServiceImpl.releaseTaskDefinition TaskDefinitionController.java:245  [CHANGED]
+
+E14 POST /projects/{projectCode}/task-instances/{id}/force-success: TaskInstanceController.forceTaskSuccess TaskInstanceController.java:142
+  (@RequestMapping("/projects/{projectCode}/task-instances") @PostMapping(value = "/{id}/force-success"))
+  -> TaskInstanceServiceImpl.forceTaskSuccess TaskInstanceController.java:153  [CHANGED]
+
+E15 POST /projects/{projectCode}/task-instances/{id}/savepoint: TaskInstanceController.taskSavePoint TaskInstanceController.java:165
+  (@RequestMapping("/projects/{projectCode}/task-instances") @PostMapping(value = "/{id}/savepoint"))
+  -> TaskInstanceServiceImpl.taskSavePoint TaskInstanceController.java:175  [CHANGED]
+
+E16 POST /projects/{projectCode}/task-instances/{id}/stop: TaskInstanceController.stopTask TaskInstanceController.java:186
+  (@RequestMapping("/projects/{projectCode}/task-instances") @PostMapping(value = "/{id}/stop"))
+  -> TaskInstanceServiceImpl.stopTask TaskInstanceController.java:196  [CHANGED]
+
+E17 POST /projects/{projectCode}/workflow-definition/batch-copy: WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:143
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-copy"))
+  -> WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionController.java:156  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.checkParams WorkflowDefinitionServiceImpl.java:1263  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1265  [CHANGED]
+
+E18 POST /projects/{projectCode}/workflow-definition/batch-delete: WorkflowDefinitionController.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionController.java:620
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-delete"))
+  -> WorkflowDefinitionServiceImpl.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionController.java:631
+    -> WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionServiceImpl.java:819  [CHANGED]
+
+E19 POST /projects/{projectCode}/workflow-definition/batch-move: WorkflowDefinitionController.moveWorkflowDefinition WorkflowDefinitionController.java:169
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-move"))
+  -> WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionController.java:181  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.checkParams WorkflowDefinitionServiceImpl.java:1284  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1291  [CHANGED]
+
+E20 POST /projects/{projectCode}/workflow-definition/{code}/release: WorkflowDefinitionController.releaseWorkflowDefinition WorkflowDefinitionController.java:342
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/{code}/release"))
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition WorkflowDefinitionController.java:358  [CHANGED]
+  -> WorkflowDefinitionServiceImpl.offlineWorkflowDefinition WorkflowDefinitionController.java:361  [CHANGED]
+
+E21 POST /projects/{projectCode}/workflow-instances/batch-delete: WorkflowInstanceController.batchDeleteWorkflowInstanceByIds WorkflowInstanceController.java:367
+  (@RequestMapping("/projects/{projectCode}/workflow-instances") @PostMapping(value = "/batch-delete"))
+  -> WorkflowInstanceServiceImpl.deleteWorkflowInstanceById WorkflowInstanceController.java:386  [CHANGED]
+
+E22 POST /task-group/forceStart: TaskGroupController.forceStart TaskGroupController.java:186
+  (@RequestMapping("/task-group") @PostMapping(value = "/forceStart"))
+  -> TaskGroupServiceImpl.forceStartTask TaskGroupController.java:196
+    -> ExecutorServiceImpl.forceStartTaskInstance TaskGroupServiceImpl.java:250  [CHANGED]
+
+E23 PUT /projects/{projectCode}/schedules/update/{code}: SchedulerController.updateScheduleByWorkflowDefinitionCode SchedulerController.java:317
+  (@RequestMapping("/projects/{projectCode}/schedules") @PutMapping("/update/{code}"))
+  -> SchedulerServiceImpl.updateScheduleByWorkflowDefinitionCode SchedulerController.java:344  [CHANGED]
+
+E24 PUT /projects/{projectCode}/schedules/{id}: SchedulerController.updateSchedule SchedulerController.java:150
+  (@RequestMapping("/projects/{projectCode}/schedules") @PutMapping("/{id}"))
+  -> SchedulerServiceImpl.updateSchedule SchedulerController.java:177  [CHANGED]
+
+E25 PUT /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.updateWorkflowDefinition WorkflowDefinitionController.java:224
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PutMapping(value = "/{code}"))
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition WorkflowDefinitionController.java:255  [CHANGED]
+
+E26 PUT /projects/{projectCode}/workflow-instances/{id}: WorkflowInstanceController.updateWorkflowInstance WorkflowInstanceController.java:163
+  (@RequestMapping("/projects/{projectCode}/workflow-instances") @PutMapping(value = "/{id}"))
+  -> WorkflowInstanceServiceImpl.updateWorkflowInstance WorkflowInstanceController.java:188  [CHANGED]
+
+E27 public API: PythonGateway.createOrUpdateWorkflow PythonGateway.java:229
+  -> WorkflowDefinitionServiceImpl.offlineWorkflowDefinition PythonGateway.java:260  [CHANGED]
+  -> PythonGateway.createOrUpdateSchedule PythonGateway.java:275
+    -> SchedulerServiceImpl.insertSchedule PythonGateway.java:334  [CHANGED]
+    -> SchedulerServiceImpl.updateSchedule PythonGateway.java:342  [CHANGED]
+    -> SchedulerServiceImpl.onlineScheduler PythonGateway.java:349  [CHANGED]
+      -> SchedulerServiceImpl.checkScheduleBelongsToProject SchedulerServiceImpl.java:455  [NEW]
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition PythonGateway.java:280  [CHANGED]
+
+E28 public API: PythonGateway.execWorkflowInstance PythonGateway.java:353
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition PythonGateway.java:365  [CHANGED]
+  -> ExecutorServiceImpl.triggerWorkflowDefinition PythonGateway.java:378  [CHANGED]
+
+E29 public API: PythonGateway.getWorkflowInfo PythonGateway.java:520
+  -> WorkflowDefinitionServiceImpl.onlineWorkflowDefinition PythonGateway.java:531  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ExecutorServiceImpl.java (changed)
+  @@ -25 +25
+  -import org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java (changed)
+  @@ -21 +21
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_ONLINE_OFFLINE;
+  @@ -522 +519
+  +    }
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java (changed)
+  @@ -22 +22
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_SWITCH_TO_THIS_VERSION;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskInstanceServiceImpl.java (changed)
+  @@ -20 +20
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.FORCED_SUCCESS;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java (changed)
+  @@ -25 +25
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_DEFINITION_DELETE;
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_ONLINE_OFFLINE;
+  -import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_SWITCH_TO_THIS_VERSION;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java (changed)
+  @@ -29 +29
+  -import org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant;
+
+TESTS touched: 31
+  ExecutorServiceTest.java: changed testTriggerWorkflowDefinition_userHasNoProjectWritePermission, testTriggerWorkflowDefinition_workflowNotInRequestProject, testBackfillWorkflowDefinition_userHasNoProjectWritePermission, testBackfillWorkflowDefinition_workflowNotInRequestProject; new testControlWorkflowInstance_userHasNoProjectWritePermission, testExecuteTask_userHasNoProjectWritePermission, testForceStartTaskInstance_userHasNoProjectWritePermission
+  ProjectServiceTest.java: changed testCheckHasProjectWritePermissionThrowException
+  SchedulerServiceTest.java: changed testDeleteSchedules; new testReadOnlyUserCannotChangeSchedule, testProjectCodeCannotAuthorizeScheduleFromAnotherProject
+  TaskDefinitionServiceImplTest.java: changed switchVersion, testReleaseTaskDefinition; new testReadOnlyUserCannotChangeTaskDefinition
+  TaskInstanceServiceTest.java: changed testForceTaskSuccess_withNoPermission, testForceTaskSuccess_withTaskInstanceNotFound, testForceTaskSuccess_withWorkflowInstanceNotFound, testForceTaskSuccess_withWorkflowInstanceNotFinished, testForceTaskSuccess_withTaskInstanceNotFinished; new testReadOnlyUserCannotSavepointOrStopTask, testProjectCodeCannotAuthorizeTaskFromAnotherProject
+  WorkflowDefinitionServiceTest.java: changed testBatchCopyWorkflowDefinition, testBatchMoveWorkflowDefinition, deleteWorkflowDefinitionByCodeTest; new testBatchCopyWorkflowDefinitionRequiresTargetProjectWritePermission, testBatchMoveWorkflowDefinitionRejectsDefinitionOutsideSourceProject, testReadOnlyUserCannotSwitchOrReleaseWorkflowDefinition, testProjectCodeCannotAuthorizeWorkflowDefinitionFromAnotherProject
+  WorkflowInstanceServiceTest.java: changed testUpdateWorkflowInstance; new testUpdateWorkflowInstanceWithMismatchedProjectCode, testReadOnlyUserCannotDeleteWorkflowInstance
+
+Files named above:
+  ExecutorController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ExecutorController.java
+  ExecutorServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ExecutorServiceImpl.java
+  ExecutorServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ExecutorServiceTest.java
+  ProjectService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProjectService.java
+  ProjectServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ProjectServiceImpl.java
+  ProjectServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ProjectServiceTest.java
+  PythonGateway.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java
+  SchedulerController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/SchedulerController.java
+  SchedulerControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/SchedulerControllerTest.java
+  SchedulerServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java
+  SchedulerServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/SchedulerServiceTest.java
+  TaskDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java
+  TaskDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java
+  TaskDefinitionServiceImplTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/TaskDefinitionServiceImplTest.java
+  TaskGroupController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskGroupController.java
+  TaskGroupServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskGroupServiceImpl.java
+  TaskInstanceController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskInstanceController.java
+  TaskInstanceServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskInstanceServiceImpl.java
+  TaskInstanceServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/TaskInstanceServiceTest.java
+  WorkflowDefinitionController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java
+  WorkflowDefinitionControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionControllerTest.java
+  WorkflowDefinitionServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java
+  WorkflowDefinitionServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowDefinitionServiceTest.java
+  WorkflowInstanceController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java
+  WorkflowInstanceControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceControllerTest.java
+  WorkflowInstanceExecuteFunctionControllerTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceExecuteFunctionControllerTest.java
+  WorkflowInstanceServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowInstanceServiceImpl.java
+  WorkflowInstanceServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/WorkflowInstanceServiceTest.java

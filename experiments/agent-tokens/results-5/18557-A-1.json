@@ -1,0 +1,39 @@
+{
+ "pr": "18557",
+ "arm": "A",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.0380405,
+ "wall_s": 15,
+ "input": 8,
+ "cache_write": 8926,
+ "cache_read": 12595,
+ "output": 1445,
+ "prompt_chars": 759,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22974,
+ "answer": "No remaining code calls anything this PR removes, so I found no at-risk calls.\n\n**1. Endpoints.** The only endpoint that touched the changed code is the one the PR deletes. It was `WorkflowInstanceController.queryDynamicSubWorkflowInstances`, mapped as `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`. The class-level `@RequestMapping` supplies the `/projects/{projectCode}/workflow-instances` prefix. That endpoint now returns 404. The other changes are removals with no live callers:\n- `WorkflowInstanceService.queryDynamicSubWorkflowInstances` and its implementation\n- `DynamicSubWorkflowDto`\n- `RelationSubWorkflowMapper.queryAllSubWorkflowInstance` and its XML statement\n- `CommandKeyConstants.CMD_DYNAMIC_START_PARAMS`\n- the unused `relationSubWorkflowMapper` field in `WorkflowInstanceServiceImpl`\n\nNo other method in `WorkflowInstanceServiceImpl` or the controller changed, so no other endpoint reaches changed code. The two docs files are documentation only.\n\n**2. At risk.** I grepped the whole repo for these names:\n- `queryAllSubWorkflowInstance`\n- `CMD_DYNAMIC_START_PARAMS`\n- `DynamicSubWorkflowDto`\n- `queryDynamicSubWorkflowInstances`\n- `query-dynamic-sub`\n- `dynamicParams`\n- `relationSubWorkflowMapper`\n\nThe grep found no references outside the removed code. That covers other Java modules, tests, the UI, and the API docs and JSON. The only breakage is for external clients that called the removed endpoint, which the PR records in `incompatible.md`. The other retained `RelationSubWorkflowMapper` method, `queryParentWorkflowInstance`, is unchanged.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff d661eeae7a2322579f7c010355e117490f7aa146 HEAD --stat; git diff d661eeae7a2322579f7c010355e117490f7aa146 HEAD | head -700"
+   },
+   "result_chars": 16838,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAllSubWorkflowInstance|CMD_DYNAMIC_START_PARAMS|DynamicSubWorkflowDto|queryDynamicSubWorkflowInstances|query-dynamic-sub|dynamicParams|relationSubWorkflowMapper\" --include=* . -I 2>/dev/null | grep -v \"/target/\\|node_modules\" | head -30; grep -n \"RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java | head -3"
+   },
+   "result_chars": 130,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

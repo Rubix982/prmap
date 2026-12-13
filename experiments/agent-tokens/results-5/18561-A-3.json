@@ -1,0 +1,144 @@
+{
+ "pr": "18561",
+ "arm": "A",
+ "rep": "3",
+ "turns": 16,
+ "cost": 0.2350858,
+ "wall_s": 67,
+ "input": 32,
+ "cache_write": 42565,
+ "cache_read": 348893,
+ "output": 9372,
+ "prompt_chars": 766,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 400862,
+ "answer": "The PR replaces the per-function permission checks with `projectService.checkHasProjectWritePermissionThrowException`. It also adds project-ownership checks on schedules, workflow definitions, task instances and workflow instances. Source workflow definitions in batch copy and move are now filtered by project too. I traced callers by grep only; nothing was run.\n\n**Changed methods**\n- **`ExecutorServiceImpl`:** `triggerWorkflowDefinition`, `backfillWorkflowDefinition`, `controlWorkflowInstance`, `executeTask`, `forceStartTaskInstance`.\n- **`SchedulerServiceImpl`:** `insertSchedule`, `projectPermCheckByWorkflowCode`, `updateSchedule`, `updateScheduleByWorkflowDefinitionCode`, `onlineScheduler`, `offlineScheduler`, and the new `checkScheduleBelongsToProject`.\n- **`TaskDefinitionServiceImpl`:** `switchVersion`, `releaseTaskDefinition`.\n- **`TaskInstanceServiceImpl`:** `forceTaskSuccess`, `taskSavePoint`, `stopTask`.\n- **`WorkflowDefinitionServiceImpl`:** `deleteWorkflowDefinitionByCode`, `batchCopyWorkflowDefinition`, `batchMoveWorkflowDefinition`, `checkParams`, `doBatchOperateWorkflowDefinition`, `switchWorkflowDefinitionVersion`, `onlineWorkflowDefinition`, `offlineWorkflowDefinition`.\n- **`WorkflowInstanceServiceImpl`:** `updateWorkflowInstance`, `deleteWorkflowInstanceById`.\n\n**Reach**\n- **Direct endpoints:** each controller method that calls one of these maps to one endpoint below.\n- **`DELETE /projects/{projectCode}/schedules/{id}`:** reaches `SchedulerServiceImpl.deleteSchedulesById`, which calls the changed `projectPermCheckByWorkflowCode` at line 363.\n- **`POST /projects/{projectCode}/workflow-definition/batch-delete`:** reaches `WorkflowDefinitionServiceImpl.batchDeleteWorkflowDefinitionByCodes`, which calls the changed `deleteWorkflowDefinitionByCode` at line 819.\n- **`POST /task-group/forceStart`:** reaches `TaskGroupServiceImpl.forceStartTask`, which calls `forceStartTaskInstance` at line 250.\n- **Shared mappings:** `POST /projects/{projectCode}/executors/start-workflow-instance` covers both trigger and backfill. `PUT /projects/{projectCode}/workflow-definition/{code}` reaches `onlineWorkflowDefinition` when `releaseState=ONLINE`.\n- **Not HTTP:** `PythonGateway` also calls these services, but it is not an HTTP endpoint.\n\n**At risk**\n- Every caller now needs write permission on the project. Read-only project users and users with only a function-level permission are rejected where they used to pass.\n- Some paths now also fail when the schedule, workflow, task instance or workflow instance belongs to a different project than the one in the URL.\n- Batch loops in `ExecutorController` and `WorkflowInstanceController` catch the new exceptions. They report per-item failures instead of failing the whole request.\n- `forceStartTaskInstance` previously did no project check. It now dereferences the workflow instance and checks write permission.\n- `PythonGateway` is the other non-HTTP caller. Its calls now require write permission, and some now need the workflow or schedule to sit in the given project.\n\nENDPOINTS\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /task-group/forceStart\nPOST /projects/{projectCode}/schedules\nPUT /projects/{projectCode}/schedules/{id}\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/schedules/{id}/offline\nDELETE /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/schedules/update/{code}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPUT /projects/{projectCode}/workflow-definition/{code}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPUT /projects/{projectCode}/workflow-instances/{id}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nPOST /projects/{projectCode}/workflow-instances/batch-delete\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:260\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:282\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:334\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:341\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:342\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:349\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:378\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskGroupServiceImpl.java:250\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:819\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/SchedulerServiceImpl.java:363\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:386\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ExecutorController.java:347",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 7eed4bf825eff4a9066974253da20ce3c153c987 HEAD --stat; git diff 7eed4bf825eff4a9066974253da20ce3c153c987 HEAD -- . ':!*Test.java' | head -600"
+   },
+   "result_chars": 2254,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff 7eed4bf825eff4a9066974253da20ce3c153c987 HEAD -- '*/main/*' | grep -v '^index'"
+   },
+   "result_chars": 2258,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /tmp; F=/Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run5-ds-18561/d35620f5-589c-49e9-bf68-370af9397c81/tool-results/b9vi1cwh8.txt; sed -n 30,700p $F"
+   },
+   "result_chars": 58,
+   "error": true
+  },
+  {
+   "name": "Read",
+   "input": {
+    "file_path": "/Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run5-ds-18561/d35620f5-589c-49e9-bf68-370af9397c81/tool-results/b9vi1cwh8.txt",
+    "offset": 25
+   },
+   "result_chars": 30159,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -n \"checkHasProjectWritePermissionThrowException\" -r . | head -30; sed -n 105,130p service/impl/SchedulerServiceImpl.java; sed -n 185,260p service/impl/SchedulerServiceImpl.java; sed -n 410,430p service/impl/SchedulerServiceImpl.java; sed -n 215,260p service/impl/ExecutorServiceImpl.java;sed -n 270,285p service/impl/ExecutorServiceImpl.java; sed -n 215,262p service/impl/TaskInstanceServiceImpl.java"
+   },
+   "result_chars": 15623,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18561; grep -rnE \"\\.(triggerWorkflowDefinition|backfillWorkflowDefinition|controlWorkflowInstance|executeTask|forceStartTaskInstance|insertSchedule|projectPermCheckByWorkflowCode|updateSchedule|updateScheduleByWorkflowDefinitionCode|onlineScheduler|offlineScheduler|switchVersion|releaseTaskDefinition|forceTaskSuccess|taskSavePoint|stopTask|deleteWorkflowDefinitionByCode|batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|doBatchOperateWorkflowDefinition|switchWorkflowDefinitionVersion|onlineWorkflowDefinition|offlineWorkflowDefinition|updateWorkflowInstance|deleteWorkflowInstanceById)\\(\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 8760,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18561; grep -rnE \"projectPermCheckByWorkflowCode|doBatchOperateWorkflowDefinition|checkParams\\(\" --include=*.java dolphinscheduler-api/src/main | grep -v \"^.*Test\""
+   },
+   "result_chars": 2648,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18561/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 340,370p service/impl/SchedulerServiceImpl.java; sed -n 795,825p service/impl/WorkflowDefinitionServiceImpl.java; sed -n 235,255p controller/WorkflowDefinitionController.java;sed -n 335,365p controller/WorkflowDefinitionController.java; sed -n 370,392p controller/WorkflowInstanceController.java; sed -n 335,350p controller/ExecutorController.java; sed -n 240,252p service/impl/TaskGroupServiceImpl.java\ngrep -rn \"deleteById\\|deleteSchedule\\|schedulerService\\.\\|workflowDefinitionService\\.\\|executorService\\.\\|execService\\.\" service controller python --include=*.java | grep -v \"Controller.java\" | grep -v \"^service/impl/\\(Scheduler\\|Executor\\)ServiceImpl\"|head -40"
+   },
+   "result_chars": 15301,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18561/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; for f in WorkflowDefinition Scheduler TaskDefinition TaskInstance WorkflowInstance Executor TaskGroup; do echo == $f; grep -nE \"RequestMapping\\(|(Post|Get|Put|Delete)Mapping|^    public .*\\(|(service|Service)\\.[a-zA-Z]+\\(\" controller/${f}Controller.java | grep -vE \"^\\S+\\s+(@Parameter)\" ; done | grep -vE \"Get|Delete\" | head -0; grep -n \"RequestMapping(\" controller/{WorkflowDefinition,Scheduler,TaskDefinition,TaskInstance,WorkflowInstance,Executor,TaskGroup}Controller.java"
+   },
+   "result_chars": 58,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller; grep -n \"^@RequestMapping\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java\nawk '/Mapping\\(/ && !/^@/ {m=$0} /(Service|service)\\.(batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|onlineWorkflowDefinition|offlineWorkflowDefinition|switchWorkflowDefinitionVersion|deleteWorkflowDefinitionByCode|batchDeleteWorkflowDefinitionByCodes|insertSchedule|updateSchedule|onlineScheduler|offlineScheduler|updateScheduleByWorkflowDefinitionCode|deleteSchedulesById|switchVersion|releaseTaskDefinition|forceTaskSuccess|taskSavePoint|stopTask|updateWorkflowInstance|deleteWorkflowInstanceById|forceStartTask|triggerWorkflowDefinition|backfillWorkflowDefinition|controlWorkflowInstance|executeTask)\\(/ {print FILENAME\": \"m\" => \"$0}' *.java"
+   },
+   "result_chars": 110,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller; grep -n \"^@RequestMapping\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java\ngrep -nE \"Mapping\\(|(Service|service)\\.(batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|onlineWorkflowDefinition|offlineWorkflowDefinition|switchWorkflowDefinitionVersion|deleteWorkflowDefinitionByCode|batchDeleteWorkflowDefinitionByCodes|insertSchedule|updateSchedule|onlineScheduler|offlineScheduler|updateScheduleByWorkflowDefinitionCode|deleteSchedulesById|switchVersion|releaseTaskDefinition|forceTaskSuccess|taskSavePoint|stopTask|updateWorkflowInstance|deleteWorkflowInstanceById|forceStartTask|triggerWorkflowDefinition|backfillWorkflowDefinition|controlWorkflowInstance|executeTask)\\(\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java | grep -B1 -E \"ervice\\.|execService\""
+   },
+   "result_chars": 1115,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "pwd; grep -n \"^@RequestMapping\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java\ngrep -nE \"Mapping\\(|(Service|service)\\.(batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|onlineWorkflowDefinition|offlineWorkflowDefinition|switchWorkflowDefinitionVersion|deleteWorkflowDefinitionByCode|batchDeleteWorkflowDefinitionByCodes|insertSchedule|updateSchedule|onlineScheduler|offlineScheduler|updateScheduleByWorkflowDefinitionCode|deleteSchedulesById|switchVersion|releaseTaskDefinition|forceTaskSuccess|taskSavePoint|stopTask|updateWorkflowInstance|deleteWorkflowInstanceById|forceStartTask|triggerWorkflowDefinition|backfillWorkflowDefinition|controlWorkflowInstance|executeTask)\\(\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java | grep -B1 -E \"ervice\\.|execService\""
+   },
+   "result_chars": 1128,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd controller; grep -n \"^@RequestMapping\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java\ngrep -nE \"Mapping\\(|(Service|service)\\.(batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|onlineWorkflowDefinition|offlineWorkflowDefinition|switchWorkflowDefinitionVersion|deleteWorkflowDefinitionByCode|batchDeleteWorkflowDefinitionByCodes|insertSchedule|updateSchedule|onlineScheduler|offlineScheduler|updateScheduleByWorkflowDefinitionCode|deleteSchedulesById|switchVersion|releaseTaskDefinition|forceTaskSuccess|taskSavePoint|stopTask|updateWorkflowInstance|deleteWorkflowInstanceById|forceStartTask|triggerWorkflowDefinition|backfillWorkflowDefinition|controlWorkflowInstance|executeTask)\\(\" WorkflowDefinitionController.java SchedulerController.java TaskDefinitionController.java TaskInstanceController.java WorkflowInstanceController.java ExecutorController.java TaskGroupController.java | grep -B1 -E \"ervice\\.|execService\""
+   },
+   "result_chars": 6061,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd service/impl; sed -n 195,235p ProjectServiceImpl.java; sed -n 1700,1716p WorkflowDefinitionServiceImpl.java; sed -n 810,820p WorkflowDefinitionServiceImpl.java"
+   },
+   "result_chars": 254,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd ../service/impl; sed -n 195,235p ProjectServiceImpl.java; sed -n 1700,1716p WorkflowDefinitionServiceImpl.java; sed -n 775,795p WorkflowDefinitionServiceImpl.java"
+   },
+   "result_chars": 3422,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

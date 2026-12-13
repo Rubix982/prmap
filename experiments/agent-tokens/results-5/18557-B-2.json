@@ -1,0 +1,31 @@
+{
+ "pr": "18557",
+ "arm": "B",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.022053800000000002,
+ "wall_s": 9,
+ "input": 6,
+ "cache_write": 5556,
+ "cache_read": 7818,
+ "output": 737,
+ "prompt_chars": 11611,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 14117,
+ "answer": "I searched the head checkout for `CMD_DYNAMIC_START_PARAMS`, `queryAllSubWorkflowInstance`, `DynamicSubWorkflow`, `query-dynamic-sub-workflows`, `queryDynamicSubWorkflow` and `dynamicParams`. This covered all file types, including XML, SQL, docs and the UI. It found no matches. Nothing left in the repository references the removed code.\n\n1. **Endpoints:** The only endpoint that reached the changed code was `GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows`, and the PR deletes it. The other changes are an unused constant (`CMD_DYNAMIC_START_PARAMS`), a DTO, imports and an unused autowired mapper field. No remaining controller route reaches them.\n2. **At risk:** No remaining call breaks. External API clients that call the removed endpoint will now get a 404, but that is outside the repository, so I can't give a file:line for it.\n\nENDPOINTS\nGET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows (removed by this PR)\n\nAT RISK\n(none)",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"CMD_DYNAMIC_START_PARAMS|queryAllSubWorkflowInstance|DynamicSubWorkflow|query-dynamic-sub-workflows|queryDynamicSubWorkflow|dynamicParams\" . --include=* -I --exclude-dir=.git --exclude-dir=node_modules | head -30"
+   },
+   "result_chars": 31,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

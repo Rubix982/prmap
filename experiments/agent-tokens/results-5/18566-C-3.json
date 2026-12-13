@@ -1,0 +1,47 @@
+{
+ "pr": "18566",
+ "arm": "C",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.0790786,
+ "wall_s": 40,
+ "input": 10,
+ "cache_write": 16157,
+ "cache_read": 41661,
+ "output": 3450,
+ "prompt_chars": 1193,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 61278,
+ "answer": "The PR adds a datasource permission check to the task-definition and workflow-definition paths below. I loaded the PR map and grepped the non-test code for other callers of the changed service methods. The grep found none beyond the ones listed.\n\n**Question 1 \u2013 endpoints that reach changed code**\n\n- **Task definitions:**\n  - `GET /projects/{projectCode}/task-definition/{code}/versions/{version}` reaches `switchVersion`.\n  - `POST /projects/{projectCode}/task-definition/{code}/release` reaches `releaseTaskDefinition`.\n  - `PUT /projects/{projectCode}/task-definition/{code}/with-upstream` reaches `updateTaskWithUpstream`, then `updateTask`.\n- **Workflow definitions:**\n  - `GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}` reaches `switchWorkflowDefinitionVersion`.\n  - `POST /projects/{projectCode}/workflow-definition` reaches `createDagDefine`.\n  - `POST /projects/{projectCode}/workflow-definition/batch-copy` and `batch-move` both reach `createDagDefine` and `updateDagDefine` through `doBatchOperateWorkflowDefinition`.\n  - `PUT /projects/{projectCode}/workflow-definition/{code}` reaches `updateDagDefine`. When it also puts the workflow online, it reaches `onlineWorkflowDefinition` and `checkWorkflowDefinitionIsValidated`.\n  - `POST /projects/{projectCode}/workflow-definition/{code}/release` reaches `onlineWorkflowDefinition`.\n- **Workflow instances:** `PUT /projects/{projectCode}/workflow-instances/{id}` reaches `updateWorkflowInstance`.\n\n**Question 2 \u2013 calls outside the changed code that may behave differently**\n\n- **Python gateway:** these calls can now throw `RESOURCE_NOT_EXIST_OR_NO_PERMISSION` when the user lacks access to a referenced datasource.\n  - Lines 261 and 266 are `updateWorkflowDefinition` and `createWorkflowDefinition`.\n  - Lines 280, 333, 348, 365 and 531 are `onlineWorkflowDefinition`.\n- **Controller callers:** each controller call to a changed service method has the same new exception, and the batch copy/move routes now run the check as well. Existing behaviour changes for non-admin users whose tasks reference datasources they cannot access.\n  - `WorkflowDefinitionController.java` lines 128, 156, 181, 249, 255, 312 and 358.\n  - `WorkflowInstanceController.java` line 188.\n  - `TaskDefinitionController.java` lines 93, 149 and 245.\n- **Internal callers:**\n  - `WorkflowDefinitionServiceImpl.java` lines 268 and 658 call `createDagDefine` and `updateDagDefine`.\n  - Lines 1418 and 1427, in `doBatchOperateWorkflowDefinition`, call them too.\n  - Line 1766 is the call to `checkWorkflowDefinitionIsValidated`, whose signature changed and whose caller was updated to match.\n  - `TaskDefinitionServiceImpl.java` line 343 calls `updateTask`, which now throws earlier on a null or invalid task JSON.\n- **Reordering in `switchWorkflowDefinitionVersion`:** `processService.switchVersion` (line 1613) now runs after the permission check, so nothing is switched when the check fails.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:128\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:156\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:181\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:249\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:312\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:93\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:149\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:245\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1418\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1427\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1613\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java:343",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "29a04ecef280b0177b3fabeabb2f0e16679d5422..HEAD"
+   },
+   "result_chars": 28253,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"\\.(createWorkflowDefinition|updateWorkflowDefinition|onlineWorkflowDefinition|switchWorkflowDefinitionVersion|updateTaskWithUpstream|releaseTaskDefinition|switchVersion|updateWorkflowInstance|batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|createDagDefine|updateDagDefine)\\(\" --include=*.java dolphinscheduler-*/src/main | grep -v \"^dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl\""
+   },
+   "result_chars": 44,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"\\.(createWorkflowDefinition|updateWorkflowDefinition|onlineWorkflowDefinition|switchWorkflowDefinitionVersion|updateTaskWithUpstream|releaseTaskDefinition|switchVersion|updateWorkflowInstance|batchCopyWorkflowDefinition|batchMoveWorkflowDefinition|createDagDefine|updateDagDefine)\\(\" --include=\"*.java\" . | grep -v /test/"
+   },
+   "result_chars": 4054,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

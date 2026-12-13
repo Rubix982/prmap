@@ -1,0 +1,55 @@
+{
+ "pr": "18564",
+ "arm": "A",
+ "rep": "2",
+ "turns": 5,
+ "cost": 0.0444007,
+ "wall_s": 19,
+ "input": 10,
+ "cache_write": 9756,
+ "cache_read": 19607,
+ "output": 1803,
+ "prompt_chars": 760,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 31176,
+ "answer": "Two endpoints reach the changed code. I found one caller outside the PR that could behave differently: the UI authorization dialog.\n\nBoth endpoints are in `DataSourceController`, which is mapped at `@RequestMapping(\"datasources\")`:\n- `GET /datasources/unauth-datasource` calls `unAuthDatasource`. That method now throws `USER_NO_OPERATION_PERM` for non-admins and always uses `queryDatasourceExceptUserId`. That mapper query now selects only `id` and `name`. It also calls `queryAuthedDatasource`, which is likewise narrowed to `id` and `name`. The result is mapped to `DataSourceSimpleInfoVO`, which has only `id` and `name`.\n- `GET /datasources/authed-datasource` calls `authedDatasource`. It has the same admin check, the narrowed `queryAuthedDatasource` query, and the same VO mapping.\n\nNo other production code calls `queryAuthedDatasource`, `queryDatasourceExceptUserId`, `unAuthDatasource` or `authedDatasource`. The only callers are the controller, `DataSourceServiceImpl` (changed code) and `DataSourceDaoImpl`, which just delegates to the mapper. The changed mapper queries therefore don't affect any other endpoint.\n\nAt risk outside the changed code:\n- **UI authorization dialog:** `dolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125-126` calls `authedDatasource` and `unAuthDatasource`, which hit the two endpoints above. Lines 129-137 read only `id` and `name`, so the slimmer response shape is compatible. The behaviour change is for non-admins. The `unauth-datasource` endpoint used to return the non-admin's own datasources, and `authed-datasource` had no check. Both now return a permission error, so a non-admin opening this dialog would see a failure. The dialog sits under user management, which is normally admin-only, so I'd expect this to be minor.\n- **UI service wrappers:** `dolphinscheduler-ui/src/service/modules/data-source/index.ts:48-50` and `:83-85` are the thin wrappers that issue these requests. They are affected only through the same response and permission changes.\n- **External API clients:** any caller of these two endpoints outside the UI would no longer get the fields `note`, `type`, `userId`, `connectionParams`, `createTime` and `updateTime`.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:126\ndolphinscheduler-ui/src/service/modules/data-source/index.ts:48\ndolphinscheduler-ui/src/service/modules/data-source/index.ts:83",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff a247ec5f940afee5fb4eb73004872231d67bc794 HEAD --stat; git diff a247ec5f940afee5fb4eb73004872231d67bc794 HEAD -- . ':!*test*' | head -600"
+   },
+   "result_chars": 12178,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|unAuthDatasource|authedDatasource\\(|isNotAdmin\\(\" --include=*.java --include=*.xml --include=*.ts . | grep -v \"/test/\" | grep -v \"isNotAdmin\" ; grep -rn \"unauth-datasource\\|authed-datasource\" --include=*.java --include=*.ts . | grep -v /test/ | head"
+   },
+   "result_chars": 4884,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"RequestMapping\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java | head -3"
+   },
+   "result_chars": 99,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 110,175p dolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts; grep -rn \"queryDatasourceExceptUserId\\|queryAuthedDatasource\" --include=*.java . | grep /test/"
+   },
+   "result_chars": 2769,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

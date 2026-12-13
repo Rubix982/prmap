@@ -1,0 +1,31 @@
+{
+ "pr": "18566",
+ "arm": "B",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.065604,
+ "wall_s": 19,
+ "input": 6,
+ "cache_write": 16119,
+ "cache_read": 16145,
+ "output": 2368,
+ "prompt_chars": 29347,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 34638,
+ "answer": "Two endpoints in prmap's list are weaker than the rest. I checked callers by grep and by reading the call sites. I did not run the code or the tests.\n\n- **Update workflow definition:** `PUT /projects/{projectCode}/workflow-definition/{code}` reaches `updateDagDefine` through `updateWorkflowDefinition` (`WorkflowDefinitionController.java:249`). It also calls `onlineWorkflowDefinition` at line 255, which I took to be conditional on the release-state parameter.\n- **Task definition with upstream:** `PUT /projects/{projectCode}/task-definition/{code}/with-upstream` reaches the changed `updateTask`. That method is private and only `updateTaskWithUpstream` calls it (`TaskDefinitionServiceImpl.java:343`).\n\nThe callers in AT RISK are outside the changed code. The new check can throw `ServiceException(RESOURCE_NOT_EXIST_OR_NO_PERMISSION)` for a non-admin user. The user would have to reference a datasource they aren't authorized for.\n- **Batch copy and move:** `doBatchOperateWorkflowDefinition` now fails when it creates or updates a workflow whose tasks use an unauthorized datasource.\n- **Python gateway:** `PythonGateway` calls `createWorkflowDefinition`, `updateWorkflowDefinition` and `onlineWorkflowDefinition` at the lines below. All of them can now throw this exception.\n- **Online release:** `onlineWorkflowDefinition` now also checks datasource permission when it validates the workflow.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:268\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:658\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1418\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1427\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java:343\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -rn \"updateTask(\\|updateTaskWithUpstream(\\|\\.updateWorkflowDefinition(\\|\\.createWorkflowDefinition(\\|onlineWorkflowDefinition(\\|switchVersion(\\|releaseTaskDefinition(\\|updateWorkflowInstance(\\|createDagDefine(\\|updateDagDefine(\" --include=*.java . | grep -v \"^./service/impl/.*public\"; grep -n \"updateTask\\b\" -B8 controller/TaskDefinitionController.java | grep -n \"Mapping\\|updateTask\""
+   },
+   "result_chars": 5244,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

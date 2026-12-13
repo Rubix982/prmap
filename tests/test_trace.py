@@ -138,6 +138,26 @@ def test_a_change_deep_in_a_service_is_traced_to_its_route(tmp_path):
     assert r["tests"] == 1 and r["methods"] == 2 and not r["deeper"]
 
 
+def test_a_route_whose_handler_calls_another_routes_handler_is_traced_too(tmp_path):
+    # DolphinScheduler #18561: batch-start-workflow-instance calls start-workflow-instance's own handler, and the
+    # walk had stopped at the first route it met.
+    ctrl = """
+        @RestController
+        @RequestMapping("/runs")
+        public class RunController {
+          private Runner runner;
+          @PostMapping("/start") public String start(String code) { return runner.go(code); }
+          @PostMapping("/batch-start") public String batchStart(String codes) { return start(codes); }
+          public static void main(String[] args) { new RunController().start("x"); }
+        }
+    """
+    runner = "public class Runner { public String go(String c) { return c; } }"
+    root = make_repo(tmp_path / "r", {"src/RunController.java": ctrl, "src/Runner.java": runner},
+                     {"src/RunController.java": ctrl, "src/Runner.java": runner.replace("return c;", "return c.trim();")})
+    r = box(run(root), "Runner.go")["reach"]
+    assert sorted(e["label"] for e in r["ends"]) == ["POST /runs/batch-start", "POST /runs/start", "main"]
+
+
 def defn(name: str, marks=(), path="src/A.java") -> Def:
     return Def(path, "java", "jvm", name, "A", f"A.{name}", "method", 1, 2, "", f"{name}()", marks=list(marks))
 

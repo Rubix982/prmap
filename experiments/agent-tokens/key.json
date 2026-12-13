@@ -1,5 +1,5 @@
 {
- "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one. Fourth run: prmap's 14 endpoints, each checked against its annotation and every chain step against the code, plus the two routes the removal PRs take away (18584: GET /cluster/query-by-code; 18569: PUT .../task-definition/{code}/with-upstream), read from the controllers at the base commit. Every answer named exactly these.",
+ "_how": "For each PR, the endpoints that reach code the PR changes: every endpoint prmap or any answer named, each checked by reading the code at the PR's head (2026-12-12). 18845: prmap's nine, plus GET /lineages/list, which reaches SQL the PR changes in WorkflowTaskLineageMapper.xml (queryByProjectCode), a file prmap does not read. One answer also named GET /lineages/{workFlowCode}: its service method uses none of the changed queries or methods, so it is counted wrong. An endpoint that neither prmap nor any answer named is not in the key. In the second run one answer also named GET /lineages/query-dependent-tasks: its query (queryWorkFlowLineageByDept) and its service method are unchanged; the answer argued that a column's meaning changed, which is a data change rather than changed code, so it is counted wrong too. Third run (fresh PRs): prmap's 13 endpoints, all named by every answer, plus POST /signOut on 18653. signOut itself does not call the changed isSessionExpire, but LoginHandlerInterceptor.preHandle does, and Spring runs it before every request outside its excluded paths, so a signOut request reaches the change; so does nearly every other endpoint, which no answer listed one by one. Fourth run: prmap's 14 endpoints, each checked against its annotation and every chain step against the code, plus the two routes the removal PRs take away (18584: GET /cluster/query-by-code; 18569: PUT .../task-definition/{code}/with-upstream), read from the controllers at the base commit. Every answer named exactly these. Fifth run (2026-12-13, with arm C, prmap as MCP tools): prmap's endpoints, each chain of sure links, plus the route #18557 removes, and three kinds the answers added, each checked at the PR's head. 18561: POST .../executors/batch-start-workflow-instance, whose handler calls the controller's own start-workflow-instance handler (ExecutorController.java:275), which calls the changed ExecutorServiceImpl.triggerWorkflowDefinition; prmap's trace stopped at the first route and missed it. 18560: the rule, fixed before the answers were read, is that an endpoint counts if a request to it runs code the PR changed, changed SQL and changed serialisation annotations included. The PR adds @JsonIgnore to User.userPassword, so the eight endpoints whose responses carry User objects (users/create, update, register, activate, get-user-info, list, list-paging, and projects/authed-user, each read from its controller and service) count; the narrowed SQL (queryEnabledUsers) is reached only from users/list-all, prmap's one endpoint. 18564: one answer named the two routes without the controller's class path (GET /authed-datasource for GET /datasources/authed-datasource); the grader counts exact paths, so they count as wrong.",
  "18845": [
   "DELETE /projects/{projectCode}/workflow-definition/{code}",
   "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
@@ -79,5 +79,64 @@
  ],
  "18569": [
   "PUT /projects/{projectCode}/task-definition/{code}/with-upstream"
+ ],
+ "18566": [
+  "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
+  "GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}",
+  "POST /projects/{projectCode}/task-definition/{code}/release",
+  "POST /projects/{projectCode}/workflow-definition",
+  "POST /projects/{projectCode}/workflow-definition/batch-copy",
+  "POST /projects/{projectCode}/workflow-definition/batch-move",
+  "POST /projects/{projectCode}/workflow-definition/{code}/release",
+  "PUT /projects/{projectCode}/task-definition/{code}/with-upstream",
+  "PUT /projects/{projectCode}/workflow-definition/{code}",
+  "PUT /projects/{projectCode}/workflow-instances/{id}"
+ ],
+ "18564": [
+  "GET /datasources/authed-datasource",
+  "GET /datasources/unauth-datasource"
+ ],
+ "18561": [
+  "DELETE /projects/{projectCode}/schedules/{id}",
+  "DELETE /projects/{projectCode}/workflow-definition/{code}",
+  "DELETE /projects/{projectCode}/workflow-instances/{id}",
+  "GET /projects/{projectCode}/task-definition/{code}/versions/{version}",
+  "GET /projects/{projectCode}/workflow-definition/{code}/versions/{version}",
+  "POST /projects/{projectCode}/executors/batch-execute",
+  "POST /projects/{projectCode}/executors/batch-start-workflow-instance",
+  "POST /projects/{projectCode}/executors/execute",
+  "POST /projects/{projectCode}/executors/execute-task",
+  "POST /projects/{projectCode}/executors/start-workflow-instance",
+  "POST /projects/{projectCode}/schedules",
+  "POST /projects/{projectCode}/schedules/{id}/offline",
+  "POST /projects/{projectCode}/schedules/{id}/online",
+  "POST /projects/{projectCode}/task-definition/{code}/release",
+  "POST /projects/{projectCode}/task-instances/{id}/force-success",
+  "POST /projects/{projectCode}/task-instances/{id}/savepoint",
+  "POST /projects/{projectCode}/task-instances/{id}/stop",
+  "POST /projects/{projectCode}/workflow-definition/batch-copy",
+  "POST /projects/{projectCode}/workflow-definition/batch-delete",
+  "POST /projects/{projectCode}/workflow-definition/batch-move",
+  "POST /projects/{projectCode}/workflow-definition/{code}/release",
+  "POST /projects/{projectCode}/workflow-instances/batch-delete",
+  "POST /task-group/forceStart",
+  "PUT /projects/{projectCode}/schedules/update/{code}",
+  "PUT /projects/{projectCode}/schedules/{id}",
+  "PUT /projects/{projectCode}/workflow-definition/{code}",
+  "PUT /projects/{projectCode}/workflow-instances/{id}"
+ ],
+ "18560": [
+  "GET /projects/authed-user",
+  "GET /users/get-user-info",
+  "GET /users/list",
+  "GET /users/list-all",
+  "GET /users/list-paging",
+  "POST /users/activate",
+  "POST /users/create",
+  "POST /users/register",
+  "POST /users/update"
+ ],
+ "18557": [
+  "GET /projects/{projectCode}/workflow-instances/query-dynamic-sub-workflows"
  ]
 }

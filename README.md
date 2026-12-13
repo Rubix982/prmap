@@ -292,8 +292,11 @@ in shaping it, the current text saved 54% of the tokens, 53% of the money and
 got there in steps, each measured: a first version saved 12%; writing each
 entry point once took it to 33% on fresh PRs; adding the diff, interceptors,
 route annotations and a line on what prmap read, which the agents' logs showed
-they were still looking up, took it to 54%. The setup, every answer and what
-the tests do not show are in
+they were still looking up, took it to 54%. A fifth round, which also gave
+prmap as MCP tools (below), found the cost of leaning on the map: where it
+missed an endpoint, agents given it missed that endpoint more often than
+agents without it. The setup, every answer and what the tests do not show are
+in
 [experiments/agent-tokens](experiments/agent-tokens/README.md).
 
 ## In a review with Claude or Codex
@@ -335,10 +338,17 @@ that change, for any method in the repository, not only the changed ones.
 | `check_claim` | the graph's verdict on one claim a review comment makes (below) |
 | `write_map` | the map page, with the answers and verdicts drawn in |
 
-Claude Code started the server and connected to it (`claude mcp get`); the
-tools are tested over standard input and output in `tests/test_review.py`. A
-review session that uses them has not yet been measured against one that
-does not (the token test above gave the text in the prompt instead).
+In a fifth round of the token test above (five fresh PRs, three runs each),
+Claude Code with these tools used 74% fewer tokens than without prmap, and
+62% less money; with the text in the prompt it used 59% fewer. Every run
+loaded the map with `pr_map` and used no other tool. On the largest map
+(56 KB), Claude Code kept the result in a file and the agent read part of it,
+which the text in a prompt cannot do. But both prmap arms missed endpoints
+that prmap's map missed and the plain agent found: 143 of 147 without prmap,
+127 with the text, 134 with the tools. One of the two causes, a route whose
+handler calls another route's, is fixed. The other, responses that change
+because a serialised class gained `@JsonIgnore`, prmap does not follow. The
+details are in [experiments/agent-tokens](experiments/agent-tokens/README.md).
 
 ### One question per caller
 
@@ -628,9 +638,8 @@ a lead to check, not a fact.
 - The page shows other people's code. Everything is inserted as text, and the
   page's security policy only lets its own script run, so a hostile PR cannot
   run code in your browser through it.
-- The review commands are new. `prmap mcp` has been started and connected to
-  by Claude Code, but no paid review session has used it yet, and it has not
-  been tried with Codex. `prmap checks --ask` has been run with Claude Haiku
+- The review commands are new. `prmap mcp` has been used by Claude Code in 15
+  test runs, not yet by Codex. `prmap checks --ask` has been run with Claude Haiku
   on one real PR and the test repo, so far.
 - `prmap referee` reads claims only where comments write code names in
   backticks or as calls, and only a few phrasings ("calls", "is called from",

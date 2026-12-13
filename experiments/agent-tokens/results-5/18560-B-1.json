@@ -1,0 +1,87 @@
+{
+ "pr": "18560",
+ "arm": "B",
+ "rep": "1",
+ "turns": 9,
+ "cost": 0.08293519999999999,
+ "wall_s": 38,
+ "input": 18,
+ "cache_write": 14681,
+ "cache_read": 81067,
+ "output": 3809,
+ "prompt_chars": 9620,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 99575,
+ "answer": "Only one endpoint reaches the changed code directly. The `@JsonIgnore` on `User.userPassword` also changes the JSON of other endpoints that return `User`. I didn't run the code or the tests.\n\n**Endpoint**\n- `GET /users/list-all` runs `UsersController.listAll` (`UsersController.java:297-302`). That calls `UsersServiceImpl.queryUserList(User)` (`UsersServiceImpl.java:800-809`), which calls `userDao.queryEnabledUsers()` and so the changed `UserMapper.xml` query.\n- `userDao.queryEnabledUsers()` has no other production caller. The only other reference is a test mock at `UsersServiceTest.java:245`.\n- The paged `queryUserList(User, String, Integer, Integer)` is a different overload that this PR doesn't touch. `GET /users/list` calls `queryAllGeneralUsers`, which is also unchanged.\n\n**Behaviour changes on `/users/list-all`**\n- The response is now `{id, userName}` only, and the SQL selects only those two columns.\n- The permission check is now `isAdmin`. Before, it was `canOperatorPermissions(ACCESS_TOKEN, USER_MANAGER)`, so a non-admin granted that permission used to get the list and now gets `USER_NO_OPERATION_PERM`. I found no in-repo caller that depends on this.\n\n**Callers outside the changed code**\n- `dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85` is the only in-repo consumer of `/users/list-all`. It reads only `item.userName` and `item.id`, so it still works. `token-modal.tsx:100` calls it only for non-`GENERAL_USER` users, so the admin-only check shouldn't break it. This is low risk.\n- `@JsonIgnore` on `User.userPassword` is a field-level change. It drops `userPassword` from the JSON of every endpoint that returns a `User`:\n  - `UsersController.java:89` (createUser), `:138` (updateUser), `:284` (getUserInfo), `:293` (listUser), `:326` (registerUser) and `:348` (activateUser).\n  - `UsersController.java:114` (the paged list, which returns users inside `PageInfo`).\n  - Dropping the password hash is the intent, but a client that read that field would now see it missing.\n  - It also blocks Jackson from deserializing that property, but I found no place that parses `User` from JSON.\n\nENDPOINTS\nGET /users/list-all\n\nAT RISK\ndolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts:85\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:89\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:114\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:138\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:284\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:293\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:326\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java:348",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "git diff ffeba8f906e1dd6e2e459c41d4d6a932e93a24da HEAD -- dolphinscheduler-dao dolphinscheduler-ui | head -120; grep -rn \"queryEnabledUsers\\|queryUserList(\" --include=*.java . | grep -v /test/"
+   },
+   "result_chars": 4349,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"Result<(List<)?User>|<User>>|List<User>|PageInfo<User>\" --include=*.java dolphinscheduler-api/src/main | grep -v \"^.*import\" | head -40; grep -rnE \"(toJsonString|parseObject|toList)\\(.*[uU]ser[,)]|User\\.class\" --include=*.java . | grep -v /test/ | head -20; grep -rn \"baseSql\" dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/UserMapper.xml | head -3"
+   },
+   "result_chars": 3616,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 278,304p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java; grep -rnE \"getUserPassword|userPassword\" --include=*.java . | grep -v /test/ | head -30; grep -rn \"queryEnabledUsers\" --include=*.java . | grep /test/"
+   },
+   "result_chars": 7048,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"\\.(listAll|queryEnabledUsers)|list-all\" --include=*.java --include=*.ts --include=*.py . | grep -v \"/test/\" | grep -iE \"user\" | head"
+   },
+   "result_chars": 538,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-ui/src; grep -rn \"listAll\\|UserListRes\\|queryUserList\\|list-all\" . | head -30; cd ../..; grep -rn \"list-all\" --include=*.py --include=*.java . | grep -i user | head; grep -rn \"paging\\|queryUserList\" dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/UsersController.java | head"
+   },
+   "result_chars": 159,
+   "error": true
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"listAll|UserListRes|queryUserList\" dolphinscheduler-ui/src | head -30"
+   },
+   "result_chars": 1040,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 80,100p dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts; grep -n \"userInfo\\|isAdmin\\|userType\" dolphinscheduler-ui/src/views/security/token-manage/components/*.tsx | head; grep -rn \"getUserPassword\\|userPassword\" --include=*.java dolphinscheduler-*/src/main | grep -v \"api/controller\\|api/service\\|PythonGateway\" | head"
+   },
+   "result_chars": 778,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"getListData\" dolphinscheduler-ui/src/views/security/token-manage | head; grep -n \"userType\\|GENERAL\" dolphinscheduler-ui/src/views/security/token-manage/components/use-modal.ts dolphinscheduler-ui/src/views/security/token-manage/components/token-modal.tsx"
+   },
+   "result_chars": 1535,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

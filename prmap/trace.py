@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import heapq
 import itertools
+import re
 
 from .entry import entry_of, evidence
 from .model import Def
@@ -19,6 +20,7 @@ from .resolve import is_test_path, pretty
 MAX_HOPS = 8        # steps back from the changed method
 MAX_NODES = 4000    # methods visited per changed method, so one hub cannot stall a run
 MAX_ENDS = 12       # chains kept per changed method; the rest are counted
+ROUTE = re.compile(r"^[A-Z]+(?:\|[A-Z]+)* /")  # GET /x, POST|PUT /y: an HTTP route, as entry.py labels them
 
 Link = tuple  # (caller Def, confidence, line of the call in the caller, interface it went through or None)
 
@@ -61,13 +63,17 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
         if nid != id(start):
             label = entry_of(d)
             if label:
-                entries[nid] = label  # the framework calls it: the walk stops here
-                continue
+                entries[nid] = label  # the framework calls it
+                # A route's handler can also be called by another route's (DolphinScheduler #18561: batch-start
+                # calls start-workflow-instance's handler), so the walk goes on from a route. From a main, a job
+                # or an interceptor it stops: what calls those is the framework, or top-level code.
+                if not ROUTE.match(label):
+                    continue
         links = first if nid == id(start) else list(up.get(nid, {}).values())
         live = [ln for ln in links if ln[0] is not d and not is_test(ln[0])]
         tests.update(id(ln[0]) for ln in links if is_test(ln[0]))
         if not live:
-            if nid != id(start):
+            if nid != id(start) and nid not in entries:
                 roots.append(nid)
             continue
         if hops >= MAX_HOPS:

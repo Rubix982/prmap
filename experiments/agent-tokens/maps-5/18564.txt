@@ -1,0 +1,210 @@
+PR apache/dolphinscheduler#18564: [Improvement-18563][API] Refine datasource authorization list APIs
+base a247ec5f94, head 6452358dba
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,132 files at the head commit (2,541 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+
+! DataSourceServiceImpl.unAuthDatasource now raises ServiceException
+! DataSourceServiceImpl.authedDatasource now raises ServiceException
+
+CHANGED DataSourceController.getUnauthorizedDatasourceList  getUnauthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("userId") Integer userId): Result<List<DataSourceSimpleInfoVO>>  DataSourceController.java:292-304  (+3 -3)
+  was getUnauthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("userId") Integer userId): Result<Object>
+  is itself an entry point: GET /datasources/unauth-datasource  (@RequestMapping("datasources") @GetMapping(value = "/unauth-datasource"))
+    @@ 298
+      @ApiException(UNAUTHORIZED_DATASOURCE)
+    - public Result<Object> getUnauthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    -                                                     @RequestParam("userId") Integer userId) {
+    + public Result<List<DataSourceSimpleInfoVO>> getUnauthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    +                                                                           @RequestParam("userId") Integer userId) {
+
+    -     List<DataSource> unAuthDatasourceList = dataSourceService.unAuthDatasource(loginUser, userId);
+    +     List<DataSourceSimpleInfoVO> unAuthDatasourceList = dataSourceService.unAuthDatasource(loginUser, userId);
+          return Result.success(unAuthDatasourceList);
+
+CHANGED DataSourceController.getAuthorizedDatasourceList  getAuthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("userId") Integer userId): Result<List<DataSourceSimpleInfoVO>>  DataSourceController.java:313-324  (+3 -3)
+  was getAuthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @RequestParam("userId") Integer userId): Result<Object>
+  is itself an entry point: GET /datasources/authed-datasource  (@RequestMapping("datasources") @GetMapping(value = "/authed-datasource"))
+    @@ 319
+      @ApiException(AUTHORIZED_DATA_SOURCE)
+    - public Result<Object> getAuthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    -                                                   @RequestParam("userId") Integer userId) {
+    -     List<DataSource> authedDatasourceList = dataSourceService.authedDatasource(loginUser, userId);
+    + public Result<List<DataSourceSimpleInfoVO>> getAuthorizedDatasourceList(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+    +                                                                         @RequestParam("userId") Integer userId) {
+    +     List<DataSourceSimpleInfoVO> authedDatasourceList = dataSourceService.authedDatasource(loginUser, userId);
+          return Result.success(authedDatasourceList);
+
+CHANGED DataSourceService.unAuthDatasource  unAuthDatasource(User loginUser, Integer userId): List<DataSourceSimpleInfoVO>  DataSourceService.java:132-132  (+1 -1)
+  was unAuthDatasource(User loginUser, Integer userId): List<DataSource>
+  <- DataSourceController.getUnauthorizedDatasourceList DataSourceController.java:302  [in this PR]
+  reached from E2 (1 method on the way)
+    @@ 131
+    - List<DataSource> unAuthDatasource(User loginUser, Integer userId);
+    + List<DataSourceSimpleInfoVO> unAuthDatasource(User loginUser, Integer userId);
+
+CHANGED DataSourceService.authedDatasource  authedDatasource(User loginUser, Integer userId): List<DataSourceSimpleInfoVO>  DataSourceService.java:141-141  (+1 -1)
+  was authedDatasource(User loginUser, Integer userId): List<DataSource>
+  <- DataSourceController.getAuthorizedDatasourceList DataSourceController.java:322  [in this PR]
+  reached from E1 (1 method on the way)
+    @@ 140
+    - List<DataSource> authedDatasource(User loginUser, Integer userId);
+    + List<DataSourceSimpleInfoVO> authedDatasource(User loginUser, Integer userId);
+
+CHANGED DataSourceServiceImpl.unAuthDatasource  unAuthDatasource(User loginUser, Integer userId): List<DataSourceSimpleInfoVO>  DataSourceServiceImpl.java:318-339  (+5 -9)
+  was unAuthDatasource(User loginUser, Integer userId): List<DataSource>
+  <- DataSourceController.getUnauthorizedDatasourceList DataSourceController.java:302  [in this PR]
+  tests calling it: 1, in DataSourceServiceTest.java
+  reached from E2 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isNotAdmin BaseServiceImpl.java:64
+  -> now calls ServiceException.ServiceException #2 ServiceException.java:35
+  -> now calls ServiceException.ServiceException #3 ServiceException.java:39
+  -> now calls JSONUtils.toList dolphinscheduler-api-test/dolphinscheduler-api-test-case/src/test/java/org/apache/dolphinscheduler/api/test/utils/JSONUtils.java:162
+  -> now calls JSONUtils.toList dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:177
+  no longer calls: canOperatorPermissions, getId, queryByUserId
+  now raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when isNotAdmin(loginUser)
+  returned before: resultList
+  now returns: resultList.stream().map(DataSourceSimpleInfoVO::new).collect(Collectors.toList())
+    @@ 318
+      @Override
+    - public List<DataSource> unAuthDatasource(User loginUser, Integer userId) {
+    -     List<DataSource> datasourceList;
+    -     if (canOperatorPermissions(loginUser, null, AuthorizationType.DATASOURCE, null)) {
+    -         // admin gets all data sources except userId
+    -         datasourceList = dataSourceDao.queryDatasourceExceptUserId(userId);
+    -     } else {
+    -         // non-admins users get their own data sources
+    -         datasourceList = dataSourceDao.queryByUserId(loginUser.getId());
+    + public List<DataSourceSimpleInfoVO> unAuthDatasource(User loginUser, Integer userId) {
+    +     if (isNotAdmin(loginUser)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+          }
+    +     List<DataSource> datasourceList = dataSourceDao.queryDatasourceExceptUserId(userId);
+          List<DataSource> resultList = new ArrayList<>();
+    @@ 337
+          }
+    -     return resultList;
+    +     return resultList.stream().map(DataSourceSimpleInfoVO::new).collect(Collectors.toList());
+      }
+
+CHANGED DataSourceServiceImpl.authedDatasource  authedDatasource(User loginUser, Integer userId): List<DataSourceSimpleInfoVO>  DataSourceServiceImpl.java:341-348  (+5 -2)
+  was authedDatasource(User loginUser, Integer userId): List<DataSource>
+  <- DataSourceController.getAuthorizedDatasourceList DataSourceController.java:322  [in this PR]
+  tests calling it: 1, in DataSourceServiceTest.java
+  reached from E1 (1 method on the way, 1 test not followed)
+  -> now calls BaseServiceImpl.isNotAdmin BaseServiceImpl.java:64
+  -> now calls ServiceException.ServiceException #2 ServiceException.java:35
+  -> now calls ServiceException.ServiceException #3 ServiceException.java:39
+  -> now calls JSONUtils.toList dolphinscheduler-api-test/dolphinscheduler-api-test-case/src/test/java/org/apache/dolphinscheduler/api/test/utils/JSONUtils.java:162
+  -> now calls JSONUtils.toList dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:177
+  now raises: throw new ServiceException(Status.USER_NO_OPERATION_PERM) when isNotAdmin(loginUser)
+  returned before: authedDatasourceList
+  now returns: authedDatasourceList.stream().map(DataSourceSimpleInfoVO::new).collect(Collectors.toList())
+    @@ 341
+      @Override
+    - public List<DataSource> authedDatasource(User loginUser, Integer userId) {
+    + public List<DataSourceSimpleInfoVO> authedDatasource(User loginUser, Integer userId) {
+    +     if (isNotAdmin(loginUser)) {
+    +         throw new ServiceException(Status.USER_NO_OPERATION_PERM);
+    +     }
+          List<DataSource> authedDatasourceList = dataSourceDao.queryAuthedDatasource(userId);
+    -     return authedDatasourceList;
+    +     return authedDatasourceList.stream().map(DataSourceSimpleInfoVO::new).collect(Collectors.toList());
+      }
+
+NEW DataSourceSimpleInfoVO.DataSourceSimpleInfoVO  DataSourceSimpleInfoVO(DataSource dataSource)  DataSourceSimpleInfoVO.java:31-34  (+4 -0)
+  no callers in this repository
+    @@ 31
+    + public DataSourceSimpleInfoVO(DataSource dataSource) {
+    +     this.id = dataSource.getId();
+    +     this.name = dataSource.getName();
+    + }
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 GET /datasources/authed-datasource: DataSourceController.getAuthorizedDatasourceList DataSourceController.java:313  [CHANGED]
+  (@RequestMapping("datasources") @GetMapping(value = "/authed-datasource"))
+  -> DataSourceService.authedDatasource DataSourceController.java:322  [CHANGED]
+  -> DataSourceServiceImpl.authedDatasource DataSourceController.java:322  [CHANGED]
+
+E2 GET /datasources/unauth-datasource: DataSourceController.getUnauthorizedDatasourceList DataSourceController.java:292  [CHANGED]
+  (@RequestMapping("datasources") @GetMapping(value = "/unauth-datasource"))
+  -> DataSourceService.unAuthDatasource DataSourceController.java:302  [CHANGED]
+  -> DataSourceServiceImpl.unAuthDatasource DataSourceController.java:302  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java (changed)
+  @@ -42 +42
+  +import org.apache.dolphinscheduler.api.vo.DataSourceSimpleInfoVO;
+  @@ -289 +290
+  -     * @return a list of unauthorized DataSource objects
+  +     * @return a list of unauthorized data source summaries
+  @@ -310 +311
+  -     * @return a list of authorized DataSource objects
+  +     * @return a list of authorized data source summaries
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/DataSourceService.java (changed)
+  @@ -22 +22
+  +import org.apache.dolphinscheduler.api.vo.DataSourceSimpleInfoVO;
+  @@ -129 +130
+  -     * @return a list of {@link DataSource} objects that are available to be authorized to the target user
+  +     * @return a list of data sources that are available to be authorized to the target user
+  @@ -138 +139
+  -     * @return a list of {@link DataSource} objects that are authorized to the target user
+  +     * @return a list of data sources that are authorized to the target user
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java (changed)
+  @@ -28 +28
+  +import org.apache.dolphinscheduler.api.vo.DataSourceSimpleInfoVO;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/vo/DataSourceSimpleInfoVO.java (new file)
+  @@ -1 +1
+  +/*
+  + * Licensed to the Apache Software Foundation (ASF) under one or more
+  + * contributor license agreements.  See the NOTICE file distributed with
+  + * this work for additional information regarding copyright ownership.
+  + * The ASF licenses this file to You under the Apache License, Version 2.0
+  + * (the "License"); you may not use this file except in compliance with
+  + * the License.  You may obtain a copy of the License at
+  + *
+  + *    http://www.apache.org/licenses/LICENSE-2.0
+  + *
+  + * Unless required by applicable law or agreed to in writing, software
+  + * distributed under the License is distributed on an "AS IS" BASIS,
+  + * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  + * See the License for the specific language governing permissions and
+  + * limitations under the License.
+  + */
+  +package org.apache.dolphinscheduler.api.vo;
+  +import org.apache.dolphinscheduler.dao.entity.DataSource;
+  +import lombok.Data;
+  +@Data
+  +public class DataSourceSimpleInfoVO {
+  +    private Integer id;
+  +    private String name;
+  +}
+dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml (changed, not read by prmap)
+  @@ -71 +71
+  -        select ds.id, ds.name, ds.note, ds.type, ds.user_id, ds.connection_params, ds.create_time, ds.update_time
+  +        select ds.id, ds.name
+  @@ -76 +76
+  -        select
+  -        <include refid="baseSql"/>
+  +        select id, name
+
+TESTS touched: 6
+  DataSourceServiceTest.java: changed testUnAuthDatasource, testAuthedDatasource; new assertDataSourceSimpleInfo
+  DataSourceMapperTest.java: changed testQueryAuthedDatasource, testQueryDatasourceExceptUserId; new assertDataSourceSimpleInfo
+
+Files changed but not mapped: dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml
+
+Files named above:
+  BaseServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/BaseServiceImpl.java
+  DataSourceController.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/DataSourceController.java
+  DataSourceMapperTest.java = dolphinscheduler-dao/src/test/java/org/apache/dolphinscheduler/dao/mapper/DataSourceMapperTest.java
+  DataSourceService.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/DataSourceService.java
+  DataSourceServiceImpl.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java
+  DataSourceServiceTest.java = dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/DataSourceServiceTest.java
+  DataSourceSimpleInfoVO.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/vo/DataSourceSimpleInfoVO.java
+  ServiceException.java = dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/exceptions/ServiceException.java

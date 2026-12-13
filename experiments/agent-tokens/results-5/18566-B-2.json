@@ -1,0 +1,47 @@
+{
+ "pr": "18566",
+ "arm": "B",
+ "rep": "2",
+ "turns": 4,
+ "cost": 0.0758231,
+ "wall_s": 24,
+ "input": 8,
+ "cache_write": 16851,
+ "cache_read": 32496,
+ "output": 3043,
+ "prompt_chars": 29347,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 52398,
+ "answer": "The map matches the code, with one correction. Controller\u2192service\u2192changed-method calls and the `PythonGateway` calls all check out against a grep of the call sites. `checkWorkflowDefinitionIsValidated` is private and only called from `onlineWorkflowDefinition`. `PythonGateway` calls `onlineWorkflowDefinition` at lines 280, 333, 348, 365 and 531. Lines 333 and 348 are both in the schedule method, which the map's chain only partly shows.\n\nThe correction is the mapping paths. The map omits the `/` before `projects`; the `@RequestMapping` values start with `projects/...`, so Spring normalises them to `/projects/...`. I did not open the controller files to check the exact `@RequestMapping` and `@PostMapping` paths. These come from the map. I also did not read the new checker's code or run any tests.\n\nTwo of the changed paths are conditional:\n- `PUT /projects/{projectCode}/workflow-definition/{code}` and `POST \u2026/{code}/release` reach the new check only when the release state is ONLINE.\n- `POST \u2026/task-definition/{code}/release` reaches the new check only in the ONLINE case.\n\nThe AT RISK items are callers outside the diff whose behaviour changes. Each can now throw `ServiceException(RESOURCE_NOT_EXIST_OR_NO_PERMISSION)` when a task references a datasource the user can't access. The first three also now do an extra DAO read plus a permission lookup. The exceptions are the batch copy/move calls (`WorkflowDefinitionServiceImpl.java:1418` and `:1427`) and `PythonGateway`.\n- `updateTaskWithUpstream` calls `updateTask` at line 343.\n- `updateTask` now validates the JSON and the task parameters before the timeout and early-return logic, so the order of error statuses changes.\n- `switchWorkflowDefinitionVersion` now runs `processService.switchVersion` after the permission check rather than before it.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java:343\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:268\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:658\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1418\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1427\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1766\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:348\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; grep -rnE \"\\.(createWorkflowDefinition|updateWorkflowDefinition|onlineWorkflowDefinition|updateTask|updateTaskWithUpstream|switchVersion|releaseTaskDefinition|createDagDefine|updateDagDefine|updateWorkflowInstance|switchWorkflowDefinitionVersion)\\(\" . | grep -v \"^./controller/.*Test\"; grep -n \"updateTask\\b\\|updateTask(\" service/impl/TaskDefinitionServiceImpl.java"
+   },
+   "result_chars": 2640,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 320,350p python/PythonGateway.java | grep -n \"public\\|online\"; grep -nE \"(createDagDefine|updateDagDefine|createWorkflowDefinition|updateWorkflowDefinition|onlineWorkflowDefinition|doBatchOperate)\\(\" service/impl/WorkflowDefinitionServiceImpl.java; grep -rn \"checkWorkflowDefinitionIsValidated\" . | head"
+   },
+   "result_chars": 1676,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api; sed -n 1862,1875p service/impl/WorkflowDefinitionServiceImpl.java; grep -n \"Mapping\\|public Result\" controller/WorkflowDefinitionController.java | sed -n 1,5p"
+   },
+   "result_chars": 1239,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

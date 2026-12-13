@@ -1,0 +1,39 @@
+{
+ "pr": "18561",
+ "arm": "C",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.0394669,
+ "wall_s": 33,
+ "input": 8,
+ "cache_write": 8183,
+ "cache_read": 12034,
+ "output": 1779,
+ "prompt_chars": 1201,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22004,
+ "answer": "Both lists come from prmap's call graph. I did not open the source to check them. The 27 endpoints are the entry points prmap listed that reach changed code, plus two Python gateway methods that are not HTTP routes.\n\nTwo of the listed endpoints reach more than one changed method:\n- `POST /projects/{projectCode}/executors/start-workflow-instance` runs both `triggerWorkflowDefinition` and `backfillWorkflowDefinition`, because the controller calls them at lines 170 and 195.\n- `DELETE /projects/{projectCode}/schedules/{id}` reaches the changed code through `deleteSchedulesById`, which calls `projectPermCheckByWorkflowCode`.\n\nThe PR adds or changes project-write-permission checks in the executor, scheduler, task-definition, task-instance, workflow-definition and workflow-instance services. `onlineWorkflowDefinition`, `offlineWorkflowDefinition` and `updateWorkflowInstance` now raise `ServiceException`.\n\nAT RISK lists only callers outside the PR's changed code that are not controllers. The controller callers are covered by ENDPOINTS. Every call listed there can now fail the write-permission check, so users who were previously allowed can now get a `ServiceException`. The `PythonGateway` calls are the most exposed. They go through `onlineWorkflowDefinition` or `offlineWorkflowDefinition`, and the gateway is a public API outside the HTTP controllers. `TaskGroupServiceImpl.forceStartTask` calls `forceStartTaskInstance`, which changed by +6 \u22124 lines.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\nPythonGateway.java:260\nPythonGateway.java:280\nPythonGateway.java:333\nPythonGateway.java:334\nPythonGateway.java:341\nPythonGateway.java:342\nPythonGateway.java:349\nPythonGateway.java:365\nPythonGateway.java:378\nPythonGateway.java:531\nTaskGroupServiceImpl.java:250",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "7eed4bf825eff4a9066974253da20ce3c153c987..HEAD"
+   },
+   "result_chars": 2232,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run5-ds-18561/7ec77963-b61a-4ed8-b59a-d5d427581183/tool-results/; grep -nE \"^(CHANGED|ADDED|REMOVED|  <-|E[0-9]+|!)\" toolu_01MJvxa97RCSv3odVyrDbn5S.txt | cut -c1-260"
+   },
+   "result_chars": 13778,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

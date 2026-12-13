@@ -1,0 +1,55 @@
+{
+ "pr": "18564",
+ "arm": "B",
+ "rep": "1",
+ "turns": 5,
+ "cost": 0.0494366,
+ "wall_s": 18,
+ "input": 10,
+ "cache_write": 10961,
+ "cache_read": 31441,
+ "output": 1887,
+ "prompt_chars": 15835,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 44299,
+ "answer": "Two endpoints reach the changed code. I found three outside callers that could behave differently. The first two are in the UI. The third is a behaviour change for non-admin callers. I read the code and grepped for callers but did not run any tests.\n\n**Endpoints**\n- `GET /datasources/authed-datasource` calls `DataSourceController.getAuthorizedDatasourceList` (line 313). That calls `DataSourceService.authedDatasource` and then `DataSourceServiceImpl.authedDatasource`.\n- `GET /datasources/unauth-datasource` calls `DataSourceController.getUnauthorizedDatasourceList` (line 292). That calls `DataSourceService.unAuthDatasource` and then `DataSourceServiceImpl.unAuthDatasource`.\n\n**Callers outside the PR's changed code**\n- **No Java callers break.** The only non-test callers of `unAuthDatasource` and `authedDatasource` are the two controller methods, which the PR already updates.\n- **UI consumers.** `dolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125-126` calls both endpoints through `authedDatasource({userId})` and `unAuthDatasource({userId})`. These wrappers are defined in `dolphinscheduler-ui/src/service/modules/data-source/index.ts:49` and `:84`. The response now has only `id` and `name`. Any use of `type`, `note`, `userId` or the other fields would now get nothing.\n- **Behaviour change for non-admins.** The endpoints now throw `USER_NO_OPERATION_PERM` for non-admins. Before, `unAuthDatasource` returned the caller's own datasources, and `authedDatasource` had no check. The same `use-authorize.ts:125-126` calls would now fail for non-admin users.\n- **Mapper SQL narrowed.** The XML change makes `queryAuthedDatasource` and `queryDatasourceExceptUserId` return only `id` and `name`. Their only non-test callers are `DataSourceServiceImpl.java:323`, `:329` and `:346`.\n  - The `HashSet` and `removeAll` logic at lines 323-335 still works. `DataSource.equals` and `hashCode` use only `id` and `name`, and both queries now return only those two fields.\n  - Any future caller of these two queries would see the other fields as null.\n\nENDPOINTS\nGET /datasources/authed-datasource\nGET /datasources/unauth-datasource\n\nAT RISK\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:125\ndolphinscheduler-ui/src/views/security/user-manage/components/use-authorize.ts:126\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:329",
+ "tools": [
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/; sed -n 60,90p DataSourceMapper.xml; cd /private/tmp/claude-501/s/639460621357/scratchpad/run5/ds-18564; grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId|\\.unAuthDatasource|\\.authedDatasource|unauth-datasource|authed-datasource\" --include=*.java --include=*.ts --include=*.py --include=*.js . | grep -v /test/"
+   },
+   "result_chars": 4222,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "sed -n 316,340p dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java; sed -n 40,100p dolphinscheduler-ui/src/service/modules/data-source/index.ts; grep -rnE \"queryUnauthorizedDatasource|queryAuthorizedDatasource|UnauthDatasource|AuthedDatasource\" dolphinscheduler-ui/src | head"
+   },
+   "result_chars": 2351,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rn \"authed-datasource\\|unauth-datasource\" --include=* . -l 2>/dev/null | grep -v node_modules | head"
+   },
+   "result_chars": 272,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -n \"equals\\|hashCode\\|@Data\\|@EqualsAndHashCode\" dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/DataSource.java; grep -rn \"authedDatasource\\|unAuthDatasource\" dolphinscheduler-ui/src --include=*.ts --include=*.tsx | grep -v \"service/modules\""
+   },
+   "result_chars": 660,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

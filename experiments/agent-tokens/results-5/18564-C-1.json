@@ -1,0 +1,39 @@
+{
+ "pr": "18564",
+ "arm": "C",
+ "rep": "1",
+ "turns": 3,
+ "cost": 0.036062,
+ "wall_s": 29,
+ "input": 8,
+ "cache_write": 8758,
+ "cache_read": 17410,
+ "output": 1241,
+ "prompt_chars": 1195,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 27417,
+ "answer": "Two endpoints reach the changed code, and I found no Java caller outside the PR that is at risk. I checked this with prmap and a grep of the DAO callers. I did not read the frontend, the Python gateway or the api-test module.\n\n**Endpoints**\n- `GET /datasources/unauth-datasource` runs `DataSourceController.getUnauthorizedDatasourceList`, which calls `DataSourceService.unAuthDatasource`.\n- `GET /datasources/authed-datasource` runs `DataSourceController.getAuthorizedDatasourceList`, which calls `DataSourceService.authedDatasource`.\n\n**What changed behind them**\n- Both endpoints now return `List<DataSourceSimpleInfoVO>`, which has only `id` and `name`. Before, they returned full `DataSource` objects.\n- Both service methods now throw `ServiceException(USER_NO_OPERATION_PERM)` when the caller is not an admin. Before, `unAuthDatasource` returned the non-admin caller's own data sources, and `authedDatasource` had no check.\n- The SQL for `queryAuthedDatasource` and `queryDatasourceExceptUserId` in `DataSourceMapper.xml` now selects only `id` and `name`. Fields such as `note`, `type`, `user_id`, `connection_params` and the timestamps come back null on those `DataSource` entities.\n\n**Calls outside the changed code**\n- The only non-test callers of the two service methods are the two controller methods, which are in the PR.\n- The only non-test callers of the two mapper queries are inside `DataSourceServiceImpl`. These are `DataSourceServiceImpl.java:323` and `:346`, and `:329`, which is inside the changed `unAuthDatasource` and is not outside code. They now get partially populated entities. `:329` only filters by id, so I expect it to be unaffected, but I did not read the filter body.\n- `DataSourceServiceTest` calls both service methods and is touched by the PR.\n- Any client of these two REST endpoints sees the changed response shape and the new rejection of non-admin users. I did not search for such clients in the frontend or elsewhere.\n\nENDPOINTS\nGET /datasources/unauth-datasource\nGET /datasources/authed-datasource\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:346\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/DataSourceServiceImpl.java:323",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a247ec5f940afee5fb4eb73004872231d67bc794..HEAD"
+   },
+   "result_chars": 14737,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "grep -rnE \"queryAuthedDatasource|queryDatasourceExceptUserId\" --include=*.java --include=*.xml . | grep -v /test/; sed -n 60,85p dolphinscheduler-dao/src/main/resources/org/apache/dolphinscheduler/dao/mapper/DataSourceMapper.xml"
+   },
+   "result_chars": 3469,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

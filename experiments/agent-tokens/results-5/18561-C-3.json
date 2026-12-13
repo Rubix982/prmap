@@ -1,0 +1,39 @@
+{
+ "pr": "18561",
+ "arm": "C",
+ "rep": "3",
+ "turns": 3,
+ "cost": 0.041416999999999995,
+ "wall_s": 35,
+ "input": 8,
+ "cache_write": 7919,
+ "cache_read": 12035,
+ "output": 2040,
+ "prompt_chars": 1201,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 22002,
+ "answer": "Endpoints and at-risk callers come from prmap's map of the PR. I did not open the source to confirm them.\n\n**Endpoints:** 26 HTTP routes reach the changed code. Most sit directly on a changed service method. `DELETE /projects/{projectCode}/schedules/{id}` reaches it through `SchedulerServiceImpl.deleteSchedulesById`, which calls the changed `projectPermCheckByWorkflowCode`. The three batch routes (`batch-execute`, `batch-delete` for workflow definitions and for workflow instances) reach it through their single-item methods. `POST /task-group/forceStart` reaches `ExecutorServiceImpl.forceStartTaskInstance` through `TaskGroupServiceImpl.forceStartTask`.\n\n**At risk:** I picked these from prmap's flagged \"now raises ServiceException\" callers, plus the other callers of changed methods that sit outside the PR. The Python gateway methods are public API entry points rather than HTTP routes. For the schedule and workflow methods, the risk is the new project write-permission check. For the three methods prmap flagged, it is the newly raised `ServiceException`.\n- `onlineWorkflowDefinition` now raises `ServiceException`. Its 6 outside callers are the 2 controller calls and 4 `PythonGateway` calls listed below.\n- `offlineWorkflowDefinition` now raises `ServiceException`. Its 3 outside callers are the controller call and 2 `PythonGateway` calls listed below.\n- `updateWorkflowInstance` now raises `ServiceException`. Its only outside caller is the controller.\n- `triggerWorkflowDefinition`, `insertSchedule`, `updateSchedule`, `onlineScheduler` and `offlineScheduler` gain new permission checks. Their `PythonGateway` callers can now be refused.\n- `forceStartTaskInstance` changes too, and `TaskGroupServiceImpl` calls it.\n\nENDPOINTS\nDELETE /projects/{projectCode}/schedules/{id}\nDELETE /projects/{projectCode}/workflow-definition/{code}\nDELETE /projects/{projectCode}/workflow-instances/{id}\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/executors/batch-execute\nPOST /projects/{projectCode}/executors/execute\nPOST /projects/{projectCode}/executors/execute-task\nPOST /projects/{projectCode}/executors/start-workflow-instance\nPOST /projects/{projectCode}/schedules\nPOST /projects/{projectCode}/schedules/{id}/offline\nPOST /projects/{projectCode}/schedules/{id}/online\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/task-instances/{id}/force-success\nPOST /projects/{projectCode}/task-instances/{id}/savepoint\nPOST /projects/{projectCode}/task-instances/{id}/stop\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPOST /projects/{projectCode}/workflow-instances/batch-delete\nPOST /task-group/forceStart\nPUT /projects/{projectCode}/schedules/update/{code}\nPUT /projects/{projectCode}/schedules/{id}\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\nWorkflowDefinitionController.java:255\nWorkflowDefinitionController.java:358\nWorkflowDefinitionController.java:361\nWorkflowInstanceController.java:188\nPythonGateway.java:260\nPythonGateway.java:280\nPythonGateway.java:333\nPythonGateway.java:334\nPythonGateway.java:341\nPythonGateway.java:342\nPythonGateway.java:349\nPythonGateway.java:365\nPythonGateway.java:378\nPythonGateway.java:531\nTaskGroupServiceImpl.java:250",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "7eed4bf825eff4a9066974253da20ce3c153c987..HEAD"
+   },
+   "result_chars": 2232,
+   "error": false
+  },
+  {
+   "name": "Bash",
+   "input": {
+    "command": "cd /Users/saifulislam/.claude/projects/-private-tmp-claude-501-s-639460621357-scratchpad-run5-ds-18561/1eb2bfda-3d98-48a7-968b-05ca49284114/tool-results/; grep -E \"^(CHANGED|ADDED|REMOVED|  <-|E[0-9]+|!)\" toolu_01DVrDJEHj66uy1yE1ts2YRc.txt | grep -v \"tests\" | cut -c1-230"
+   },
+   "result_chars": 13224,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

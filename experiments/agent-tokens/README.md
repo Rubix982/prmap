@@ -7,7 +7,10 @@ entry point written once), it saved 49% on the same five PRs and 33% on five fre
 logged every tool call: with the text, agents still read the whole diff and searched for interceptors and
 route annotations. Once the text carried those too, a fourth round on five more fresh PRs saved 54% of the
 tokens, 53% of the money and 54% of the turns, on every PR. In all four rounds Claude found the same
-endpoints with and without the text.
+endpoints with and without the text. A fifth round added a third arm with prmap as MCP tools instead of text:
+on five fresh PRs it used 74% fewer tokens than the plain agent (the text, 59%), but both prmap arms missed
+endpoints prmap's map missed, which the plain agent found (143 of 147 found, against 127 with the text and 134
+with the tools).
 
 ## What was run
 
@@ -160,6 +163,51 @@ This run's PRs differ from the third run's, so the larger saving (54% against 33
 the same PRs. The arm without the text did about as much work in both (1,140,931 and 1,170,821 tokens), and
 the drop in what the agents with the text fetched is direct: they stopped running `git diff`.
 
+## Fifth run: prmap as MCP tools instead of text (2026-12-13)
+
+A third arm, C, got the same question with prmap's MCP server (`prmap mcp`) available instead of its text, and
+an introduction like arm B's naming the tools and the target to load (`pr_map`, target `{base}..HEAD`). Its
+read-only tools were allowed: `pr_map`, `callers`, `callees`, `reach`, `behaviour`, `entry_points`. Everything
+else was as in the fourth run, with Claude Code 2.1.346. The PRs are the next five the rule picks, none used
+before: #18566, #18564, #18561, #18560 and #18557. Three runs per PR and arm, 45 in all, $3.41. Text in
+`maps-5/`, answers and tool calls in `results-5/`.
+
+| PR | Text | Tokens, A / B / C | Cost, A / B / C | Turns, A / B / C | Endpoints found, A / B / C |
+|---|---|---|---|---|---|
+| #18561 | 55.8 KB | 320,496 / 57,805 / 21,977 | $0.228 / $0.098 / $0.040 | 15.7 / 2.0 / 3.0 | 80, 78, 78 of 81 |
+| #18560 | 8.6 KB | 198,081 / 103,434 / 52,132 | $0.132 / $0.091 / $0.049 | 12.0 / 9.7 / 5.7 | 27, 10, 17 of 27 |
+| #18566 | 28.3 KB | 125,532 / 39,977 / 42,319 | $0.138 / $0.066 / $0.069 | 8.7 / 2.7 / 3.0 | 29, 30, 30 of 30 |
+| #18564 | 14.8 KB | 35,596 / 73,494 / 45,115 | $0.047 / $0.054 / $0.042 | 5.3 / 7.0 / 4.3 | 4, 6, 6 of 6 |
+| #18557 | 10.6 KB | 26,647 / 14,183 / 22,090 | $0.040 / $0.023 / $0.022 | 4.0 / 2.0 / 3.0 | 3, 3, 3 of 3 |
+| **All 45 runs** | | **2,119,058 / 866,682 / 550,897** | **$1.75 / $0.99 / $0.67** | **137 / 70 / 57** | **143, 127, 134 of 147** |
+
+Against arm A, the text saved 59% of the tokens and the tools 74%; in money, 43% and 62%. Time went from 610 s
+(A) to 338 s (B) and 503 s (C): in arm C the server builds the map during the run, about 15 to 20 seconds each.
+
+Every arm C run called `pr_map` first, and none called `callers`, `reach` or the other tools: on this question
+the map was enough. So arm C got the same text as arm B, as a tool result rather than in the prompt. Most of the
+difference between them is #18561, whose map is 56 KB. Claude Code saved that tool result to a file and passed
+the agent a 2.2 KB note saying where it was, and the agent read about 14 KB of it with shell commands. On a large
+map the tools let the agent read part of it, which the text in the prompt cannot. That is Claude Code's handling
+of large tool results, not something prmap does.
+
+This is the first run where the arms did not find the same endpoints. A wrong endpoint was named twice, both in
+one arm A answer on #18564, which gave the two routes without the controller's class path. The misses trace to
+prmap:
+
+- **A route that calls another route.** On #18561 `batch-start-workflow-instance` reaches the change through the
+  handler of `start-workflow-instance`, which it calls directly. prmap's trace stopped at the first route it met,
+  so its map did not list it. Arm A found it in two of three runs; arms B and C in none. The trace now goes on
+  past a route to the routes that call it, and the map of #18561 lists it (27 routes instead of 26).
+- **Responses that change through serialisation.** #18560 adds `@JsonIgnore` to `User.userPassword`, so eight
+  endpoints whose responses carry `User` objects return different JSON. The grading rule, fixed before the
+  answers were read, counts them. prmap lists the change under OTHER CHANGES but does not link a field
+  annotation to the endpoints that serialise the class. Arm A named all eight in every run; arm B in one run of
+  three, arm C in two.
+
+With prmap's map, the agents mostly stopped at its list. Where the list was complete they lost nothing, as in
+the first four runs. Where it was not, they missed what it missed more often than the plain agent did.
+
 ## What this does not show
 
 - **One question, the one prmap is built for.** Endpoints reached by a change is exactly what the text
@@ -187,4 +235,5 @@ PRMAP_RUN=2 python experiments/agent-tokens/run.py /some/dir 18799:A:4 18799:B:4
 python experiments/agent-tokens/grade.py results-2
 # third run: python make_maps.py DIR maps-3 18729 18676 18658 18664 18653, then PRMAP_RUN=3 run.py ..., tools.py
 # fourth run: python make_maps.py DIR maps-4 18602 18597 18584 18590 18569, then PRMAP_RUN=4 run.py ..., tools.py
+# fifth run: python make_maps.py DIR maps-5 18566 18564 18561 18560 18557, then PRMAP_RUN=5 run.py DIR 18566:C:1 ...
 ```

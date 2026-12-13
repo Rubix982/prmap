@@ -20,6 +20,8 @@ PRS = [18845, 18797, 18824, 18799, 18734]
 FRESH = [18729, 18676, 18658, 18664, 18653]
 # The fourth run's: the next five by the same rule, all ten above left out (2026-12-12).
 FRESH_4 = [18602, 18597, 18584, 18590, 18569]
+# The fifth run's, for the arm that gets prmap as MCP tools instead of text: the next five by the rule (2026-12-13).
+FRESH_5 = [18566, 18564, 18561, 18560, 18557]
 
 if __name__ == "__main__":
     scratch = Path(sys.argv[1])

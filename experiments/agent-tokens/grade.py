@@ -29,7 +29,7 @@ def main():
     for r in runs:
         by.setdefault((r["pr"], r["arm"]), []).append(r)
     print(f"{'PR':>6} arm runs  tokens (mean, range)        cost    turns  time   endpoints found / wrong")
-    totals = {"A": [], "B": []}
+    totals = {"A": [], "B": [], "C": []}
     for (pr, arm), rs in sorted(by.items()):
         toks = [r["total_tokens"] for r in rs]
         found = wrong = 0
