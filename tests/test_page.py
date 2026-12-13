@@ -139,8 +139,8 @@ setTimeout(() => {
   const out = {}, tip = () => document.querySelector(".tip");
   try {
     const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
-    out.sigLine = box.querySelector(".sg").textContent;
-    out.added = [...box.querySelectorAll(".sg .pa.add")].map(n => n.textContent);
+    out.row = box.innerText.replace(/\\s+/g, " ").trim();
+    out.rowExtras = box.querySelectorAll(".sg, .s, .d").length;
     out.hits = document.querySelectorAll(".wires.base .hit").length;
     out.webFonts = [...document.querySelectorAll("link")].map(l => l.href);
     box.dispatchEvent(new MouseEvent("mouseenter", { clientX: 300, clientY: 300 }));
@@ -163,6 +163,8 @@ setTimeout(() => {
   } catch (e) { out.error = String(e); }
   setTimeout(() => {
     out.boxTip = tip().hidden ? "" : tip().textContent;
+    out.sigLine = tip().hidden ? "" : tip().querySelector(".sg").textContent;
+    out.added = [...tip().querySelectorAll(".sg .pa.add")].map(n => n.textContent);
     const box = [...document.querySelectorAll(".box")].find(b => b.querySelector(".n").textContent === "create_order");
     box.dispatchEvent(new MouseEvent("mouseleave"));
     out.hiddenAfterLeave = tip().hidden;
@@ -240,8 +242,10 @@ def test_hostile_text_is_shown_not_run(demo_model, tmp_path):
 def test_cards_say_what_methods_take_and_return_and_tooltips_explain(demo_model, tmp_path):
     out = run_in_browser(render(demo_model), tmp_path, TIPS)
     assert "error" not in out, out
-    # create_order gained idempotency_key: shown on its card, marked as new; self is not shown.
-    assert out["sigLine"] == "(cart, coupon, idempotency_key=None)"
+    # The card is one line: the name and a tag saying the signature changed. What create_order takes is in
+    # its hover note, with idempotency_key marked as new; self is not shown.
+    assert out["row"] == "~ create_order new signature" and out["rowExtras"] == 0
+    assert out["sigLine"] == "cart, coupon, idempotency_key=None"
     assert out["added"] == ["idempotency_key=None"]
     assert "Takes" in out["boxTip"] and "idempotency_key=None" in out["boxTip"]
     assert "Returns" in out["boxTip"] and "create_order(self, cart, coupon)" in out["boxTip"]
@@ -474,3 +478,77 @@ def test_the_focus_layer_draws_one_to_one_from_the_boards_corner(demo_model, tmp
     assert out["origin"] == [0, 0] and out["far"] == [300, 400]
     assert out["ends"] and all(abs(d) <= 1 for d in out["ends"])
     assert out["display"] != "none"
+
+
+QUIET = """
+setTimeout(() => {
+  const qa = s => [...document.querySelectorAll(s)], shown = s => qa(s).filter(n => n.offsetParent !== null), out = {};
+  try {
+    out.extras = qa(".box .sg, .box .s, .box .d").length;
+    out.owners = qa(".box .own").map(n => n.textContent + n.parentNode.querySelector(".n").textContent);
+    out.loads = qa(".box .n").map(n => n.textContent).filter(t => t.startsWith("load"));
+    out.hintsAtLoad = shown(".panel .hints > li").length;
+    const more = document.querySelector(".showmore");
+    out.moreLabel = more.textContent;
+    more.click();
+    out.hintsAfterMore = shown(".panel .hints > li").length;
+    const group = document.querySelector(".hints .group > button");
+    out.groupText = group.children[1].textContent;
+    out.subBefore = shown(".hintsub button").length;
+    group.click();
+    out.subAfter = shown(".hintsub button").map(b => b.textContent);
+    shown(".hintsub button")[1].click();
+    out.selected = document.querySelector(".pname").textContent;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.aboutClosed = !document.getElementById("about").open;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }));
+    out.aboutOpen = document.getElementById("about").open;
+    out.keyInPanel = !!document.querySelector(".panel .linekey");
+    out.keyInBar = !!document.querySelector("#bar .linekey");
+    const theme = document.querySelector(".act.icon");
+    out.theme = [theme.textContent, theme.getAttribute("aria-label")];
+    out.refs = !!document.querySelector(".refs");
+    out.repo = document.querySelector(".repo").textContent;
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_the_page_starts_quiet_and_opens_on_request(demo_model, tmp_path):
+    m = copy.deepcopy(demo_model)
+    # Four new methods named probe in four classes, two of them in one file; the same hint for each.
+    plain = [b for b in m["boxes"] if b["status"] != "context" and not b["test"]]
+    by_path = {}
+    for b in plain:
+        by_path.setdefault(b["path"], []).append(b)
+    pairs = [bs[:2] for bs in by_path.values() if len(bs) >= 2]
+    pair, overloads = pairs[0], pairs[1]
+    probes = pair + [b for b in plain if b["path"] not in (pair[0]["path"], overloads[0]["path"])][:2]
+    for i, b in enumerate(probes):
+        b.update(name="probe", qual=f"K{i}.probe", container=f"K{i}")
+    # Two overloads in one class: told apart by their mark, not by a class both share.
+    for b, q in zip(overloads, ["Over.load", "Over.load #2"]):
+        b.update(name="load", qual=q, container="Over")
+    warn = [h for h in m["hints"] if h["level"] != "info"][:2] or m["hints"][:2]
+    m["hints"] = warn + [{"level": "info", "box": b["id"], "text": f"{b['qual']} is new and not called anywhere yet"}
+                         for b in probes] + [{"level": "info", "box": b["id"], "text": f"{b['qual']} changed, and 65 callers depend on it"}
+                                             for b in probes[:2]]
+    m["meta"].update(head_label=None, base_label=None, slug="acme/shop", pr=7, url=None)
+    out = run_in_browser(render(m), tmp_path, QUIET)
+    assert "error" not in out, out
+    # Each method is one line; the class leads the name only where the file has two of that name.
+    assert out["extras"] == 0
+    assert sorted(out["owners"]) == ["K0.probe", "K1.probe"]
+    assert sorted(out["loads"]) == ["load", "load #2"]
+    # Three hints, then a button for the rest; the four probe hints are one line that opens to the classes.
+    assert out["hintsAtLoad"] == 3 and out["moreLabel"] == "Show 2 more" and out["hintsAfterMore"] == 5
+    assert out["groupText"] == "probe is new and not called anywhere yet, in 4 classes"
+    assert out["subBefore"] == 0 and out["subAfter"] == ["K0", "K1", "K2", "K3"]
+    assert out["selected"] == "K1.probe"
+    # Shortcuts and sources wait behind one line that ? opens; the line key sits with the panel, not the bar.
+    assert out["aboutClosed"] and out["aboutOpen"]
+    assert out["keyInPanel"] and not out["keyInBar"]
+    assert out["theme"] == ["◐", "Theme: match system"]
+    # Without branch names there is no "Merging into" line; the PR is still named.
+    assert not out["refs"] and out["repo"] == "acme/shop #7"

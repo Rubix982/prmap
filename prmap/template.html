@@ -224,6 +224,7 @@ h1 {
   padding: 34px 48px 72px;
 }
 .board.isolating { padding-top: 72px; }
+.board.with-mini { padding-right: 220px; padding-bottom: 230px; }
 .viewtoggle { display: inline-flex; border: 1px solid var(--rule); border-radius: 15px; overflow: hidden; height: 30px; }
 .viewtoggle button { border: 0; background: var(--card); padding: 0 12px; cursor: pointer; font-size: 13.5px; }
 .viewtoggle button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
@@ -369,7 +370,6 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .fold:hover, button.file-name:hover { color: var(--ink); }
 .fold .g { text-align: center; }
 .fold.match, .file-name.match { outline: 2px solid var(--accent, #3b82f6); outline-offset: 1px; }
-.comp.long .box .sg { display: none; }
 
 .box {
   position: relative;
@@ -403,20 +403,6 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.box .s {
-  display: block;
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--ink2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.box .s .flag { color: var(--del); font-weight: 600; }
-.box .s .warn { color: var(--chg); font-weight: 600; }
-.box .d { padding: 7px 8px 0 0; font: 11px/1.3 var(--mono); text-align: right; white-space: nowrap; }
-.box .d .p { color: var(--new); display: block; }
-.box .d .m { color: var(--del); display: block; }
 .box.deleted .n { text-decoration: line-through; text-decoration-color: var(--del); }
 .box.context {
   min-height: 34px;
@@ -650,7 +636,8 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .bar { padding: 6px 24px 10px; gap: 8px; background: transparent; border-top: 0; }
 .chip { height: 28px; padding: 0 10px 0 5px; border-radius: 9px; font-size: 13px; gap: 7px; }
 .chip .sw { width: 18px; height: 18px; border-radius: 6px; font-size: 11.5px; }
-.linekey { font-size: 12px; gap: 12px; margin-left: 4px; }
+.linekey { display: flex; font-size: 12.5px; gap: 16px; margin: 8px 0 0; }
+.act.icon { width: 30px; padding: 0; font-size: 15px; line-height: 1; }
 .viewtoggle { height: 28px; border-radius: 9px; }
 .viewtoggle button { font-size: 13px; padding: 0 11px; }
 .find { height: 28px; border-radius: 9px; font-size: 13px; }
@@ -674,20 +661,25 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .boxes { gap: 1px; }
 .box {
   grid-template-columns: 24px minmax(0, 1fr) auto;
-  min-height: 36px;
+  min-height: 30px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 7px;
 }
 .box:hover { border-color: transparent; background: color-mix(in srgb, var(--focus) 7%, transparent); }
-.box .g { width: 16px; height: 16px; margin: 9px 0 0 7px; border-radius: 5px; font-size: 11.5px; align-self: start; }
-.box .b { padding: 5px 8px; }
-.box .n { font-weight: 600; }
-.box .d { padding-top: 6px; }
+.box .g { width: 16px; height: 16px; margin: 6px 0 0 7px; border-radius: 5px; font-size: 11.5px; align-self: start; }
+.box .b { display: flex; align-items: baseline; padding: 5px 8px; }
+/* When a row is short of room, the class in front of the name gives way first. */
+.box .own { flex: 0 100 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 400 12.5px/1.35 var(--mono); color: var(--ink3); }
+.box .n { font-weight: 600; min-width: 0; }
+.box .t { align-self: center; margin-right: 8px; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.box .t.flag { color: var(--del); background: var(--del-bg); }
+.box .t.warn { color: var(--chg); background: var(--chg-bg); }
 .box.context { min-height: 28px; background: transparent; border: 1px solid transparent; }
 .box.context .g { margin-top: 5px; }
+.box.context .b { padding: 4px 8px; }
 .box.context .n { font-weight: 400; }
-.box.context .s { display: none; }
 .box.sel { border-color: var(--focus); box-shadow: none; background: color-mix(in srgb, var(--focus) 13%, transparent); }
 .box.in { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 8%, transparent); }
 .box.in2 { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--focus) 4%, transparent); }
@@ -702,7 +694,29 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .panel h2 { font-size: 13px; margin-top: 22px; }
 .howto { font-size: 13.5px; }
 .hints button { font-size: 13.5px; padding: 6px; }
-.keys { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 28px; font-size: 12px; color: var(--ink3); }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 12px; color: var(--ink3); }
+/* Grouped hints open to their classes; past the first three, hints wait behind one button. */
+.hints .group .chev { display: inline-block; margin-left: 6px; width: 0; height: 0; vertical-align: middle;
+  border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--ink3); transition: transform 0.15s; }
+.hints .group [aria-expanded="true"] .chev { transform: rotate(180deg); }
+.hintsub { list-style: none; margin: 0 0 4px 32px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.hintsub button { display: inline-block; width: auto; margin: 0; padding: 2px 8px; font: 12px/1.5 var(--mono);
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--card); }
+.showmore { margin: 4px 0 0 26px; padding: 3px 8px; border: 0; border-radius: 6px; background: none; cursor: pointer;
+  font-size: 13px; color: var(--focus); }
+.showmore:hover { background: var(--focus-bg); }
+/* Sections a reader opens when they want them. */
+details.fold-sec > summary, details.about > summary { list-style: none; cursor: pointer; }
+details.fold-sec > summary::-webkit-details-marker, details.about > summary::-webkit-details-marker { display: none; }
+details.fold-sec > summary h2 { justify-content: flex-start; gap: 8px; }
+details.fold-sec > summary h2::before, details.about > summary::before { content: ""; align-self: center; width: 0; height: 0;
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--ink3); transition: transform 0.15s; }
+details[open].fold-sec > summary h2::before, details[open].about > summary::before { transform: rotate(90deg); }
+details.fold-sec > summary h2 .ct { margin-left: auto; }
+details.about { margin-top: 30px; font-size: 12px; color: var(--ink3); }
+details.about > summary { display: flex; align-items: center; gap: 8px; width: fit-content; }
+details.about > summary:hover { color: var(--ink); }
+details.about .foot { margin-top: 10px; }
 .keys kbd { display: inline-block; min-width: 18px; padding: 1px 5px; margin-right: 4px; text-align: center;
   font: 11px/1.5 var(--mono); color: var(--ink2); background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }
 .wire { stroke-width: 2; opacity: 0.78; }
@@ -712,13 +726,12 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .wire.bundle { opacity: 0.55; stroke-linecap: round; }
 .wire.bundle.lit { opacity: 0.95; }
 .focusing .wires.base .wire.bundle { opacity: 0.1; }
-.bundle-n { font: 600 11px var(--sans); fill: var(--ink2); paint-order: stroke; stroke: var(--bg, #0f141b); stroke-width: 3px; }
+.bundle-n { font: 600 11px var(--sans); fill: var(--ink2); paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
 .focusing .wires.base .bundle-n { opacity: 0.2; }
-.box .sg { display: block; font: 11px/1.45 var(--mono); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.box .sg .pa.add { color: var(--new); font-weight: 600; }
-.box .sg .pa.gone { color: var(--del); text-decoration: line-through; }
-.box .sg .rt { color: var(--ink); }
-.box .sg .rt.chg { color: var(--chg); font-weight: 600; }
+.tip .sg .pa.add { color: var(--new); font-weight: 600; }
+.tip .sg .pa.gone { color: var(--del); text-decoration: line-through; }
+.tip .v.chg { color: var(--chg); font-weight: 600; }
+.tip .meta .p { color: var(--new); } .tip .meta .m { color: var(--del); }
 .tip { position: fixed; z-index: 50; max-width: min(440px, calc(100vw - 16px)); padding: 9px 11px; border-radius: 9px;
   background: var(--card); border: 1px solid var(--rule); box-shadow: 0 8px 24px rgba(20, 30, 45, 0.16);
   font-size: 12.5px; line-height: 1.45; pointer-events: none; }
@@ -751,6 +764,7 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
   .minimap { display: none !important; }
   .mapwrap { height: 68vh; }
   .board { padding: 20px 20px 48px; }
+  .board.with-mini { padding: 20px 20px 48px; }
   .panel { padding: 16px 16px 40px; border-top: 1px solid var(--rule); }
 }
 @media (max-width: 640px) {
@@ -861,12 +875,14 @@ function blobUrl(path, line, baseSide) {
   document.getElementById("top").append(top);
   const repoLine = el("div", { class: "repo" });
   if (m.url) repoLine.append(el("a", { href: m.url, target: "_blank", rel: "noopener" }, `${m.slug} #${m.pr}`));
-  else repoLine.append(m.repo_name || "");
+  else repoLine.append(m.slug && m.pr ? `${m.slug} #${m.pr}` : m.repo_name || "");
   top.append(repoLine, el("h1", { text: m.title || "Changes" }));
-  const refs = el("div", { class: "refs" }, "Merging ", el("code", { text: m.head_label }), " into ",
-                  el("code", { text: m.base_label }));
-  if (m.author) refs.append(`, opened by ${m.author}`);
-  top.append(refs);
+  if (m.head_label && m.base_label) {
+    const refs = el("div", { class: "refs" }, "Merging ", el("code", { text: m.head_label }), " into ",
+                    el("code", { text: m.base_label }));
+    if (m.author) refs.append(`, opened by ${m.author}`);
+    top.append(refs);
+  }
 
   const did = [];
   if (s.added) did.push(`adds ${plural(s.added, "method")}`);
@@ -910,11 +926,17 @@ const store = {
 };
 const THEMES = ["auto", "light", "dark"];
 const THEME_LABEL = { auto: "Theme: match system", light: "Theme: light", dark: "Theme: dark" };
+const THEME_ICON = { auto: "◐", light: "☀", dark: "☾" };
 let themeBtn;
+function setThemeBtn(mode) {
+  themeBtn.textContent = THEME_ICON[mode];
+  themeBtn.setAttribute("aria-label", THEME_LABEL[mode]);
+  themeBtn.title = `${THEME_LABEL[mode]}. Click to switch between light, dark and your system's setting`;
+}
 function applyTheme(mode) {
   if (mode === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = mode;
-  if (themeBtn) themeBtn.textContent = THEME_LABEL[mode];
+  if (themeBtn) setThemeBtn(mode);
   paintMarkers();
 }
 
@@ -972,7 +994,7 @@ async function copyText(text) {
 (function actions() {
   const box = el("div", { class: "actions" });
   let mode = store.get("theme", "auto");
-  themeBtn = el("button", { class: "act", type: "button", title: "Switch between light, dark and your system's setting",
+  themeBtn = el("button", { class: "act icon", type: "button",
     onclick: () => { mode = THEMES[(THEMES.indexOf(mode) + 1) % THEMES.length]; store.set("theme", mode); applyTheme(mode); } });
   const copyBtn = el("button", { class: "act", type: "button", title: "Copy the summary and the warnings as Markdown, to paste into the PR",
     onclick: async () => {
@@ -984,7 +1006,7 @@ async function copyText(text) {
     } }, "Copy review notes");
   box.append(copyBtn, themeBtn);
   document.getElementById("top").append(box);
-  themeBtn.textContent = THEME_LABEL[mode];
+  setThemeBtn(mode);
   if (mode !== "auto") document.documentElement.dataset.theme = mode;
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => paintMarkers());
 })();
@@ -1023,19 +1045,6 @@ const state = { hide: new Set(), tests: testCount <= 12, sel: null, hover: null,
       el("span", { class: "ct", text: testCount }));
     bar.append(chip);
   }
-  const sample = (cls) => {
-    const s = document.createElementNS(SVGNS, "svg");
-    s.setAttribute("width", "30"); s.setAttribute("height", "10"); s.setAttribute("aria-hidden", "true");
-    const p = document.createElementNS(SVGNS, "path");
-    p.setAttribute("d", "M1,5 L23,5"); p.setAttribute("class", "wire " + cls);
-    p.setAttribute("marker-end", `url(#arrow-${cls.includes("hot-in") ? "in" : "base"})`);
-    p.style.opacity = 1;
-    s.append(p);
-    return s;
-  };
-  bar.append(el("span", { class: "linekey" },
-    el("span", null, sample(""), "calls"),
-    el("span", null, sample("likely"), "inferred calls")));
   bar.append(el("span", { class: "viewtoggle", role: "group", "aria-label": "View" },
     el("button", { type: "button", "data-view": "components", "aria-pressed": "false", onclick: () => setView("components"),
                    title: "Components and the calls between them (C)" }, "Components"),
@@ -1064,7 +1073,7 @@ let fromComponents = false, compsScroll = { left: 0, top: 0 };
 // fold to one row. A folded box keeps its lines, drawn from the row that stands for it.
 const folds = [];          // { row, body, ids, kind: "file" | "callers", label }
 const foldsOf = new Map(); // box id -> the folds it sits in, outermost first
-const LONG_CARD = 15;      // boxes in a card past which callers fold and signatures drop
+const LONG_CARD = 15;      // boxes in a card past which its files and callers start folded
 const base = document.createElementNS(SVGNS, "svg"); base.setAttribute("class", "wires base");
 const topSvg = document.createElementNS(SVGNS, "svg"); topSvg.setAttribute("class", "wires over");
 const markerPaths = {};
@@ -1125,19 +1134,6 @@ function splitSig(sig, lang) {
 
 // "(cart, coupon, idempotency_key=None) → Order", with a changed signature's new parameters marked,
 // its dropped ones struck through and a changed return type in amber.
-function sigLine(b) {
-  const now = splitSig(b.sig || "", b.lang);
-  if (!now) return null;
-  const was = b.sig_changed && b.old_sig ? splitSig(b.old_sig, b.lang) : null;
-  const parts = now.params.map(p => el("span", { class: was && !was.params.includes(p) ? "pa add" : "pa", text: p }));
-  if (was) for (const p of was.params) if (!now.params.includes(p)) parts.push(el("span", { class: "pa gone", text: p }));
-  const line = el("span", { class: "sg" }, "(");
-  parts.forEach((n, i) => { if (i) line.append(", "); line.append(n); });
-  line.append(")");
-  if (now.ret) line.append(" → ", el("span", { class: was && was.ret !== now.ret ? "rt chg" : "rt", text: now.ret }));
-  return line;
-}
-
 // ---------------------------------------------------------------- tooltips
 // A short note beside the pointer, for a method or a line, after a moment's hover.
 const tip = el("div", { class: "tip", role: "tooltip", hidden: true });
@@ -1168,16 +1164,25 @@ function boxTip(b) {
   const now = splitSig(b.sig || "", b.lang);
   const rows = [el("div", { class: "tt", text: b.qual })];
   if (now) {
-    rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Takes" }),
-      el("span", { class: "v" + (now.params.length ? "" : " none"), text: now.params.length ? now.params.join(", ") : "nothing" })));
+    // A parameter the change added is marked, and one it took away is shown struck through.
+    const was = b.sig_changed && b.old_sig ? splitSig(b.old_sig, b.lang) : null;
+    const params = now.params.map(p => el("span", { class: was && !was.params.includes(p) ? "pa add" : "pa", text: p }));
+    if (was) for (const p of was.params) if (!now.params.includes(p)) params.push(el("span", { class: "pa gone", text: p }));
+    const takes = el("span", { class: "v sg" + (params.length ? "" : " none") });
+    if (params.length) params.forEach((n, i) => { if (i) takes.append(", "); takes.append(n); });
+    else takes.append("nothing");
+    rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Takes" }), takes));
     rows.push(el("div", { class: "kv" }, el("span", { class: "k", text: "Returns" }),
-      el("span", { class: "v" + (now.ret ? "" : " none"), text: now.ret || "not declared" })));
+      el("span", { class: "v" + (now.ret ? "" : " none") + (was && was.ret !== now.ret ? " chg" : ""), text: now.ret || "not declared" })));
   }
   if (b.sig_changed && b.old_sig) rows.push(el("div", { class: "was", text: b.old_sig }));
   const what = b.status === "context"
     ? `calls ${plural((outEdges.get(b.id) || []).length, "changed method")}`
     : b.caller_total ? plural(b.caller_total, "caller") : "no callers";
-  rows.push(el("div", { class: "meta", text: `${WORD[b.status]}, ${what}` }));
+  const meta = el("div", { class: "meta", text: `${WORD[b.status]}, ${what}` });
+  if (b.plus || b.minus) meta.append(", ", el("span", { class: "p", text: "+" + (b.plus || 0) }), " ",
+                                     el("span", { class: "m", text: "−" + (b.minus || 0) }), " lines");
+  rows.push(meta);
   rows.push(el("div", { class: "where", text: `${b.path}:${b.line}` }));
   return rows;
 }
@@ -1203,25 +1208,26 @@ function contextName(b) {
   const owner = (b.container || "").split(".").pop();
   return owner && owner === file && b.qual.startsWith(b.container + ".") ? b.qual.slice(b.container.length + 1) : b.qual;
 }
-function boxNode(b) {
-  const sub = [];
-  if (b.status === "context") {
-    const hits = (outEdges.get(b.id) || []).length;
-    sub.push(`calls ${plural(hits, "changed method")}`);
-  } else {
-    if (b.container) sub.push(b.container);
-    sub.push(b.caller_total ? plural(b.caller_total, "caller") : "no callers");
-  }
-  const s = el("span", { class: "s" }, sub.join(", "));
+// A changed method is one line: its mark, its name and, only when something needs a look, a short tag.
+// Its signature, class, callers and line counts are in the hover note and the side panel. The name keeps an
+// overload's mark (deserialize #2), and the class goes in front only when the file has two methods of that
+// name in different classes (Client.send and AsyncClient.send).
+const ownName = (b) => b.container && b.qual.startsWith(b.container + ".") ? b.qual.slice(b.container.length + 1) : b.name;
+const sameName = new Map();
+for (const b of M.boxes) if (b.status !== "context") {
+  const k = b.path + "\0" + ownName(b);
+  sameName.set(k, (sameName.get(k) || 0) + 1);
+}
+function boxTag(b) {
   const h = hintFor.get(b.id);
-  if (h && h.level === "danger") s.prepend(el("span", { class: "flag", text: b.status === "deleted" ? "still called" : "callers break" }), ", ");
-  else if (b.sig_changed) s.prepend(el("span", { class: "warn", text: "new signature" }), ", ");
-  else if (b.note) s.prepend(el("span", { class: "warn", text: b.note.startsWith("Renamed") ? "renamed" : "moved" }), ", ");
-
-  const delta = el("span", { class: "d", "aria-hidden": "true" });
-  if (b.plus) delta.append(el("span", { class: "p", text: "+" + b.plus }));
-  if (b.minus) delta.append(el("span", { class: "m", text: "−" + b.minus }));
-
+  if (h && h.level === "danger") return el("span", { class: "t flag", text: b.status === "deleted" ? "still called" : "callers break" });
+  if (b.sig_changed) return el("span", { class: "t warn", text: "new signature" });
+  if (b.note) return el("span", { class: "t warn", text: b.note.startsWith("Renamed") ? "renamed" : "moved" });
+  return null;
+}
+function boxNode(b) {
+  const ctx = b.status === "context";
+  const owner = !ctx && b.container && sameName.get(b.path + "\0" + ownName(b)) > 1 ? b.container.split(".").pop() + "." : "";
   const label = `${WORD[b.status]}: ${b.sig || b.qual}, ${b.path} line ${b.line}`;
   const node = el("button", { class: `box ${b.status}`, type: "button", "data-id": b.id, "aria-label": label,
       onclick: () => select(state.sel === b.id ? null : b.id),
@@ -1231,9 +1237,9 @@ function boxNode(b) {
       onfocus: () => { state.hover = b.id; drawFocus(); },
       onblur: () => { state.hover = null; drawFocus(); } },
     el("span", { class: "g", "aria-hidden": "true", text: GLYPH[b.status] }),
-    el("span", { class: "b" }, el("span", { class: "n", text: b.status === "context" ? contextName(b) : b.name }),
-      b.status === "context" ? null : sigLine(b), s),
-    delta);
+    el("span", { class: "b" }, owner ? el("span", { class: "own", text: owner }) : null,
+      el("span", { class: "n", text: ctx ? contextName(b) : ownName(b) })),
+    ctx ? null : boxTag(b));
   boxEl.set(b.id, node);
   return node;
 }
@@ -1943,11 +1949,14 @@ function openComponent(id, push = true) {
 // ---------------------------------------------------------------- mini-map
 const mini = document.getElementById("minimap");
 let miniScale = 1;
+// Only a map more than twice the screen gets one, and then the board leaves room past its last cards, so
+// any card can be scrolled out from under it.
 function drawMinimap() {
-  const big = geo && state.view === "map" && (board.offsetWidth * zoom > mapEl.clientWidth + 40 || board.offsetHeight * zoom > mapEl.clientHeight + 40);
+  const big = !!geo && state.view === "map" && (board.offsetWidth * zoom > 2 * mapEl.clientWidth || board.offsetHeight * zoom > 2 * mapEl.clientHeight);
   mini.hidden = !big;
+  if (board.classList.contains("with-mini") !== big) board.classList.toggle("with-mini", big);
   if (!big) return;
-  const W = 180, H = 140;
+  const W = 150, H = 120;
   miniScale = Math.min(W / geo.w, H / geo.h);
   const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("width", Math.ceil(geo.w * miniScale)); svg.setAttribute("height", Math.ceil(geo.h * miniScale));
@@ -2187,20 +2196,81 @@ function withContext(block, b) {
   return block;
 }
 
+// Hints that say the same thing about a method of the same name in several classes ("ContentDecoder.has_data is
+// new", "GZipDecoder.has_data is new") read as one line, which opens to the classes. A hint with a number in it
+// stays on its own: "65 callers, in 3 classes" would read as 65 in all, not 65 each.
+function hintGroups(hints) {
+  const groups = [], byKey = new Map();
+  for (const h of hints) {
+    const b = boxes.get(h.box);
+    let rest = b && b.qual !== b.name && h.text.startsWith(b.qual) ? h.text.slice(b.qual.length) : null;
+    if (rest && /\d/.test(rest)) rest = null;
+    const key = rest === null ? null : `${h.level}\0${b.name}\0${rest}`;
+    if (key && byKey.has(key)) { byKey.get(key).items.push(h); continue; }
+    const g = { level: h.level, items: [h], name: b && b.name, rest, lang: b && b.lang };
+    if (key) byKey.set(key, g);
+    groups.push(g);
+  }
+  return groups;
+}
+const HINTS_SHOWN = 3;
+function hintItem(g) {
+  const lv = el("span", { class: "lv", "aria-hidden": "true", text: g.level === "danger" ? "!" : g.level === "warn" ? "~" : "i" });
+  if (g.items.length === 1) {
+    const h = g.items[0];
+    return el("li", { class: g.level }, el("button", { type: "button", onclick: () => select(h.box, true) }, lv, el("span", { text: h.text })));
+  }
+  const unit = ["go", "rust"].includes(g.lang) ? "types" : "classes";
+  const sub = el("ul", { class: "hintsub", hidden: true }, g.items.map(h => {
+    const b = boxes.get(h.box);
+    return el("li", null, el("button", { type: "button", onclick: () => select(h.box, true) }, b.qual.slice(0, -b.name.length - 1)));
+  }));
+  const head = el("button", { type: "button", "aria-expanded": "false",
+    onclick: () => { sub.hidden = !sub.hidden; head.setAttribute("aria-expanded", String(!sub.hidden)); } },
+    lv, el("span", null, `${g.name}${g.rest}, in ${g.items.length} ${unit}`, el("span", { class: "chev", "aria-hidden": "true" })));
+  return el("li", { class: g.level + " group" }, head, sub);
+}
+// A section the reader opens when they want it: a heading with its count.
+function folded(title, count, ...body) {
+  return el("details", { class: "fold-sec" }, el("summary", null, el("h2", null, title, el("span", { class: "ct", text: count }))), ...body);
+}
+function lineKey() {
+  const sample = (cls) => {
+    const s = document.createElementNS(SVGNS, "svg");
+    s.setAttribute("width", "26"); s.setAttribute("height", "10"); s.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", "M1,5 L19,5"); p.setAttribute("class", "wire " + cls);
+    p.setAttribute("marker-end", "url(#arrow-base)");
+    p.style.opacity = 1;
+    s.append(p);
+    return s;
+  };
+  return el("p", { class: "linekey" }, el("span", null, sample(""), "calls"), el("span", null, sample("likely"), "inferred calls"));
+}
+
 function renderOverview() {
-  const kids = [el("p", { class: "howto", text: "Click a method to see its callers and its change." })];
+  const kids = [el("p", { class: "howto", text: "Click a method to see its callers and its change." }), lineKey()];
   if (M.hints.length) {
-    kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: M.hints.length })));
-    kids.push(el("ul", { class: "hints" }, M.hints.map(h => el("li", { class: h.level },
-      el("button", { type: "button", onclick: () => select(h.box, true) },
-        el("span", { class: "lv", "aria-hidden": "true", text: h.level === "danger" ? "!" : h.level === "warn" ? "~" : "i" }),
-        el("span", { text: h.text }))))));
+    const groups = hintGroups(M.hints);
+    kids.push(el("h2", null, "Worth a look", el("span", { class: "ct", text: groups.length })));
+    // One more hint behind a button saves nothing: show it.
+    const more = groups.length > HINTS_SHOWN + 1 ? groups.slice(HINTS_SHOWN) : [];
+    const rest = el("ul", { class: "hints", hidden: true }, more.map(hintItem));
+    kids.push(el("ul", { class: "hints" }, groups.slice(0, groups.length - more.length).map(hintItem)));
+    if (more.length) {
+      const btn = el("button", { class: "showmore", type: "button", "aria-expanded": "false",
+        onclick: () => {
+          rest.hidden = !rest.hidden;
+          btn.setAttribute("aria-expanded", String(!rest.hidden));
+          btn.textContent = rest.hidden ? `Show ${more.length} more` : "Show fewer";
+        } }, `Show ${more.length} more`);
+      kids.push(rest, btn);
+    }
   }
   if (M.off_map.length) {
-    kids.push(el("h2", null, "Changed files not on the map", el("span", { class: "ct", text: M.off_map.length })));
-    kids.push(el("ul", { class: "offmap" }, M.off_map.map(f => el("li", null,
+    kids.push(folded("Changed files not on the map", M.off_map.length, el("ul", { class: "offmap" }, M.off_map.map(f => el("li", null,
       el("span", { class: "p", text: f.path }), el("span", { class: "r", text: f.reason }),
-      el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted }))))));
+      el("span", { class: "c" }, el("span", { class: "p2", text: "+" + f.added }), " ", el("span", { class: "m2", text: "−" + f.deleted })))))));
   }
   if (M.stopped_early) {
     kids.push(el("p", { class: "more warnline", text:
@@ -2209,17 +2279,17 @@ function renderOverview() {
   }
   const pr = M.partly_read || { changed: [], total: 0 };
   if (pr.total) {
-    kids.push(el("h2", null, "Files prmap could only partly read", el("span", { class: "ct", text: pr.total })));
-    kids.push(el("p", { class: "more", text: pr.changed.length
+    kids.push(folded("Files prmap could only partly read", pr.total, el("p", { class: "more", text: pr.changed.length
       ? `Methods in these changed files may be missing from the map, and so may calls from them: ${pr.changed.join(", ")}.` +
         (pr.total > pr.changed.length ? ` ${pr.total - pr.changed.length} more such files elsewhere in the repo may hide callers.` : "")
-      : `None of them is changed by this PR, but calls made from them may be missing.` }));
+      : `None of them is changed by this PR, but calls made from them may be missing.` })));
   }
   const key = (k, what) => el("span", null, el("kbd", { text: k }), what);
-  kids.push(el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
-    key("C", "components"), key("0", "fit"), key("Esc", "back")));
-  kids.push(el("p", { class: "foot", text:
-    `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` }));
+  kids.push(el("details", { class: "about", id: "about" }, el("summary", null, "Shortcuts and how this map was made"),
+    el("p", { class: "keys" }, key("/", "find"), key("F", "neighbours only"), key("L", "list"),
+      key("C", "components"), key("0", "fit"), key("Esc", "back"), key("?", "this note")),
+    el("p", { class: "foot", text:
+      `Calls are matched by imports, types and names. A dashed line is inferred, and says why. Compared ${M.meta.base_sha.slice(0, 8)} (merge base) with ${M.meta.head_sha.slice(0, 8)}, generated ${M.meta.generated}.` })));
   panel.replaceChildren(...kids);
 }
 
@@ -2389,6 +2459,11 @@ document.addEventListener("keydown", (ev) => {
   }
   if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   if (ev.key === "/") { ev.preventDefault(); document.querySelector(".find").focus(); }
+  else if (ev.key === "?") {
+    if (state.sel) select(null);
+    const about = document.getElementById("about");
+    if (about) { about.open = !about.open; if (about.open) about.scrollIntoView({ block: "nearest" }); }
+  }
   else if (ev.key === "f" || ev.key === "F") { if (state.sel) setIsolate(!state.isolate); }
   else if (ev.key === "-" || ev.key === "_") setZoom(zoom / 1.25);
   else if (ev.key === "+" || ev.key === "=") setZoom(zoom * 1.25);
