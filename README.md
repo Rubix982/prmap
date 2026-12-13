@@ -476,11 +476,15 @@ reviewer commented on, and the changed methods with something at stake
 reviewer commented on. "Both commented" means both looked there; their points
 may differ.
 
-Tried on the token test's answers as two reviewers of #18560 (a plain agent
-and one given prmap), it placed 7 of their 25 `file:line` mentions on methods
-of the map and 18 on methods elsewhere. No method was named by both: the
-plain agent pointed at the tests, the other at the controller and the
-service.
+On Adyen/agent-marketplace #1103, a 529-method Go PR reviewed by CodeRabbit
+(62 comments) and Gemini (7), it placed 28 comments on methods of the map.
+No method drew comments from both: CodeRabbit's were on 23 methods, and all
+five of Gemini's said a file lacked an import. Neither commented on
+`CanonicalRoot`, whose behaviour changed and which 31 callers outside the PR
+use, the first of 55 such methods on the list. Tried on the token test's answers as two
+reviewers of DolphinScheduler #18560 (a plain agent and one given prmap), it
+placed 7 of their 25 `file:line` mentions on methods of the map and 18 on
+methods elsewhere; again no method was named by both.
 
 ### What the description says
 

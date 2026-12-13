@@ -113,7 +113,10 @@ def from_text(text: str, reviewer: str, source: str) -> list[dict]:
 
 def _clean(text: str) -> str:
     t = referee.NOISE.sub(" ", referee.FENCE.sub(" ", text))
+    t = re.sub(r"<[^>\n]{1,400}>", " ", t)  # CodeRabbit's badges (<picture><img …>), <sub>, <br>
     t = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", t.strip(), flags=re.M)
+    # A severity line first ("_⚠️ Potential issue_ | _🟠 Major_"): keep it short, the point follows.
+    t = re.sub(r"_([^_\n]{1,40})_\s*\|\s*_([^_\n]{1,40})_", r"\1, \2:", t)
     t = " ".join(t.replace("**", "").split())
     return t if len(t) <= MAX_TEXT else t[:MAX_TEXT - 1] + "…"
 
@@ -176,6 +179,11 @@ def summarize(model: dict, items: list[dict]) -> dict:
                "new signature, callers outside the change" if b.get("sig_changed") and outside else None)
         if why:
             unflagged.append({"box": b["id"], "method": b["qual"], "why": why, "callers": len(outside)})
+    # Breaking callers first, then the methods most code outside the change depends on.
+    unflagged.sort(key=lambda u: (u["why"] != "callers break", -u["callers"], u["method"]))
+    for u in unflagged:
+        if u["callers"] and u["why"] != "callers break":
+            u["why"] += f" ({u['callers']} {'caller' if u['callers'] == 1 else 'callers'})"
     return {"reviewers": reviewers, "both": both, "only": only, "unflagged": unflagged}
 
 
