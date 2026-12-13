@@ -1,0 +1,31 @@
+{
+ "pr": "18284",
+ "arm": "C",
+ "rep": "1",
+ "turns": 2,
+ "cost": 0.0691954,
+ "wall_s": 31,
+ "input": 6,
+ "cache_write": 21461,
+ "cache_read": 4309,
+ "output": 1510,
+ "prompt_chars": 1233,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 27286,
+ "answer": "The PR changes 13 HTTP endpoints. At-risk callers are the unchanged callers of three methods whose behaviour changed. I used the prmap call graph and did not open the source to confirm it.\n\nCallers of the lineage and list service methods whose signatures changed are all inside the PR. Those calls were updated, so nothing outside the PR breaks on signature.\n\nWhat changes is behaviour. `taskDependentMsg` now looks up the project, throws `ServiceException(PROJECT_NOT_FOUND)` if it is missing, and runs the project permission check. The result is that workflow update, move and delete now also depend on that check passing for the logged-in user.\n\nI left `POST /projects/{projectCode}/workflow-definition/batch-copy` out. prmap marks its path to `updateDagDefine` as probably not taken, because `doBatchOperateWorkflowDefinition` skips `updateDagDefine` when copying.\n\n`PythonGateway.createOrUpdateWorkflow` also reaches the changed code, but it isn't an HTTP route, so it is not in ENDPOINTS.\n\nENDPOINTS\nGET /projects/{projectCode}/lineages/list\nGET /projects/{projectCode}/lineages/query-by-name\nGET /projects/{projectCode}/lineages/query-dependent-tasks\nGET /projects/{projectCode}/lineages/{workFlowCode}\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nGET /projects/{projectCode}/workflow-definition/query-workflow-definition-list\nGET /projects/{projectCode}/workflow-definition/query-task-definition-list\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPUT /projects/{projectCode}/workflow-definition/{code}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:656 (`updateWorkflowDefinition` calls `updateDagDefine`, which can now raise the permission or project-not-found error)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1415 (`doBatchOperateWorkflowDefinition` calls `updateDagDefine`, used by batch-move)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261 (`updateWorkflowDefinition` can now raise the new errors for the Python gateway)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:608 (`deleteWorkflowDefinitionByCode` can now raise the new errors)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:822 (`batchDeleteWorkflowDefinitionByCodes` calls `deleteWorkflowDefinitionByCode` inside its loop, so one failure can abort the batch)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a08de7bb4feecf625735d87d8e57d70591061ec1..HEAD"
+   },
+   "result_chars": 38337,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

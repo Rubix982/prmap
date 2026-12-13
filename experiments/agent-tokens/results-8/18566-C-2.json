@@ -1,0 +1,31 @@
+{
+ "pr": "18566",
+ "arm": "C",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.024878599999999997,
+ "wall_s": 36,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 21266,
+ "output": 2274,
+ "prompt_chars": 1193,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 23546,
+ "answer": "The endpoint list comes from prmap's entry-point chains. I did not open the source to verify them separately.\n\nCaller-check scope: the unchanged callers of the changed methods are the controller and PythonGateway calls listed in AT RISK. Those calls now go through the new datasource permission check. Behaviour changes in two ways:\n- **New failure mode:** a call can now throw `ServiceException` with `RESOURCE_NOT_EXIST_OR_NO_PERMISSION` if the user lacks access to a datasource a task references.\n- **Reordering:** the new `updateTask` null/parameter validation runs before the timeout handling, and `switchWorkflowDefinitionVersion` now checks permission before it switches the version.\n\nThe PythonGateway calls are not HTTP endpoints, but they reach the same changed code.\n\nTwo chains are marked \"likely not taken\" by prmap, so I left their endpoints out:\n- In `batch-copy`, `updateDagDefine` is likely not reached, but `createDagDefine` is, so `batch-copy` stays in ENDPOINTS.\n- In `batch-move`, `createDagDefine` is likely not reached, but `updateDagDefine` is, so `batch-move` stays in ENDPOINTS.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:149 (switchVersion now checks datasource permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:245 (releaseTaskDefinition now checks permission when going ONLINE)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java:343 (updateTaskWithUpstream calls updateTask, which now validates and checks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:312 (switchWorkflowDefinitionVersion now checks permission before switching)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255 (onlineWorkflowDefinition now checks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358 (onlineWorkflowDefinition now checks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:268 (createWorkflowDefinition calls createDagDefine, which now checks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:658 (updateWorkflowDefinition calls updateDagDefine, which now checks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1418 (doBatchOperateWorkflowDefinition calls createDagDefine)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1427 (doBatchOperateWorkflowDefinition calls updateDagDefine)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188 (updateWorkflowInstance now checks permission)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261 (updateWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266 (createWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280 (onlineWorkflowDefinition)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333 (onlineWorkflowDefinition, via createOrUpdateSchedule)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365 (onlineWorkflowDefinition, via execWorkflowInstance)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531 (onlineWorkflowDefinition, via getWorkflowInfo)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "29a04ecef280b0177b3fabeabb2f0e16679d5422..HEAD"
+   },
+   "result_chars": 27310,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

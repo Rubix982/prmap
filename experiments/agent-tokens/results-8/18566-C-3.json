@@ -1,0 +1,47 @@
+{
+ "pr": "18566",
+ "arm": "C",
+ "rep": "3",
+ "turns": 4,
+ "cost": 0.0351693,
+ "wall_s": 40,
+ "input": 8,
+ "cache_write": 1304,
+ "cache_read": 38233,
+ "output": 2807,
+ "prompt_chars": 1193,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 42352,
+ "answer": "Good enough; I'm relying on the map's entry points.\n\n**Answer**\n\n1. **Endpoints.** Each endpoint below reaches a method the PR changed. Most of them end in the new `TaskDatasourcePermissionChecker.checkPermission`. `PUT /projects/{projectCode}/workflow-definition/{code}` also reaches `onlineWorkflowDefinition`, which now passes `loginUser` on to `checkWorkflowDefinitionIsValidated`. The Python gateway entry points (`PythonGateway.createOrUpdateWorkflow`, `execWorkflowInstance`, `getWorkflowInfo`) also reach the change, but they are not HTTP routes.\n\n2. **At risk.** These callers sit outside the changed code and may now see a new failure. `checkPermission` can throw `ServiceException(RESOURCE_NOT_EXIST_OR_NO_PERMISSION)`, and it can also throw if `TaskPluginManager.parseTaskParameters` fails on a task. I didn't open the code at these call sites. The list comes from prmap's callers of the changed methods.\n   - `WorkflowDefinitionController.java:128` calls `createWorkflowDefinition`, which now reaches the check through `createDagDefine`.\n   - `WorkflowDefinitionController.java:156` (batch-copy) and `:181` (batch-move) call `batchCopyWorkflowDefinition` and `batchMoveWorkflowDefinition`. These go through `doBatchOperateWorkflowDefinition`, which now checks at `WorkflowDefinitionServiceImpl.java:1418` (copy, `createDagDefine`) and `:1427` (move, `updateDagDefine`).\n   - `WorkflowDefinitionController.java:249` calls `updateWorkflowDefinition`, which reaches `updateDagDefine` at `WorkflowDefinitionServiceImpl.java:658`.\n   - `WorkflowDefinitionController.java:255` and `:358` call `onlineWorkflowDefinition`, which now also checks datasource permission.\n   - `TaskDefinitionController.java:93` calls `updateTaskWithUpstream`, which calls `updateTask` at `TaskDefinitionServiceImpl.java:343`. `updateTask` also moves its null and parameter validation ahead of the later timeout and early-return logic.\n   - `PythonGateway.java:261` and `:266` call `updateWorkflowDefinition` and `createWorkflowDefinition`.\n   - `PythonGateway.java:280`, `:333`, `:365` and `:531` call `onlineWorkflowDefinition`.\n   - `WorkflowDefinitionController.java:312` calls `switchWorkflowDefinitionVersion`. That method now checks permission before `processService.switchVersion`, so a rejected switch no longer changes the stored version.\n\nENDPOINTS\nGET /projects/{projectCode}/task-definition/{code}/versions/{version}\nGET /projects/{projectCode}/workflow-definition/{code}/versions/{version}\nPOST /projects/{projectCode}/task-definition/{code}/release\nPOST /projects/{projectCode}/workflow-definition\nPOST /projects/{projectCode}/workflow-definition/batch-copy\nPOST /projects/{projectCode}/workflow-definition/batch-move\nPOST /projects/{projectCode}/workflow-definition/{code}/release\nPUT /projects/{projectCode}/task-definition/{code}/with-upstream\nPUT /projects/{projectCode}/workflow-definition/{code}\nPUT /projects/{projectCode}/workflow-instances/{id}\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:93\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:149\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/TaskDefinitionController.java:245\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:128\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:156\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:181\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:249\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:255\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:312\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:358\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowInstanceController.java:188\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:266\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:280\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:333\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:365\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:531\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:268\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:658\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1418\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1427\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/TaskDefinitionServiceImpl.java:343",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "29a04ecef280b0177b3fabeabb2f0e16679d5422..HEAD"
+   },
+   "result_chars": 27310,
+   "error": false
+  },
+  {
+   "name": "mcp__prmap__callers",
+   "input": {
+    "method": "createWorkflowDefinition"
+   },
+   "result_chars": 1000,
+   "error": true
+  },
+  {
+   "name": "mcp__prmap__callers",
+   "input": {
+    "method": "updateWorkflowDefinition"
+   },
+   "result_chars": 981,
+   "error": true
+  }
+ ],
+ "stderr": ""
+}

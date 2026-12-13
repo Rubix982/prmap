@@ -14,7 +14,8 @@ with the tools). After the map was changed to carry what they missed, a sixth ro
 seventh on five fresh ones put the tools at 74% fewer tokens and 60% less money than the plain agent, with 58 of
 60 endpoints found against its 57, and the text at 59% fewer tokens. On these PRs the saving comes mostly from the
 largest; prmap's one wrong endpoint, a link through a branch the request never takes, was repeated by agents
-given the map.
+given the map. Once the map marked that step as likely not taken, an eighth round on that PR and the one other PR
+the mark changes had no wrong endpoint in 12 runs, against 5 in the 6 before on that PR, and lost none.
 
 ## What was run
 
@@ -287,8 +288,43 @@ After this run, the trace was changed to check the plainest such branch: a step 
 `if (flag)` or its `else`, reached from a call that passes `true` or `false` written out (`prmap/branch.py`). The
 step is kept, marked "likely not taken" with the reason, and the chain no longer counts as sure. On the ten PRs of
 the sixth and seventh runs this changes two maps: #18284's batch-copy chain, and on #18566 one half of each of
-batch-copy's and batch-move's chains, each of which still reaches a changed method through its own branch. It has
-not been measured with agents.
+batch-copy's and batch-move's chains, each of which still reaches a changed method through its own branch. The
+eighth run measures it.
+
+## Eighth run: the two PRs the branch check changes (2026-12-13)
+
+#18284 and #18566 mapped again after the branch check (commit fffbce7). Each text differs from the one its PR was
+last run with (the seventh run's for #18284, the sixth's for #18566) only by the marked lines: one on #18284, two
+on #18566. Arms B and C only, three runs each, the PRs and arms taking turns as before: 12 runs, $0.60. Text in
+`maps-8/`, answers in `results-8/`.
+
+| PR | Arm | Tokens, before → after | Turns, before → after | Endpoints found, before and after | Wrong, before → after |
+|---|---|---|---|---|---|
+| #18284 | B, text | 70,474 → 87,975 | 3.0 → 3.7 | 33 of 33 | 2 → 0 |
+| #18284 | C, tools | 27,127 → 27,360 | 2.0 → 2.0 | 33 of 33 | 3 → 0 |
+| #18566 | B, text | 45,376 → 47,250 | 3.3 → 3.0 | 30 of 30 | 0 → 0 |
+| #18566 | C, tools | 28,529 → 35,835 | 2.3 → 3.0 | 30 of 30 | 0 → 0 |
+
+Tokens and turns are means over three runs. The money is left out: with two PRs instead of five, a PR's next run
+came within minutes, while its cached prompt was still there, so it is not comparable with the earlier runs.
+
+- **#18284: no answer named batch-copy**, against five of six before, and each of the six said why. The three
+  arm B agents each read the code around the two calls in `doBatchOperateWorkflowDefinition` before leaving the
+  route out. In the seventh run two of three had read it too, and one of those still named the route, so reading
+  the code was not enough on its own; with the mark, all three concluded the same. The three arm C agents took
+  the map's word: one `pr_map` call each, two turns, and one wrote that it had not opened the source.
+- **Arm B's 25% more tokens on #18284 do not come from checking the mark.** Two of its runs took a fourth turn,
+  one to read the batch-delete code and one to repeat a search that had failed. At three runs each, that is
+  within how much runs vary.
+- **#18566: every answer kept both batch routes.** Here the mark rules out one branch of each chain, and each
+  route still reaches a changed method through the other. One arm C answer opened with "Two chains are marked
+  'likely not taken' by prmap, so I left their endpoints out", then kept both in its list, so the mark can be
+  misread in prose even when the list comes out right.
+
+So the fix corrected the one wrong endpoint the map had on these PRs, without costing a right one. It did not
+change how closely the tools arm follows the map: those agents now repeat a correct list instead of a wrong one,
+and a branch the check cannot read (a comparison, an enum, a field) would mislead them as before. This is one
+route on one PR, through the one kind of branch the check reads.
 
 ## What this does not show
 
@@ -320,4 +356,5 @@ python experiments/agent-tokens/grade.py results-2
 # fifth run: python make_maps.py DIR maps-5 18566 18564 18561 18560 18557, then PRMAP_RUN=5 run.py DIR 18566:C:1 ...
 # sixth run: python make_maps.py DIR maps-6 18566 18564 18561 18560 18557, then PRMAP_RUN=6 run.py DIR 18566:B:1 ...
 # seventh run: python make_maps.py DIR maps-7 18368 18316 18300 18284 18279, then PRMAP_RUN=7 run.py DIR 18368:A:1 ...
+# eighth run: python make_maps.py DIR maps-8 18284 18566, then PRMAP_RUN=8 run.py DIR 18284:B:1 18284:C:1 ...
 ```

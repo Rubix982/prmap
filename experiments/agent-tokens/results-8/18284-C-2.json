@@ -1,0 +1,31 @@
+{
+ "pr": "18284",
+ "arm": "C",
+ "rep": "2",
+ "turns": 2,
+ "cost": 0.019819,
+ "wall_s": 32,
+ "input": 6,
+ "cache_write": 0,
+ "cache_read": 25770,
+ "output": 1723,
+ "prompt_chars": 1233,
+ "is_error": false,
+ "subtype": "success",
+ "model": [
+  "claude-sonnet-5-5"
+ ],
+ "total_tokens": 27499,
+ "answer": "The PR changes seven controller endpoints directly. Six more reach changed code through the service layer. `batch-copy` is probably not affected. I took all of this from the prmap output and did not open the source myself.\n\n**Endpoints**\n- The seven direct ones are the changed lineage and workflow-definition list controller methods.\n- `DELETE /projects/{projectCode}/workflow-definition/{code}` and `POST .../batch-delete` reach `deleteWorkflowDefinitionByCode`, which now passes `loginUser` into the changed `taskDependentMsg`.\n- `PUT .../workflow-definition/{code}` and `POST .../batch-move` reach `updateDagDefine`, which now passes `loginUser` into the changed `taskUsedInOtherTaskValid`.\n- `POST .../batch-copy` is excluded. prmap says `doBatchOperateWorkflowDefinition` calls `updateDagDefine` only when `isCopy` is false, and `batchCopyWorkflowDefinition` passes true.\n\n**At risk**\n- `taskDependentMsg` now throws `ServiceException(PROJECT_NOT_FOUND)` when the project is missing. It also runs `checkProjectAndAuthThrowException`, so a caller without workflow-definition permission on the project gets an exception.\n- Several callers outside the PR's changed code are exposed to those new exceptions through `deleteWorkflowDefinitionByCode` and `updateDagDefine`. Their own lines are unchanged.\n- The `PythonGateway` call is the one most likely to be surprised, because it is not a normal controller path.\n- prmap found no other callers of the changed service methods outside the PR.\n\nENDPOINTS\nGET /projects/{projectCode}/lineages/list\nGET /projects/{projectCode}/lineages/query-by-name\nGET /projects/{projectCode}/lineages/query-dependent-tasks\nGET /projects/{projectCode}/lineages/{workFlowCode}\nPOST /projects/{projectCode}/lineages/tasks/verify-delete\nGET /projects/{projectCode}/workflow-definition/query-workflow-definition-list\nGET /projects/{projectCode}/workflow-definition/query-task-definition-list\nDELETE /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-delete\nPUT /projects/{projectCode}/workflow-definition/{code}\nPOST /projects/{projectCode}/workflow-definition/batch-move\n\nAT RISK\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:656 (updateWorkflowDefinition calls updateDagDefine, which can now throw ServiceException from taskDependentMsg)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:1415 (doBatchOperateWorkflowDefinition calls updateDagDefine, same new exception on batch-move)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowDefinitionServiceImpl.java:822 (batchDeleteWorkflowDefinitionByCodes calls deleteWorkflowDefinitionByCode, which can now throw a permission or project-not-found exception)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/WorkflowDefinitionController.java:608 (deleteWorkflowDefinitionByCode, same new exception)\ndolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/PythonGateway.java:261 (updateWorkflowDefinition reaches updateDagDefine, which can now throw)",
+ "tools": [
+  {
+   "name": "mcp__prmap__pr_map",
+   "input": {
+    "target": "a08de7bb4feecf625735d87d8e57d70591061ec1..HEAD"
+   },
+   "result_chars": 38337,
+   "error": false
+  }
+ ],
+ "stderr": ""
+}

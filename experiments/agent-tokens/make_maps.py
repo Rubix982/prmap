@@ -1,7 +1,7 @@
 """Map the experiment's five PRs with this checkout of prmap: the text each agent in arm B was given goes to
 maps/<pr>.txt; the full analysis goes to the scratch folder given (it carries whole files, so it stays out of git).
 
-    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR [PR ...]]   # MAPS_DIR: maps, maps-2, ... maps-7
+    python experiments/agent-tokens/make_maps.py SCRATCH_DIR [MAPS_DIR [PR ...]]   # MAPS_DIR: maps, maps-2, ... maps-8
 """
 import contextlib, io, json, subprocess, sys, time
 from pathlib import Path
@@ -24,6 +24,8 @@ FRESH_4 = [18602, 18597, 18584, 18590, 18569]
 FRESH_5 = [18566, 18564, 18561, 18560, 18557]
 # The seventh run's, after the text was shortened again (commit d879412): the next five by the rule (2026-12-13).
 # The sixth run maps FRESH_5 again with that text.
+# The eighth maps 18284 and 18566 again after the branch check (commit fffbce7): of the fifth and seventh runs'
+# PRs, the only two where it marks a step.
 FRESH_7 = [18368, 18316, 18300, 18284, 18279]
 
 if __name__ == "__main__":

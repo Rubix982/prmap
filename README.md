@@ -360,7 +360,10 @@ With the map, agents kept close to its list. prmap listed one route that a
 request never actually takes to the change (a call in the other branch of an
 `if (isCopy)`), and the agents given the map named it five times in six runs,
 while the plain agent left it out every time. prmap now marks that step
-"likely not taken" and says why; that has not been measured with agents yet. In the round before, the
+"likely not taken" and says why. In a rerun, none of the six answers on that
+PR named the route, and on the one other PR the mark changes, where it rules
+out one branch of each of two routes that still reach the change through the
+other, all six kept both. In the round before, the
 map's two gaps (a route that calls another route's handler, responses that
 change through `@JsonIgnore`) cost the prmap arms endpoints the plain agent
 found; both are now covered, and in a rerun on those PRs every run found the

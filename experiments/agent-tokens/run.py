@@ -12,6 +12,7 @@ and time. Graded afterwards, by reading the code: the endpoints each answer name
     PRMAP_RUN=5 python experiments/agent-tokens/run.py ... 18566:C:1   # fifth run: arm C, prmap as MCP tools
     PRMAP_RUN=6 ... 18566:B:1 18566:C:1   # sixth: the fifth run's PRs with the shortened map (B and C only)
     PRMAP_RUN=7 ... 18368:A:1 ...         # seventh: five fresh PRs, all three arms
+    PRMAP_RUN=8 ... 18284:B:1 18284:C:1 ...  # eighth: two PRs again, after the branch check (B and C only)
 
 Arm C (added 2026-12-13): the question with prmap's MCP server available (`prmap mcp`) instead of its text, and
 an introduction like arm B's that names the tools and the target to load. Its read-only tools are allowed; the

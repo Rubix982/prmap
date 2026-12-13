@@ -1,0 +1,426 @@
+PR apache/dolphinscheduler#18284: [Fix-18283][API] Add project permission check on workflow lineage and workflow-definition list endpoints
+base a08de7bb4f, head 6ca86b8627
+<- X file:N: X calls the method above on line N of file. (inferred: …): no proof of the link, and why.
+BREAKS: the call no longer fits the new signature. E1, E2…: the entry points listed after the methods.
+Files are named by their last part; the full path of each is under "Files named above" at the end.
+Each method's changed lines are under it, and every other changed line outside the tests is under
+OTHER CHANGES, so together they are the whole change apart from test files.
+To find callers prmap read 3,119 files at the head commit (2,528 Java, 583 JavaScript/TypeScript, 8 Python). It does not read other files (XML, SQL, YAML, templates), so it cannot see calls made from them.
+Each caller list is every call to that method prmap found in those files, through interfaces and base classes included; calls by reflection or through a stored function value are not seen.
+
+! WorkflowLineageServiceImpl.taskDependentMsg now raises ServiceException
+
+CHANGED WorkflowDefinitionController.getWorkflowListByProjectCode  getWorkflowListByProjectCode(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode): Result<List<DependentSimplifyDefinition>>  WorkflowDefinitionController.java:562-573  (+2 -1)
+  is itself an entry point: GET /projects/{projectCode}/workflow-definition/query-workflow-definition-list  (@RequestMapping("projects/{projectCode}/workflow-definition") @GetMapping(value = "/query-workflow-definition-list"))
+  returned before: Result.success(workflowDefinitionService.queryWorkflowDefinitionListByProjectCode(projectCode))
+  now returns: Result.success(workflowDefinitionService.queryWorkflowDefinitionListByProjectCode(loginUser, projectCode))
+    @@ 570
+                                                                                    @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode) {
+    -     return Result.success(workflowDefinitionService.queryWorkflowDefinitionListByProjectCode(projectCode));
+    +     return Result.success(
+    +             workflowDefinitionService.queryWorkflowDefinitionListByProjectCode(loginUser, projectCode));
+      }
+
+CHANGED WorkflowDefinitionController.getTaskListByWorkflowDefinitionCode  getTaskListByWorkflowDefinitionCode(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "workflowDefinitionCode") Long workflowDefinitionCode): Result<List<DependentSimplifyDefinition>>  WorkflowDefinitionController.java:582-595  (+1 -1)
+  is itself an entry point: GET /projects/{projectCode}/workflow-definition/query-task-definition-list  (@RequestMapping("projects/{projectCode}/workflow-definition") @GetMapping(value = "/query-task-definition-list"))
+  returned before: Result.success(workflowDefinitionService .queryTaskDefinitionListByWorkflowDefinitionCode(projectCode, workflowDefinitionCode))
+  now returns: Result.success(workflowDefinitionService .queryTaskDefinitionListByWorkflowDefinitionCode(loginUser, projectCode, workflowDefinitionCode))
+    @@ 593
+          return Result.success(workflowDefinitionService
+    -             .queryTaskDefinitionListByWorkflowDefinitionCode(projectCode, workflowDefinitionCode));
+    +             .queryTaskDefinitionListByWorkflowDefinitionCode(loginUser, projectCode, workflowDefinitionCode));
+      }
+
+CHANGED WorkflowLineageController.queryWorkFlowLineageByName  queryWorkFlowLineageByName(@Parameter(hidden = true) @RequestAttribute(value = SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "workflowDefinitionName", required = false) String workflowDefinitionName): Result<List<WorkFlowRelationDetail>>  WorkflowLineageController.java:69-80  (+1 -1)
+  tests calling it: 1, in WorkflowTaskLineageControllerTest.java
+  is itself an entry point: GET /projects/{projectCode}/lineages/query-by-name  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/query-by-name"))
+    @@ 77
+      List<WorkFlowRelationDetail> workFlowLineages =
+    -         workflowLineageService.queryWorkFlowLineageByName(projectCode, workflowDefinitionName);
+    +         workflowLineageService.queryWorkFlowLineageByName(loginUser, projectCode, workflowDefinitionName);
+      return Result.success(workFlowLineages);
+
+CHANGED WorkflowLineageController.queryWorkFlowLineageByCode  queryWorkFlowLineageByCode(@Parameter(hidden = true) @RequestAttribute(value = SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @PathVariable(value = "workFlowCode") long workFlowCode): Result<Map<String, Object>>  WorkflowLineageController.java:82-95  (+2 -1)
+  is itself an entry point: GET /projects/{projectCode}/lineages/{workFlowCode}  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/{workFlowCode}"))
+    @@ 88
+                                                                @PathVariable(value = "workFlowCode") long workFlowCode) {
+    - WorkFlowLineage workFlowLineage = workflowLineageService.queryWorkFlowLineageByCode(projectCode, workFlowCode);
+    + WorkFlowLineage workFlowLineage =
+    +         workflowLineageService.queryWorkFlowLineageByCode(loginUser, projectCode, workFlowCode);
+      Map<String, Object> result = new HashMap<>();
+
+CHANGED WorkflowLineageController.queryWorkFlowLineage  queryWorkFlowLineage(@Parameter(hidden = true) @RequestAttribute(value = SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode): Result<Map<String, Object>>  WorkflowLineageController.java:97-111  (+1 -1)
+  is itself an entry point: GET /projects/{projectCode}/lineages/list  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/list"))
+    @@ 103
+      Map<String, Object> result = new HashMap<>();
+    - WorkFlowLineage workFlowLineage = workflowLineageService.queryWorkFlowLineage(projectCode);
+    + WorkFlowLineage workFlowLineage = workflowLineageService.queryWorkFlowLineage(loginUser, projectCode);
+      result.put(Constants.DATA_LIST, workFlowLineage);
+
+CHANGED WorkflowLineageController.verifyTaskCanDelete  verifyTaskCanDelete(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "workflowDefinitionCode") long workflowDefinitionCode, @RequestParam(value = "taskCode") long taskCode): Result<Map<String, Object>>  WorkflowLineageController.java:122-143  (+1 -1)
+  is itself an entry point: POST /projects/{projectCode}/lineages/tasks/verify-delete  (@RequestMapping("projects/{projectCode}/lineages") @PostMapping(value = "/tasks/verify-delete"))
+    @@ 136
+      Optional<String> taskDepMsg =
+    -         workflowLineageService.taskDependentMsg(projectCode, workflowDefinitionCode, taskCode);
+    +         workflowLineageService.taskDependentMsg(loginUser, projectCode, workflowDefinitionCode, taskCode);
+      if (taskDepMsg.isPresent()) {
+
+CHANGED WorkflowLineageController.queryDependentTasks  queryDependentTasks(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser, @Parameter(name = "projectCode", description = "PROJECT_CODE", required = true) @PathVariable long projectCode, @RequestParam(value = "workFlowCode") long workFlowCode, @RequestParam(value = "taskCode", required = false) Long taskCode): Result<Map<String, Object>>  WorkflowLineageController.java:148-166  (+2 -1)
+  is itself an entry point: GET /projects/{projectCode}/lineages/query-dependent-tasks  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/query-dependent-tasks"))
+    @@ 161
+      List<DependentLineageTask> dependentLineageTaskList =
+    -         workflowLineageService.queryDependentWorkflowDefinitions(projectCode, workFlowCode, taskCode);
+    +         workflowLineageService.queryDependentWorkflowDefinitions(loginUser, projectCode, workFlowCode,
+    +                 taskCode);
+      result.put(Constants.DATA_LIST, dependentLineageTaskList);
+
+CHANGED WorkflowDefinitionService.queryWorkflowDefinitionListByProjectCode  queryWorkflowDefinitionListByProjectCode(User loginUser, long projectCode): List<DependentSimplifyDefinition>  WorkflowDefinitionService.java:174-174  (+1 -1)
+  was queryWorkflowDefinitionListByProjectCode(long projectCode): List<DependentSimplifyDefinition>
+  <- WorkflowDefinitionController.getWorkflowListByProjectCode WorkflowDefinitionController.java:572  [in this PR]
+  reached from E7 (1 method on the way)
+    @@ 174
+    - List<DependentSimplifyDefinition> queryWorkflowDefinitionListByProjectCode(long projectCode);
+    + List<DependentSimplifyDefinition> queryWorkflowDefinitionListByProjectCode(User loginUser, long projectCode);
+
+CHANGED WorkflowDefinitionService.queryTaskDefinitionListByWorkflowDefinitionCode  queryTaskDefinitionListByWorkflowDefinitionCode(User loginUser, long projectCode, Long workflowDefinitionCode): List<DependentSimplifyDefinition>  WorkflowDefinitionService.java:179-180  (+1 -1)
+  was queryTaskDefinitionListByWorkflowDefinitionCode(long projectCode, Long workflowDefinitionCode): List<DependentSimplifyDefinition>
+  <- WorkflowDefinitionController.getTaskListByWorkflowDefinitionCode WorkflowDefinitionController.java:594  [in this PR]
+  reached from E6 (1 method on the way)
+    @@ 179
+    - List<DependentSimplifyDefinition> queryTaskDefinitionListByWorkflowDefinitionCode(long projectCode,
+    + List<DependentSimplifyDefinition> queryTaskDefinitionListByWorkflowDefinitionCode(User loginUser, long projectCode,
+                                                                                        Long workflowDefinitionCode);
+
+CHANGED WorkflowLineageService.queryWorkFlowLineageByName  queryWorkFlowLineageByName(User loginUser, long projectCode, String workflowDefinitionName): List<WorkFlowRelationDetail>  WorkflowLineageService.java:33-34  (+2 -1)
+  was queryWorkFlowLineageByName(long projectCode, String workflowDefinitionName): List<WorkFlowRelationDetail>
+  <- WorkflowLineageController.queryWorkFlowLineageByName WorkflowLineageController.java:78  [in this PR]
+  reached from E3 (1 method on the way, 1 test not followed)
+    @@ 32
+    - List<WorkFlowRelationDetail> queryWorkFlowLineageByName(long projectCode, String workflowDefinitionName);
+    + List<WorkFlowRelationDetail> queryWorkFlowLineageByName(User loginUser, long projectCode,
+    +                                                         String workflowDefinitionName);
+
+CHANGED WorkflowLineageService.queryWorkFlowLineageByCode  queryWorkFlowLineageByCode(User loginUser, long projectCode, long workflowDefinitionCode): WorkFlowLineage  WorkflowLineageService.java:36-36  (+1 -1)
+  was queryWorkFlowLineageByCode(long projectCode, long workflowDefinitionCode): WorkFlowLineage
+  <- WorkflowLineageController.queryWorkFlowLineageByCode WorkflowLineageController.java:90  [in this PR]
+  reached from E5 (1 method on the way)
+    @@ 34
+    - WorkFlowLineage queryWorkFlowLineageByCode(long projectCode, long workflowDefinitionCode);
+    + WorkFlowLineage queryWorkFlowLineageByCode(User loginUser, long projectCode, long workflowDefinitionCode);
+
+CHANGED WorkflowLineageService.queryWorkFlowLineage  queryWorkFlowLineage(User loginUser, long projectCode): WorkFlowLineage  WorkflowLineageService.java:38-38  (+1 -1)
+  was queryWorkFlowLineage(long projectCode): WorkFlowLineage
+  <- WorkflowLineageController.queryWorkFlowLineage WorkflowLineageController.java:104  [in this PR]
+  reached from E2 (1 method on the way)
+    @@ 36
+    - WorkFlowLineage queryWorkFlowLineage(long projectCode);
+    + WorkFlowLineage queryWorkFlowLineage(User loginUser, long projectCode);
+
+CHANGED WorkflowLineageService.taskDependentMsg  taskDependentMsg(User loginUser, long projectCode, long workflowDefinitionCode, long taskCode): Optional<String>  WorkflowLineageService.java:75-75  (+1 -1)
+  was taskDependentMsg(long projectCode, long workflowDefinitionCode, long taskCode): Optional<String>
+  <- WorkflowLineageController.verifyTaskCanDelete WorkflowLineageController.java:137  [in this PR]
+  <- WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:679  [in this PR]
+  <- WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:851  [in this PR]
+  tests calling it: 2, in WorkflowDefinitionServiceTest.java (2)
+  reached from E1, E8, E9, E10, E11, E12, E13 (16 methods on the way, 11 tests not followed)
+    @@ 73
+    - Optional<String> taskDependentMsg(long projectCode, long workflowDefinitionCode, long taskCode);
+    + Optional<String> taskDependentMsg(User loginUser, long projectCode, long workflowDefinitionCode, long taskCode);
+
+CHANGED WorkflowLineageService.queryDependentWorkflowDefinitions  queryDependentWorkflowDefinitions(User loginUser, long projectCode, long workflowDefinitionCode, Long taskCode): List<DependentLineageTask>  WorkflowLineageService.java:77-79  (+2 -1)
+  was queryDependentWorkflowDefinitions(long projectCode, long workflowDefinitionCode, Long taskCode): List<DependentLineageTask>
+  <- WorkflowLineageController.queryDependentTasks WorkflowLineageController.java:162  [in this PR]
+  reached from E4 (1 method on the way)
+    @@ 75
+    - List<DependentLineageTask> queryDependentWorkflowDefinitions(long projectCode, long workflowDefinitionCode,
+    + List<DependentLineageTask> queryDependentWorkflowDefinitions(User loginUser, long projectCode,
+    +                                                              long workflowDefinitionCode,
+                                                                   Long taskCode);
+
+CHANGED WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid  taskUsedInOtherTaskValid(User loginUser, WorkflowDefinition workflowDefinition, List<WorkflowTaskRelationLog> taskRelationList): void  WorkflowDefinitionServiceImpl.java:668-690  (+3 -2)
+  was taskUsedInOtherTaskValid(WorkflowDefinition workflowDefinition, List<WorkflowTaskRelationLog> taskRelationList): void
+  <- WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:749  [in this PR]
+  reached from E9, E11, E12, E13 (9 methods on the way, 8 tests not followed)
+    @@ 668
+    - private void taskUsedInOtherTaskValid(WorkflowDefinition workflowDefinition,
+    + private void taskUsedInOtherTaskValid(User loginUser, WorkflowDefinition workflowDefinition,
+                                            List<WorkflowTaskRelationLog> taskRelationList) {
+    @@ 679
+                  Optional<String> taskDepMsg = workflowLineageService.taskDependentMsg(
+    -                     workflowDefinition.getProjectCode(), oldWorkflowTaskRelation.getWorkflowDefinitionCode(),
+    +                     loginUser, workflowDefinition.getProjectCode(),
+    +                     oldWorkflowTaskRelation.getWorkflowDefinitionCode(),
+                          oldWorkflowTaskRelation.getPostTaskCode());
+
+CHANGED WorkflowDefinitionServiceImpl.updateDagDefine  updateDagDefine(User loginUser, List<WorkflowTaskRelationLog> taskRelationList, WorkflowDefinition workflowDefinition, WorkflowDefinition workflowDefinitionDeepCopy, List<TaskDefinitionLog> taskDefinitionLogs): WorkflowDefinition  WorkflowDefinitionServiceImpl.java:692-765  (+1 -1)
+  <- WorkflowDefinitionServiceImpl.updateWorkflowDefinition WorkflowDefinitionServiceImpl.java:656
+  <- WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1415
+  reached from E9, E11, E12, E13 (8 methods on the way, 8 tests not followed)
+    @@ 748
+
+    - taskUsedInOtherTaskValid(workflowDefinition, taskRelationList);
+    + taskUsedInOtherTaskValid(loginUser, workflowDefinition, taskRelationList);
+      int insertResult = processService.saveTaskRelation(loginUser, workflowDefinition.getProjectCode(),
+
+CHANGED WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid  workflowDefinitionUsedInOtherTaskValid(User loginUser, WorkflowDefinition workflowDefinition): void  WorkflowDefinitionServiceImpl.java:837-859  (+3 -3)
+  was workflowDefinitionUsedInOtherTaskValid(WorkflowDefinition workflowDefinition): void
+  <- WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionServiceImpl.java:874  [in this PR]
+  reached from E1, E10 (4 methods on the way, 3 tests not followed)
+    @@ 836
+    - private void workflowDefinitionUsedInOtherTaskValid(WorkflowDefinition workflowDefinition) {
+    + private void workflowDefinitionUsedInOtherTaskValid(User loginUser, WorkflowDefinition workflowDefinition) {
+          // check workflow definition is already online
+    @@ 850
+          // check workflow used by other task, including sub workflow and dependent task type
+    -     Optional<String> taskDepMsg = workflowLineageService.taskDependentMsg(workflowDefinition.getProjectCode(),
+    -             workflowDefinition.getCode(), 0);
+    +     Optional<String> taskDepMsg = workflowLineageService.taskDependentMsg(loginUser,
+    +             workflowDefinition.getProjectCode(), workflowDefinition.getCode(), 0);
+
+
+CHANGED WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode  deleteWorkflowDefinitionByCode(User loginUser, long code): void  WorkflowDefinitionServiceImpl.java:861-916  (+1 -1)
+  <- WorkflowDefinitionController.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:608
+  <- WorkflowDefinitionServiceImpl.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionServiceImpl.java:822
+  tests calling it: 1, in WorkflowDefinitionServiceTest.java
+  reached from E1, E10 (3 methods on the way, 3 tests not followed)
+    @@ 873
+
+    - workflowDefinitionUsedInOtherTaskValid(workflowDefinition);
+    + workflowDefinitionUsedInOtherTaskValid(loginUser, workflowDefinition);
+
+
+CHANGED WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListByProjectCode  queryWorkflowDefinitionListByProjectCode(User loginUser, long projectCode): List<DependentSimplifyDefinition>  WorkflowDefinitionServiceImpl.java:1053-1059  (+4 -1)
+  was queryWorkflowDefinitionListByProjectCode(long projectCode): List<DependentSimplifyDefinition>
+  <- WorkflowDefinitionController.getWorkflowListByProjectCode WorkflowDefinitionController.java:572  [in this PR]
+  reached from E7 (1 method on the way)
+  -> now calls queryByCode: ProjectDao.java:32, ProjectDaoImpl.java:47
+  -> now calls checkProjectAndAuthThrowException: ProjectService.java:56, ProjectServiceImpl.java:181
+    @@ 1053
+      @Override
+    - public List<DependentSimplifyDefinition> queryWorkflowDefinitionListByProjectCode(long projectCode) {
+    + public List<DependentSimplifyDefinition> queryWorkflowDefinitionListByProjectCode(User loginUser,
+    +                                                                                   long projectCode) {
+    +     Project project = projectDao.queryByCode(projectCode);
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          return workflowDefinitionDao.queryDefinitionListByProjectCodeAndWorkflowDefinitionCodes(projectCode, null);
+
+CHANGED WorkflowDefinitionServiceImpl.queryTaskDefinitionListByWorkflowDefinitionCode  queryTaskDefinitionListByWorkflowDefinitionCode(User loginUser, long projectCode, Long workflowDefinitionCode): List<DependentSimplifyDefinition>  WorkflowDefinitionServiceImpl.java:1068-1092  (+4 -1)
+  was queryTaskDefinitionListByWorkflowDefinitionCode(long projectCode, Long workflowDefinitionCode): List<DependentSimplifyDefinition>
+  <- WorkflowDefinitionController.getTaskListByWorkflowDefinitionCode WorkflowDefinitionController.java:594  [in this PR]
+  reached from E6 (1 method on the way)
+  -> now calls queryByCode (as above)
+  -> now calls checkProjectAndAuthThrowException (as above)
+    @@ 1068
+      @Override
+    - public List<DependentSimplifyDefinition> queryTaskDefinitionListByWorkflowDefinitionCode(long projectCode,
+    + public List<DependentSimplifyDefinition> queryTaskDefinitionListByWorkflowDefinitionCode(User loginUser,
+    +                                                                                          long projectCode,
+                                                                                               Long workflowDefinitionCode) {
+    +     Project project = projectDao.queryByCode(projectCode);
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          Set<Long> definitionCodesSet = new HashSet<>();
+
+CHANGED WorkflowLineageServiceImpl.queryWorkFlowLineageByName  queryWorkFlowLineageByName(User loginUser, long projectCode, String workflowDefinitionName): List<WorkFlowRelationDetail>  WorkflowLineageServiceImpl.java:85-94  (+3 -1)
+  was queryWorkFlowLineageByName(long projectCode, String workflowDefinitionName): List<WorkFlowRelationDetail>
+  <- WorkflowLineageController.queryWorkFlowLineageByName WorkflowLineageController.java:78  [in this PR]
+  tests calling it: 3, in WorkflowTaskLineageServiceTest.java (2), WorkflowTaskLineageControllerTest.java
+  reached from E3 (1 method on the way, 3 tests not followed)
+  -> now calls checkProjectAndAuthThrowException (as above)
+    @@ 85
+      @Override
+    - public List<WorkFlowRelationDetail> queryWorkFlowLineageByName(long projectCode, String workflowDefinitionName) {
+    + public List<WorkFlowRelationDetail> queryWorkFlowLineageByName(User loginUser, long projectCode,
+    +                                                                String workflowDefinitionName) {
+          Project project = projectDao.queryByCode(projectCode);
+    @@ 91
+          }
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          return workflowTaskLineageDao.queryWorkFlowLineageByName(projectCode, workflowDefinitionName);
+
+CHANGED WorkflowLineageServiceImpl.queryWorkFlowLineageByCode  queryWorkFlowLineageByCode(User loginUser, long projectCode, long workflowDefinitionCode): WorkFlowLineage  WorkflowLineageServiceImpl.java:96-128  (+3 -1)
+  was queryWorkFlowLineageByCode(long projectCode, long workflowDefinitionCode): WorkFlowLineage
+  <- WorkflowLineageController.queryWorkFlowLineageByCode WorkflowLineageController.java:90  [in this PR]
+  reached from E5 (1 method on the way)
+  -> now calls checkProjectAndAuthThrowException (as above)
+    @@ 96
+      @Override
+    - public WorkFlowLineage queryWorkFlowLineageByCode(long projectCode, long workflowDefinitionCode) {
+    + public WorkFlowLineage queryWorkFlowLineageByCode(User loginUser, long projectCode,
+    +                                                   long workflowDefinitionCode) {
+          Project project = projectDao.queryByCode(projectCode);
+    @@ 102
+          }
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          List<WorkflowTaskLineage> upstreamWorkflowTaskLineageList =
+
+CHANGED WorkflowLineageServiceImpl.queryWorkFlowLineage  queryWorkFlowLineage(User loginUser, long projectCode): WorkFlowLineage  WorkflowLineageServiceImpl.java:130-152  (+2 -1)
+  was queryWorkFlowLineage(long projectCode): WorkFlowLineage
+  <- WorkflowLineageController.queryWorkFlowLineage WorkflowLineageController.java:104  [in this PR]
+  tests calling it: 1, in WorkflowTaskLineageServiceTest.java
+  reached from E2 (1 method on the way, 1 test not followed)
+  -> now calls checkProjectAndAuthThrowException (as above)
+    @@ 130
+      @Override
+    - public WorkFlowLineage queryWorkFlowLineage(long projectCode) {
+    + public WorkFlowLineage queryWorkFlowLineage(User loginUser, long projectCode) {
+          Project project = projectDao.queryByCode(projectCode);
+    @@ 135
+          }
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          List<WorkflowTaskLineage> workflowTaskLineageList = workflowTaskLineageDao.queryByProjectCode(projectCode);
+
+CHANGED WorkflowLineageServiceImpl.taskDependentMsg  taskDependentMsg(User loginUser, long projectCode, long workflowDefinitionCode, long taskCode): Optional<String>  WorkflowLineageServiceImpl.java:188-247  (+7 -1)
+  was taskDependentMsg(long projectCode, long workflowDefinitionCode, long taskCode): Optional<String>
+  <- WorkflowLineageController.verifyTaskCanDelete WorkflowLineageController.java:137  [in this PR]
+  <- WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:679  [in this PR]
+  <- WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:851  [in this PR]
+  tests calling it: 5, in WorkflowTaskLineageServiceTest.java (3), WorkflowDefinitionServiceTest.java (2)
+  reached from E1, E8, E9, E10, E11, E12, E13 (16 methods on the way, 14 tests not followed)
+  -> now calls ServiceException.ServiceException #3 ServiceException.java:39
+  -> now calls checkProjectAndAuthThrowException (as above)
+  now raises: throw new ServiceException(Status.PROJECT_NOT_FOUND, projectCode) when project == null
+    @@ 188
+      @Override
+    - public Optional<String> taskDependentMsg(long projectCode, long workflowDefinitionCode, long taskCode) {
+    + public Optional<String> taskDependentMsg(User loginUser, long projectCode, long workflowDefinitionCode,
+    +                                          long taskCode) {
+    +     Project project = projectDao.queryByCode(projectCode);
+    +     if (project == null) {
+    +         throw new ServiceException(Status.PROJECT_NOT_FOUND, projectCode);
+    +     }
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          long queryTaskCode = 0;
+
+CHANGED WorkflowLineageServiceImpl.queryDependentWorkflowDefinitions  queryDependentWorkflowDefinitions(User loginUser, long projectCode, long workflowDefinitionCode, Long taskCode): List<DependentLineageTask>  WorkflowLineageServiceImpl.java:305-348  (+3 -1)
+  was queryDependentWorkflowDefinitions(long projectCode, long workflowDefinitionCode, Long taskCode): List<DependentLineageTask>
+  <- WorkflowLineageController.queryDependentTasks WorkflowLineageController.java:162  [in this PR]
+  reached from E4 (1 method on the way)
+  -> now calls checkProjectAndAuthThrowException (as above)
+    @@ 305
+      @Override
+    - public List<DependentLineageTask> queryDependentWorkflowDefinitions(long projectCode, long workflowDefinitionCode,
+    + public List<DependentLineageTask> queryDependentWorkflowDefinitions(User loginUser, long projectCode,
+    +                                                                     long workflowDefinitionCode,
+                                                                          Long taskCode) {
+    @@ 312
+          }
+    +     projectService.checkProjectAndAuthThrowException(loginUser, project, WORKFLOW_DEFINITION);
+          List<DependentLineageTask> dependentLineageTaskList = new ArrayList<>();
+
+ENTRY POINTS, each with the calls down to the changed methods it reaches.
+-> X file:N: the method above calls X on line N of file.
+
+E1 DELETE /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:597
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @DeleteMapping(value = "/{code}"))
+  -> WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionController.java:608  [CHANGED]
+    -> WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:874  [CHANGED]
+      -> WorkflowLineageService.taskDependentMsg WorkflowDefinitionServiceImpl.java:851  [CHANGED]
+      -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:851  [CHANGED]
+
+E2 GET /projects/{projectCode}/lineages/list: WorkflowLineageController.queryWorkFlowLineage WorkflowLineageController.java:97  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/list"))
+  -> WorkflowLineageService.queryWorkFlowLineage WorkflowLineageController.java:104  [CHANGED]
+  -> WorkflowLineageServiceImpl.queryWorkFlowLineage WorkflowLineageController.java:104  [CHANGED]
+
+E3 GET /projects/{projectCode}/lineages/query-by-name: WorkflowLineageController.queryWorkFlowLineageByName WorkflowLineageController.java:69  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/query-by-name"))
+  -> WorkflowLineageService.queryWorkFlowLineageByName WorkflowLineageController.java:78  [CHANGED]
+  -> WorkflowLineageServiceImpl.queryWorkFlowLineageByName WorkflowLineageController.java:78  [CHANGED]
+
+E4 GET /projects/{projectCode}/lineages/query-dependent-tasks: WorkflowLineageController.queryDependentTasks WorkflowLineageController.java:148  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/query-dependent-tasks"))
+  -> WorkflowLineageService.queryDependentWorkflowDefinitions WorkflowLineageController.java:162  [CHANGED]
+  -> WorkflowLineageServiceImpl.queryDependentWorkflowDefinitions WorkflowLineageController.java:162  [CHANGED]
+
+E5 GET /projects/{projectCode}/lineages/{workFlowCode}: WorkflowLineageController.queryWorkFlowLineageByCode WorkflowLineageController.java:82  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/lineages") @GetMapping(value = "/{workFlowCode}"))
+  -> WorkflowLineageService.queryWorkFlowLineageByCode WorkflowLineageController.java:90  [CHANGED]
+  -> WorkflowLineageServiceImpl.queryWorkFlowLineageByCode WorkflowLineageController.java:90  [CHANGED]
+
+E6 GET /projects/{projectCode}/workflow-definition/query-task-definition-list: WorkflowDefinitionController.getTaskListByWorkflowDefinitionCode WorkflowDefinitionController.java:582  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @GetMapping(value = "/query-task-definition-list"))
+  -> WorkflowDefinitionService.queryTaskDefinitionListByWorkflowDefinitionCode WorkflowDefinitionController.java:594  [CHANGED]
+  -> WorkflowDefinitionServiceImpl.queryTaskDefinitionListByWorkflowDefinitionCode WorkflowDefinitionController.java:594  [CHANGED]
+
+E7 GET /projects/{projectCode}/workflow-definition/query-workflow-definition-list: WorkflowDefinitionController.getWorkflowListByProjectCode WorkflowDefinitionController.java:562  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @GetMapping(value = "/query-workflow-definition-list"))
+  -> WorkflowDefinitionService.queryWorkflowDefinitionListByProjectCode WorkflowDefinitionController.java:572  [CHANGED]
+  -> WorkflowDefinitionServiceImpl.queryWorkflowDefinitionListByProjectCode WorkflowDefinitionController.java:572  [CHANGED]
+
+E8 POST /projects/{projectCode}/lineages/tasks/verify-delete: WorkflowLineageController.verifyTaskCanDelete WorkflowLineageController.java:122  [CHANGED]
+  (@RequestMapping("projects/{projectCode}/lineages") @PostMapping(value = "/tasks/verify-delete"))
+  -> WorkflowLineageService.taskDependentMsg WorkflowLineageController.java:137  [CHANGED]
+  -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowLineageController.java:137  [CHANGED]
+
+E9 POST /projects/{projectCode}/workflow-definition/batch-copy: WorkflowDefinitionController.copyWorkflowDefinition WorkflowDefinitionController.java:143
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-copy"))
+  -> WorkflowDefinitionServiceImpl.batchCopyWorkflowDefinition WorkflowDefinitionController.java:156
+    -> WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1269 (likely not taken: doBatchOperateWorkflowDefinition calls updateDagDefine only when isCopy is false, and this call passes true)
+      -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:1415  [CHANGED]
+        -> WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:749  [CHANGED]
+          -> WorkflowLineageService.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+          -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+
+E10 POST /projects/{projectCode}/workflow-definition/batch-delete: WorkflowDefinitionController.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionController.java:620
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-delete"))
+  -> WorkflowDefinitionServiceImpl.batchDeleteWorkflowDefinitionByCodes WorkflowDefinitionController.java:631
+    -> WorkflowDefinitionServiceImpl.deleteWorkflowDefinitionByCode WorkflowDefinitionServiceImpl.java:822  [CHANGED]
+      -> WorkflowDefinitionServiceImpl.workflowDefinitionUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:874  [CHANGED]
+        -> WorkflowLineageService.taskDependentMsg WorkflowDefinitionServiceImpl.java:851  [CHANGED]
+        -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:851  [CHANGED]
+
+E11 POST /projects/{projectCode}/workflow-definition/batch-move: WorkflowDefinitionController.moveWorkflowDefinition WorkflowDefinitionController.java:169
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PostMapping(value = "/batch-move"))
+  -> WorkflowDefinitionServiceImpl.batchMoveWorkflowDefinition WorkflowDefinitionController.java:181
+    -> WorkflowDefinitionServiceImpl.doBatchOperateWorkflowDefinition WorkflowDefinitionServiceImpl.java:1295
+      -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:1415  [CHANGED]
+        -> WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:749  [CHANGED]
+          -> WorkflowLineageService.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+          -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+
+E12 PUT /projects/{projectCode}/workflow-definition/{code}: WorkflowDefinitionController.updateWorkflowDefinition WorkflowDefinitionController.java:224
+  (@RequestMapping("projects/{projectCode}/workflow-definition") @PutMapping(value = "/{code}"))
+  -> WorkflowDefinitionServiceImpl.updateWorkflowDefinition WorkflowDefinitionController.java:249
+    -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:656  [CHANGED]
+      -> WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:749  [CHANGED]
+        -> WorkflowLineageService.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+        -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+
+E13 public API: PythonGateway.createOrUpdateWorkflow PythonGateway.java:229
+  -> WorkflowDefinitionServiceImpl.updateWorkflowDefinition PythonGateway.java:261
+    -> WorkflowDefinitionServiceImpl.updateDagDefine WorkflowDefinitionServiceImpl.java:656  [CHANGED]
+      -> WorkflowDefinitionServiceImpl.taskUsedInOtherTaskValid WorkflowDefinitionServiceImpl.java:749  [CHANGED]
+        -> WorkflowLineageService.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+        -> WorkflowLineageServiceImpl.taskDependentMsg WorkflowDefinitionServiceImpl.java:679  [CHANGED]
+
+OTHER CHANGES: changed lines outside the methods above, and in files prmap does not read.
+
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/WorkflowLineageService.java (changed)
+  @@ -22 +22
+  +import org.apache.dolphinscheduler.dao.entity.User;
+dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/WorkflowLineageServiceImpl.java (changed)
+  @@ -20 +20
+  +import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_DEFINITION;
+  @@ -22 +24
+  +import org.apache.dolphinscheduler.api.service.ProjectService;
+  @@ -29 +32
+  +import org.apache.dolphinscheduler.dao.entity.User;
+  @@ -78 +82
+  +    @Autowired
+  +    private ProjectService projectService;
+
+TESTS touched: 10
+  WorkflowTaskLineageControllerTest.java: changed testQueryWorkFlowLineageByName
+  WorkflowDefinitionServiceTest.java: changed deleteWorkflowDefinitionByCodeTest, batchDeleteWorkflowDefinitionByCodeTest
+  WorkflowTaskLineageServiceTest.java: new getLoginUser, testQueryWorkFlowLineageByNameWithoutProjectPerm; changed testQueryWorkFlowLineageByName, testQueryWorkFlowLineage, testTaskDependentMsgWithOrphanedLineageRecord, testTaskDependentMsgWithMixedValidAndOrphanedRecords, testTaskDependentMsgWithEmptyListAfterFilteringOrphanedRecords
+
+Files named above, by folder:
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/: WorkflowDefinitionController.java, WorkflowLineageController.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/exceptions/: ServiceException.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/python/: PythonGateway.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/: ProjectService.java, WorkflowDefinitionService.java, WorkflowLineageService.java
+  dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/: ProjectServiceImpl.java, WorkflowDefinitionServiceImpl.java, WorkflowLineageServiceImpl.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/: WorkflowTaskLineageControllerTest.java
+  dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/: WorkflowDefinitionServiceTest.java, WorkflowTaskLineageServiceTest.java
+  dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/: ProjectDao.java
+  dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/repository/impl/: ProjectDaoImpl.java
