@@ -7,7 +7,7 @@ import re
 
 from .imports import EXTERNAL
 from .model import Call, Def
-from .resolve import Index, _drop_receiver, _library_type, resolve
+from .resolve import LEXICAL, Index, _drop_receiver, _library_type, resolve
 from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
                        mentions, split, substitute, top_args, type_name, unify, unify_class)
 
@@ -21,7 +21,11 @@ SINGLETONS = {"Empty", "None", "Default", "Instance", "Shared", "Zero", "One", "
 SAME_VALUE = {"unwrap", "expect", "clone", "to_owned", "as_ref", "as_mut", "borrow", "borrow_mut", "unwrap_or_default",
               "ConfigureAwait", "lock", "iter", "iter_mut", "into_iter", "ToList", "ToArray", "AsEnumerable",
               "Where", "OrderBy", "OrderByDescending", "ToImmutableArray", "ToImmutableList", "filter", "slice",
-              "stream", "toList", "copy", "Distinct", "Skip", "Take"}
+              "stream", "toList", "copy", "Distinct", "Skip", "Take", "Received", "DidNotReceive",
+              "ReceivedWithAnyArgs", "DidNotReceiveWithAnyArgs"}
+
+
+MOCKED = {"Setup", "Verify", "SetupGet", "SetupSequence", "VerifyGet", "When", "WhenForAnyArgs"}
 
 
 ONE_ITEM = {"First", "FirstOrDefault", "Single", "SingleOrDefault", "Last", "LastOrDefault", "ElementAt", "find",
@@ -34,7 +38,7 @@ SAME_AS_ARG = {"list", "sorted", "tuple", "reversed", "iter", "set", "frozenset"
 # Library generics that hand back a value of their one type argument.
 GIVES_TYPE_ARG = {"GetRequiredService", "GetService", "GetRequiredKeyedService", "GetKeyedService", "Resolve",
                   "CreateInstance", "Deserialize", "DeserializeObject", "GetBean", "getBean", "inject", "fromJson",
-                  "readValue", "Get", "get"}
+                  "readValue", "Get", "get", "IsType", "IsAssignableFrom", "ShouldBeOfType"}
 
 
 # Library methods whose first lambda gets one item of the collection: xs.map(x => …), repos.ForEach(r => …).
@@ -88,7 +92,8 @@ class Typer:
     def _targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
         key = id(call)
         if call.value and (caller.family, call.name) not in self.idx.by_name and \
-                (caller.family, call.name) not in self.idx.ctors:
+                (caller.family, call.name) not in self.idx.ctors and \
+                not (call.plain and caller.family in LEXICAL and call.name in self.idx.imports.get(caller.path, {})):
             return []  # an ordinary variable or field, as most names are
         self._prepare(call, caller)
         if self._delegate_field(call, caller) is not None:
@@ -113,6 +118,8 @@ class Typer:
             return self.returns(e[1], caller)
         if k == "name":
             g = self.global_type(e[1], caller)
+            if g is None and caller.lang == "rust" and e[1][:1].isupper() and ("rust", e[1]) in self.idx.classes:
+                return e[1]  # Hidden.update(…) on a struct without fields
             if g is None and caller.container and caller.lang in ("csharp", "java"):
                 g = self.member_of(caller.container, e[1], caller)  # a bare name is the class's own member there
             return g
@@ -132,6 +139,11 @@ class Typer:
             return self.entered(self.type_of(e[1], caller, depth + 1), caller)
         if k == "await":
             t = self.type_of(e[1], caller, depth + 1)
+            m = re.match(r"^(?:impl |dyn )?(?:\w+::)*Future\s*<(?:Output\s*=\s*)?(.+)>$", t or "")
+            if m and caller.family == "rust":
+                return m.group(1)
+            if t and caller.family == "rust":  # impl IntoFuture for Request { type Output = Response; … }
+                return self.idx.members.get(("rust", type_name(t, caller.container, "rust")), {}).get("type Output") or t
             s = split(t) if t else None
             if s and s[0] in TASKS:
                 return s[1][-1] if s[1] else "void"  # await Task<Repo> -> Repo; await Task -> nothing
@@ -139,6 +151,21 @@ class Typer:
         if k == "tuple":
             parts = [f"{(self.type_of(x, caller, depth + 1) if x else None) or 'object'} {n}" for n, x in e[1]]
             return "(" + ", ".join(parts) + ")"
+        if k == "wrap":  # Some(repo), Arc::new(repo)
+            t = self.type_of(e[1], caller, depth + 1)
+            return None if not t else Located(f"{e[2]}<{t}>", t.path) if isinstance(t, Located) else f"{e[2]}<{t}>"
+        if k == "item":  # let (a, b) = f();
+            s = split(re.sub(r"^(Task|ValueTask)<(.*)>$", r"\2", self.type_of(e[1], caller, depth + 1) or ""))
+            one = s[1][e[2]] if s and s[0] == "()" and e[2] < len(s[1]) else None
+            return re.sub(r"\s+\w+$", "", one) if one and caller.lang == "csharp" else one  # (IMediator mediator, Log output)
+        if k == "dparam":  # x.Handler = args => …
+            ps = delegate_params(self.idx.alias_text(caller.family, self.type_of(e[1], caller, depth + 1)) or
+                                 self.type_of(e[1], caller, depth + 1))
+            return ps[e[2]] if ps and e[2] < len(ps) and ps[e[2]] not in ("any", "object", "_") else None
+        if k == "aparam":  # Add(new(1)): the type of the parameter it goes to
+            ts = {p[e[2]].type_text for d, _ in self.targets(e[1], caller)
+                  for p in [[x for x in d.params or [] if x.kind in ("req", "opt")]] if e[2] < len(p)}
+            return ts.pop() if len(ts) == 1 else None
         if k in ("iter", "index"):
             bt = self.type_of(e[1], caller, depth + 1)
             return element(bt, k, caller.lang) if bt else None
@@ -183,6 +210,8 @@ class Typer:
         """The type of `name` on a value of type `owner`, looking through its bases; for a library class,
         the few members prmap knows (CancellationTokenSource.Token)."""
         o = clean(owner) or ""
+        if caller.lang == "csharp" and name == "Object" and re.match(r"^(Moq\.)?Mock<", o):
+            return args_of(o, "csharp")[0]
         if o.startswith("(") and o.endswith(")"):  # a C# tuple: (Func<…> callback, TState state)
             for el in top_args(o[1:-1]):
                 ty, _, nm = el.rpartition(" ")
@@ -234,6 +263,9 @@ class Typer:
                     outs.add(inner[j])
         if len(outs) == 1:
             return outs.pop()
+        if not found and caller.lang == "csharp" and call.name in MOCKED and i == 0 and j == 0 and call.recv_type:
+            s = split(call.recv_type)  # Moq's mock.Setup(x => x.Save()), NSubstitute's repo.When(x => x.Save())
+            return s[1][0] if s and s[0] == "Mock" and s[1] else None if s and s[0] == "Mock" else call.recv_type
         if not found and call.kind == "other" and i == 0 and j == 0 and call.name in ITEM_CALLBACKS:
             recv = call.recv_type or (self.type_of(call.recv_expr, caller) if call.recv_expr is not None else None)
             return element(recv, "iter", caller.lang) if recv else None
@@ -249,15 +281,18 @@ class Typer:
             hits += [k for k in self.idx.globals if k[1] == name and posixpath.dirname(k[0]) == here]
         else:
             imp = self.idx.imports.get(caller.path, {}).get(name)
-            if imp is not None and imp.files and imp.symbol and imp.symbol not in ("default", "*"):
-                hits += [(f, imp.symbol) for f in imp.files if (f, imp.symbol) in self.idx.globals]
+            if imp is not None and imp.files and imp.symbol and imp.symbol != "*":
+                hits += self.idx.variables(imp.files, imp.symbol)
         if len(hits) != 1:
             return None
         key = hits[0]
         if key not in self.gmemo:
             self.gmemo[key] = None  # guards a = b; b = a
             expr, owner = self.idx.globals[key]
-            self.gmemo[key] = self.type_of(expr, owner)
+            t = self.type_of(expr, owner)
+            if t and caller.family in LEXICAL and not isinstance(t, Located):
+                t = Located(t, key[0])  # the type as that file names it
+            self.gmemo[key] = t
         return self.gmemo[key]
 
     def module_files(self, name: str, caller: Def) -> list[str] | None:
@@ -298,7 +333,8 @@ class Typer:
 
     def _returns(self, call: Call, caller: Def) -> str | None:
         fam = caller.family
-        if call.plain and caller.kind != "module" and call.name in caller.locals:
+        if call.plain and caller.kind != "module" and call.name in caller.locals and (
+                caller.family not in LEXICAL or (getattr(call, "_bound", None) or (0, False))[1]):
             # factory() or state(context) where the name is a parameter, a local or a lambda's parameter
             r = self._delegate_text(self.type_of(call.callee, caller) if call.callee is not None else None, fam)
             return r or None
@@ -307,11 +343,15 @@ class Typer:
         if field is not None:
             return field or None  # state.callback(...) on a (Func<…> callback, TState state) tuple
         types = set()
+        if fam in LEXICAL and call.kind == "other" and not call.typed_receiver and all(c == "likely" for _, c in found):
+            return None  # found by its name alone: no ground to build on
         for d, _ in found:
             if d.returns:
                 t = self.instantiate(d, call)
+                if t and fam in LEXICAL:
+                    t = self._own_names(t, d)
                 if t:
-                    types.add(Located(t, d.path) if d.kind == "constructor" or fam == "go" else t)
+                    types.add(Located(t, d.path) if d.kind == "constructor" or fam in ("go", "js", "rust") else t)
         if len(types) == 1:
             return types.pop()
         if found:
@@ -340,6 +380,15 @@ class Typer:
                 and call.arg_info[0][0] == "type":
             return call.arg_info[0][1]
         return None
+
+    def _own_names(self, t: str, d: Def) -> str:
+        """Rust's `use clap::Result as ClapResult`: a renamed type under the name it was declared with."""
+        imp = self.idx.imports.get(d.path, {})
+        for w in set(re.findall(r"\w+", t)):
+            i = imp.get(w)
+            if i is not None and i.symbol and i.symbol != w and i.symbol not in ("default", "*") and i.files is EXTERNAL:
+                t = re.sub(rf"\b{w}\b", i.symbol, t)
+        return t
 
     def bindings(self, d: Def, call: Call) -> dict[str, str]:
         """d's type parameters as this call fills them in: from the receiver's type arguments, explicit
@@ -442,6 +491,12 @@ class Typer:
         return False
 
     def _prepare(self, call: Call, caller: Def):
+        new = getattr(call, "_new_of", None)
+        if new is not None:
+            call._new_of = None
+            tn = type_name(self.type_of(new, caller), None, caller.lang)
+            if tn:
+                call.name, call._cls = tn.split("`")[0], tn
         if (call.kind == "other" or call.value) and not call.typed_receiver and call.recv_expr is not None:
             t = self.type_of(call.recv_expr, caller)
             tn = type_name(t, caller.container, caller.lang) if t else None

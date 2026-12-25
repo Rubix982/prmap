@@ -20,7 +20,7 @@ from .model import Def
 IFS = {"if_statement", "if_expression"}
 NOT = {"unary_expression", "prefix_unary_expression", "not_operator"}
 TRUE, FALSE = {"true", "True"}, {"false", "False"}
-_guards: dict = {}
+_trees: dict = {}  # id(method) -> (the method, which keeps the id its own, source, shift, tree, lines)
 
 
 def _source(d: Def) -> tuple[bytes, int]:
@@ -52,18 +52,24 @@ def _flag(cond, src: bytes) -> tuple[str, bool] | None:
 def guards(d: Def, line: int) -> list[tuple[str, bool]]:
     """The flags that must hold for `line` of `d` to run: (name, value) for each enclosing `if` whose condition
     is a bare name or its negation."""
-    key = (id(d), line)
-    if key in _guards:
-        return _guards[key]
+    seen = d.__dict__.setdefault("_guards", {})
+    if line in seen:
+        return seen[line]
     out = []
     try:
-        src, shift = _source(d)
-        tree = parse(d.lang, src)
+        if id(d) not in _trees:  # one long method can hold hundreds of the calls asked about
+            if len(_trees) >= 200:
+                _trees.pop(next(iter(_trees)))
+            src, shift = _source(d)
+            _trees[id(d)] = d, src, shift, parse(d.lang, src), src.decode("utf-8", "replace").split("\n")
+        _, src, shift, tree, lines = _trees[id(d)]
+        if tree is None:
+            raise ValueError("unreadable")
     except Exception:  # an unreadable method: no guards, as before
-        _guards[key] = out
+        _trees.setdefault(id(d), (d, *[None] * 4))  # and not tried again for its next line
+        seen[line] = out
         return out
     row = line - d.start + shift
-    lines = src.decode("utf-8", "replace").split("\n")
     text = lines[row] if 0 <= row < len(lines) else ""
     col = len(text) - len(text.lstrip())  # the line's first code, not the indent before the block it sits in
     node = tree.root_node.descendant_for_point_range((row, col), (row, col))
@@ -78,7 +84,7 @@ def guards(d: Def, line: int) -> list[tuple[str, bool]]:
                 elif alt is not None and node.start_byte >= alt.start_byte:
                     out.append((got[0], not got[1]))
         node = parent
-    _guards[key] = out
+    seen[line] = out
     return out
 
 

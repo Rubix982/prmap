@@ -30,14 +30,21 @@ from:
   C# extension methods (`static TB AddTimeout<TB>(this TB b)`, so
   `new Builder().AddTimeout(5).Build()` stays a builder)
 
-In Go and Python a function also counts as used where it is named without being
-called: passed (`reg(s.handle)`), stored (`{"save": save}`, `Opts{Fn: run}`,
-`s.next = run`), returned, given as a default, or applied as a decorator. So do
-Python properties, whose code runs when they are read or set. Most names in a
-value position are ordinary variables, so these link only on proof (the file or
-package, an import, the receiver's known type), never on the name alone. They
-show as "used as a value", except decorators and properties, which run on the
-spot and show as calls.
+A function also counts as used where it is named without being called: passed
+(`reg(s.handle)`, `.map(Repo::open)`), stored (`{"save": save}`, `Opts{Fn: run}`,
+`s.next = run`, `Click += form.Save`), returned, given as a default, or applied as
+a decorator. So do properties (Python, C#, JavaScript getters and setters), whose
+code runs when they are read or set. Most names in a value position are ordinary
+variables, so these link only on proof (the file or package, an import, the
+receiver's known type), never on the name alone. They show as "used as a value",
+except decorators and properties, which run on the spot and show as calls.
+
+In JavaScript, TypeScript and Rust a bare name is looked up the way the compiler
+does it: the innermost block that declares it, then the file, then the imports.
+Imports are followed through re-exports, `tsconfig.json` paths, workspace packages
+and crates, and renames (`import { Hono as HonoBase }`). In Rust a later `let` of
+the same name takes over, `if let Some(x)` and `match` arms type what they bind,
+and calls inside macros like `assert_eq!(…)` and `vec![…]` are read.
 
 A method the receiver's class inherits counts as its own, and so do a Go
 struct's embedded structs. A call to an interface or base method also links,
@@ -113,16 +120,54 @@ How to read it:
   of 1,513 (37%) in these four. They are guesses by name.
 
 The same work was run on 26 merged PRs. The 12 in Java, Rust, C# and TypeScript
-did not change. In Go and Python no correct link was lost, and five wrong ones in
+did not change then. In Go and Python no correct link was lost, and five wrong ones in
 mitmproxy went away: calls in production code that had pointed at a test's mock.
 
 `tests/test_value_references.py` keeps one small case per pattern, including
 names that must not link: a built-in, a library's type of the same name, a
 closure's own parameter.
 
-TypeScript, JavaScript, C# and Rust do not have this yet. A probe of common
-callback forms found 1 of 8 in TypeScript, 0 of 4 in C#, 0 of 4 in Rust, and 3 of
-3 in Java.
+Java has not been measured this way. A probe of its common callback forms
+(`Form::save`) found 3 of 3.
+
+## TypeScript, C# and Rust: whole repositories
+
+The same script, against the TypeScript compiler, Roslyn (`scripts/cs_refs`) and
+rust-analyzer. Eight repositories were used to write the rules (hono, trpc, Polly,
+MediatR, serilog, ripgrep, axum, clap). The six below were picked after that,
+before any was run, and measured before and after the work; their misses were not
+read.
+
+| Repository | Calls found | Used as a value, found | Properties found | Solid links the checker has too |
+|---|---|---|---|---|
+| excalidraw (TypeScript) | 21363 → 21576 of 22363 | 139 → 622 of 633 | 0 → 325 of 393 | 96.6% → 99.8% |
+| nest (TypeScript) | 24230 → 25562 of 25862 | 185 → 501 of 516 | 10 → 507 of 651 | 97.0% → 99.9% |
+| FluentValidation (C#) | 5276 → 5420 of 5633 | 1 → 9 of 12 | 25 → 634 of 706 | 97.3% → 96.6% |
+| quartznet (C#) | 58561 → 61672 of 71659 | 306 → 448 of 460 | 277 → 6747 of 8990 | 99.0% → 99.4% |
+| bat (Rust) | 794 → 1294 of 1351 | 0 → 10 of 11 | | 99.1% → 97.9% |
+| just (Rust) | 11094 → 11382 of 11650 | 0 → 88 of 93 | | 99.2% → 99.9% |
+
+Over the six, functions used as values went from 631 of 1,725 found to 1,678,
+calls from 121,318 of 138,518 to 126,906, properties from 312 of 10,740 to 8,213,
+and solid links the checker has too from 98.1% to 99.5%. In FluentValidation and
+bat that last figure fell by about a point while more was found. The checkers
+confirm 46% of the dashed links that are not through an interface (8,838 of
+19,274).
+
+Where it is weakest:
+
+- quartznet: 86% of calls.
+- hono, one of the eight: 16% of property reads (274 of 1,706). Nearly all the rest
+  are `c.req` and `c.text` in `app.get(path, (c) => …)`, where `get` is declared as
+  an interface with call signatures, which prmap does not follow.
+- A name the checker could not resolve itself (a missing package, code for another
+  platform) is left out of the count, so these figures say nothing about it.
+
+On the 18 merged PRs below, 20 links appeared and three hono ones went away. The
+three were wrong: a test's own `class Context` and another test's local `after`.
+
+`tests/test_value_references_more.py` keeps one small case per pattern for these
+languages.
 
 ## All six languages: the PR checks
 

@@ -5,3 +5,5 @@ prmap-*.html
 prmap-*.json
 demand/
 notes/
+bin/
+obj/

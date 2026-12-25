@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .imports import EXTERNAL, Imported
+from .imports import EXTERNAL, MODULE, Imported, RepoLayout, rust_files
 from .langs import FAMILY, lang_for
 from .model import Call, Def, Param
 from .syntax import arg_compat, fit
@@ -65,6 +65,11 @@ class Index:
     interfaces: set = field(default_factory=set)  # (family, name) of interfaces and traits
     variance: dict = field(default_factory=dict)  # (family, class) -> "o", "in", ... per type parameter
     conv_into: dict = field(default_factory=dict)  # (family, class) -> types an implicit operator turns into it
+    homes: dict = field(default_factory=dict)  # (family, type name) -> the files that declare it (JavaScript, Rust)
+    file_bases: dict = field(default_factory=dict)  # (file, class) -> its direct bases as named there (the same two)
+    traits: dict = field(default_factory=dict)  # Rust trait -> the files that declare one
+    mods: dict = field(default_factory=dict)  # Rust file -> the modules written inside it
+    layout: RepoLayout | None = None
     _anc: dict = field(default_factory=dict)
     _names: dict = field(default_factory=dict)
     _kids: dict = field(default_factory=dict)
@@ -168,26 +173,100 @@ class Index:
                 out[name] = ts - others
         return out
 
-    def lookup(self, files: list[str], symbol: str, depth: int = 3) -> list[Def]:
+    def type_home(self, name: str, path: str, depth: int = 6) -> list[str] | None:
+        """JavaScript, Rust: the files that declare the type `name` as written in `path`. [] when it comes from
+        outside the repo, None when that cannot be told."""
+        fam = FAMILY.get(lang_for(path) or "", "")
+        homes = self.homes.get((fam, name), ())
+        if path in homes:
+            return [path]
+        imp = self.imports.get(path, {})
+        i = imp.get(name)
+        if i is not None:
+            if i.files is EXTERNAL:
+                return []
+            for f in (i.files if i.symbol and depth else []):
+                if f == path and i.symbol == name:
+                    continue
+                got = self.type_home(i.symbol, f, depth - 1)
+                if got:
+                    return got
+            return None
+        for k, star in imp.items():
+            if k.startswith("*") and depth:
+                for f in star.files or []:
+                    got = self.type_home(name, f, depth - 1) if f != path else None
+                    if got:
+                        return got
+        return [] if fam == "js" and MODULE in imp and depth == 6 else None
+
+    def origin(self, name: str, path: str, depth: int = 6) -> tuple[str, str] | None:
+        """JavaScript, Rust: (file, name there) of the type written `name` in `path`: `import { Hono as HonoBase }`
+        makes HonoBase the Hono of another file. None when that leads out of the repo or cannot be followed."""
+        if path in self.homes.get((FAMILY.get(lang_for(path) or "", ""), name), ()):
+            return path, name
+        imp = self.imports.get(path, {})
+        i = imp.get(name)
+        if i is not None:
+            nexts = [(f, i.symbol) for f in i.files or [] if i.symbol and (f, i.symbol) != (path, name)]
+        else:
+            nexts = [(f, name) for k, star in imp.items() if k.startswith("*") for f in star.files or [] if f != path]
+        for f, n in nexts if depth else []:
+            got = self.origin(n, f, depth - 1)
+            if got:
+                return got
+        return None
+
+    def kin(self, name: str, path: str) -> set[tuple[str, str]]:
+        """The class `name` declared in `path` and all it extends, each as (file, name there)."""
+        out, todo = set(), [(path, name)]
+        while todo:
+            at = todo.pop()
+            if at in out:
+                continue
+            out.add(at)
+            todo += [o for b in self.file_bases.get(at, ()) for o in [self.origin(b, at[0])] if o]
+        return out
+
+    def variables(self, files: list[str], name: str, depth: int = 6) -> list[tuple[str, str]]:
+        """Module variables called `name` in these files, following re-exports: keys of `globals`."""
+        out = [(f, name) for f in files if (f, name) in self.globals]
+        for f in files if not out and depth else []:
+            imp = self.imports.get(f, {})
+            i = imp.get(name)
+            if i is not None:
+                if i.files and i.symbol and (i.symbol, i.files) != (name, [f]):
+                    out += self.variables(i.files, i.symbol, depth - 1)
+                continue
+            for k, star in imp.items():
+                if k.startswith("*") and star.files and not out:
+                    out += self.variables(star.files, name, depth - 1)
+        return list(dict.fromkeys(out))
+
+    def lookup(self, files: list[str], symbol: str, depth: int = 6, seen: frozenset = frozenset()) -> list[Def]:
         """Defs named `symbol` in these files, following re-exports (index.ts, __init__.py)."""
-        out = [d for f in files for d in self.by_file.get((f, symbol), []) if not d.container]
+        out = [d for f in files for d in self.by_file.get((f, symbol), []) if not d.container
+               and d.scope in (None, -1)]
         if out or depth == 0:
             return out
         for f in files:
+            if (f, symbol) in seen:
+                continue
+            seen = seen | {(f, symbol)}
             imp = self.imports.get(f, {})
             i = imp.get(symbol)
             if i is not None and i.files:
-                out += self.lookup(i.files, i.symbol or symbol, depth - 1)
+                out += self.lookup(i.files, i.symbol or symbol, depth - 1, seen)
             for k, star in imp.items():
-                if k.startswith("*") and star.files:
-                    out += self.lookup(star.files, symbol, depth - 1)
-        return out
+                if k.startswith("*") and star.files and not out:
+                    out += self.lookup(star.files, symbol, depth - 1, seen)
+        return list({id(d): d for d in out}.values())
 
-    def ctor_in(self, files: list[str], cls: str, depth: int = 3) -> list[Def]:
+    def ctor_in(self, files: list[str], cls: str, depth: int = 6) -> list[Def]:
         """Constructors of class `cls` defined in these files, following re-exports (httpx/__init__.py)."""
+        fam = FAMILY.get(lang_for(files[0]) or "", "") if files else ""
         out = [d for f in files for d in self.by_file.get((f, cls), []) if d.kind == "constructor"] or \
-              [d for f in files for (ff, _n), ds in self.by_file.items() if ff == f
-               for d in ds if d.kind == "constructor" and d.container == cls]
+              [d for d in self.ctors.get((fam, cls), []) if d.path in files]
         if out or depth == 0:
             return out
         for f in files:
@@ -220,6 +299,12 @@ class Index:
                                                 posixpath.join(posixpath.dirname(f), p, "__init__.py"))
                      if x in self.imports]
         return files
+
+    def trait_only(self, family: str, base: str, ds: list[Def]) -> list[Def]:
+        """Rust: of the methods found on a base, those of a trait: a struct Parser gives nothing to what implements
+        the trait Parser."""
+        at = self.traits.get(base)
+        return [d for d in ds if at and d.path in at] if family == "rust" else ds
 
     def crate_of(self, path: str) -> str:
         return next((r for r in self.crate_roots if r == "" or path.startswith(r + "/")), "")
@@ -272,6 +357,14 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
             idx.aliases.setdefault((fam, name), a)
         for cls, bs in ft.bases.items():
             bases.setdefault((fam, cls), set()).update(bs)
+        if fam in ("js", "rust"):
+            for cls, bs in ft.bases.items():
+                idx.file_bases[(path, cls)] = bs
+            idx.mods[path] = ft.mods
+            for c in ft.interfaces if fam == "rust" else ():
+                idx.traits.setdefault(c, set()).add(path)
+        for c in ft.homes:
+            idx.homes.setdefault((fam, c), set()).add(path)
         idx.interfaces |= {(fam, c) for c in ft.interfaces}
         for cls, v in ft.variance.items():
             if v:
@@ -401,14 +494,49 @@ def _extensions(cands: list[Def], hint: str, fam: str, idx: Index) -> list[tuple
     return out
 
 
+def _real_type(call: Call, caller: Def, idx: Index):
+    """JavaScript, Rust: the receiver's type under the name its own file gives it, and for a type parameter
+    what it must extend: T::parse() with T: Parser."""
+    hint = call.hint
+    if caller.family not in LEXICAL or not hint:
+        return
+    if hint in caller.tparams or hint in caller.ctparams:
+        bound = getattr(call, "_as", None) or caller.tparams.get(hint)
+        name = type_name(bound, None, caller.lang) if bound else None
+        if not name or name == hint:
+            return
+        call.hint = hint = name
+        call.typed_receiver = True
+        call._path = None
+    if not (call.typed_receiver or getattr(call, "_path", None) and len(call._path) == 1):
+        return
+    where = getattr(call, "hint_path", None) or caller.path
+    if hint in idx.imports.get(where, {}):
+        got = idx.origin(hint, where)
+        if got and got[1] != hint:
+            call.hint, call.hint_path = got[1], got[0]
+
+
+def _takes(d: Def, call: Call, idx: Index) -> bool:
+    """Can `d` take the arguments of this call, as far as their number and types say?"""
+    if call.args is not None and fit(d.params, call, False)[0] is False:
+        return False
+    compat = idx.compat(d, call)
+    slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
+    return all(compat(i, p) is not False for i, p in zip(call.arg_info, slots))
+
+
 def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to, then narrowed when there are several:
     a method of the caller's own type wins, then the ones the arguments fit; overloads that
     still tie are only 'likely'."""
     # f() or g(f) where f is a parameter or a local: that value is called or passed, not a def elsewhere.
-    if (call.plain or (call.kind == "ref" and not call.hint and not call.value)) and caller.kind != "module" and call.name in caller.locals:
+    if (call.plain or (call.kind == "ref" and not call.hint and not call.value)) and caller.kind != "module" \
+            and call.name in caller.locals and caller.family not in LEXICAL:
         return []
-    found = _resolve_raw(call, caller, idx) if not _library_type(call, caller, idx) else []
+    library = _library_type(call, caller, idx)
+    _real_type(call, caller, idx)
+    found = _resolve_raw(call, caller, idx) if not library else []
     # Only a known type lets argument checks make a pick certain; a naming habit
     # (`resiliencePipeline` holds a ResiliencePipeline) stays a guess.
     type_known = (call.kind in ("self", "ctor") or call.typed_receiver
@@ -419,12 +547,19 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
              and not (x[0].crate_only and idx.crate_of(x[0].path) != idx.crate_of(caller.path))]
     if reach or found:
         found = reach
+    if caller.family == "rust" and call.name in ("from", "try_from") and call.kind in ("other", "self"):
+        found = [(d, "likely") for d, _ in found]  # one `impl From<…>` of those there are, some in std or a macro
     if len(found) < 2:
         return found
     if call.kind == "other" and caller.container and call.receiver and "." not in call.receiver:
         same = [x for x in found if x[0].container == caller.container]
         if same and len(same) < len(found):
             found = same
+    if caller.lang == "csharp" and call.type_args:  # Timeout<int>(…) is the overload with one type parameter
+        same = [x for x in found if len(set(x[0].tparams) - set(x[0].ctparams)) == len(call.type_args)]
+        found = same or found
+        if len(found) == 1:
+            return [(found[0][0], "sure" if type_known else found[0][1])]
     if call.args is not None:
         overloads = len({_overload_key(d) for d, _ in found}) == 1
         fitting = [x for x in found if fit(x[0].params, call, _drop_receiver(call, x[0]))[0] is not False]
@@ -440,6 +575,10 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             slots = [p for p in (d.params or []) if p.kind in ("req", "opt")]
             infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
             verdicts = [compat(i, p) for i, p in zip(infos, slots)]
+            rest = [p for p in d.params or [] if p.kind == "var"]
+            if rest and len(infos) == len(slots) + 1 and infos[-1] is not None and infos[-1][0] == "type" and rest[0].type_text:
+                whole = re.sub(r"[?\s]", "", rest[0].type_text)  # Write(message, values) with values an object[]
+                verdicts.append(True if whole.endswith("[]") and whole == re.sub(r"[?\s]", "", infos[-1][1]) else None)
             if False not in verdicts:
                 scored.append((sum(1 for v in verdicts if v), d, conf))
         if scored:
@@ -451,7 +590,104 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                     found = [(found[0][0], "sure")]  # the argument types picked the one overload
     if len(found) > 1 and len({_overload_key(d) for d, _ in found}) == 1:
         found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
+    elif len(found) > 1 and found[0][0].this_type and call.receiver != found[0][0].container:
+        found = [(d, "likely") for d, _ in found]  # C# extension methods of several classes: the same doubt
     return found[:3]
+
+
+OBJECT_METHODS = {"Equals", "ReferenceEquals", "GetHashCode", "ToString", "GetType"}
+LEXICAL = {"js", "rust"}  # languages where Extractor._binding says which declaration a bare name is
+
+
+def _by_scope(call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tuple[Def, str]] | None:
+    """JavaScript, Rust: a bare name is what the innermost block around it declares, else an import. None when
+    neither says, which leaves only names whose import leads nowhere prmap can see."""
+    makes = call.kind == "ctor" or call.value in ("arg", "applied")
+    bound = getattr(call, "_bound", None)
+    here = [d for d in cands if d.path == caller.path]
+    if makes and caller.family == "js":
+        here += [d for d in idx.ctors.get(("js", call.name), []) if d.path == caller.path]
+    if bound is not None:
+        sid, inside = bound
+        hit = [d for d in here if d.scope == sid or (d.kind == "constructor" and sid == -1)] if not inside else []
+        return [(hit[-1], "sure")] if hit else []
+    imp = idx.imports.get(caller.path, {})
+    hit = [d for d in here if d.scope == -1 and not d.container]
+    if hit and call.name not in imp:  # a file read block by block: the scope around it was not seen
+        return [(hit[-1], "sure")]
+    i = imp.get(call.name)
+    if i is not None:
+        if i.files is EXTERNAL:
+            return []
+        if i.symbol is None or not i.files:
+            return None if not i.files else []
+        found = idx.lookup(i.files, i.symbol) or (idx.ctor_in(i.files, i.symbol) if makes else [])
+        return [(d, "sure") for d in found[:2]]
+    stars = [f for k, i in imp.items() if k.startswith("*") and i.files for f in i.files] if caller.family == "rust" else []
+    found = idx.lookup(stars, call.name) if stars else []
+    if found:
+        return [(d, "sure") for d in found[:2]]
+    return [] if MODULE in imp or caller.family == "rust" else None
+
+
+def _at_home(found: list[Def], call: Call, caller: Def, idx: Index) -> list[Def]:
+    """JavaScript, Rust: of methods on same-named types, those of the type this file means by that name."""
+    if caller.family not in LEXICAL or not found or not call.hint:
+        return found
+    where = getattr(call, "hint_path", None)
+    if where is None and call.recv_expr is not None and call.recv_expr[0] != "name":
+        # The type came from some other file. That only matters when the repo has several of that name.
+        if len(idx.homes.get((caller.family, call.hint), ())) < 2:
+            return found
+        home = idx.type_home(call.hint, caller.path)
+        return [d for d in found if _is_home(d, home, idx)] or found if home else found
+    path = getattr(call, "_path", None)
+    if path and len(path) > 1 and not call.typed_receiver:
+        files = _rust_module_of(path[:-1], caller, idx)
+        if files is EXTERNAL:
+            return []
+        home = next((h for f in files for h in [idx.type_home(call.hint, f)] if h), None)
+    else:
+        home = idx.type_home(call.hint, where or caller.path)
+    if home is None:
+        return found
+    if caller.family == "js":  # class Hono extends HonoBase, itself another file's Hono
+        kin = set().union(*(idx.kin(call.hint, f) for f in home)) if home else set()
+        return [d for d in found if d.path in home or (d.path, d.container) in kin]
+    return [d for d in found if _is_home(d, home, idx)]
+
+
+def _is_home(d: Def, home: list[str], idx: Index) -> bool:
+    return d.path in home or (d.family == "rust" and any(idx.crate_of(h) == idx.crate_of(d.path) for h in home)
+                              and d.path not in idx.homes.get((d.family, d.container), ()))
+
+
+def _rust_module_of(segs: list[str], caller: Def, idx: Index) -> list[str] | None:
+    """The files of `segs` in crate::flags::parse() or, after `use crate::flags`, flags::parse()."""
+    if segs[-1] in idx.mods.get(caller.path, ()) and (len(segs) == 1 or segs[0] == "self"):
+        return [caller.path]  # mod convert { fn str() } in this file
+    i = idx.imports.get(caller.path, {}).get(segs[0])
+    if i is not None:
+        if i.files is EXTERNAL:
+            return EXTERNAL
+        if i.symbol is None and len(segs) == 1:
+            return i.files
+        return []
+    return rust_files(segs, caller.path, idx.layout) if idx.layout is not None else []
+
+
+def _in_module(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
+    """Rust: a function named through its module. None when the path names a type, or nothing we can follow."""
+    path = getattr(call, "_path", None)
+    if not path or path[-1][:1].isupper() or path == ["Self"]:
+        return None
+    files = _rust_module_of(path, caller, idx)
+    if files is EXTERNAL:
+        return []
+    found = idx.lookup(files, call.name) if files else []
+    if not found and files:  # mod inner { fn f() } written inside that file
+        found = [d for f in files for d in idx.by_file.get((f, call.name), []) if not d.container]
+    return [(d, "sure") for d in found[:2]] if found else None
 
 
 def _in_package(found: list[Def], call: Call, caller: Def, idx: Index) -> list[Def]:
@@ -476,9 +712,21 @@ def _in_package(found: list[Def], call: Call, caller: Def, idx: Index) -> list[D
 def _library_type(call: Call, caller: Def, idx: Index) -> bool:
     """Go and Python: is the receiver's type one the caller imports from outside the repo? `r httpx.Request` is
     not the repo's own Request, nor http.Client its own Client."""
-    if caller.family not in ("go", "python") or not call.typed_receiver or not call.hint or not call.recv_type:
+    if caller.family not in ("go", "python", *LEXICAL) or not call.typed_receiver or not call.hint or not call.recv_type:
         return False
     imp = idx.imports.get(caller.path, {})
+    if caller.family in LEXICAL:
+        where = getattr(call, "hint_path", None) or (caller.path if call.recv_expr is None else None)
+        if where is None:
+            return False
+        imp = idx.imports.get(where, {})
+        m = re.search(rf"(?<![\w.:])(\w+)(?:\.|::)(?:\w+(?:\.|::))*{re.escape(call.hint)}\b", call.recv_type)
+        if m and m.group(1) not in ("crate", "self", "super"):  # walkdir::Error is not this repo's Error
+            if m.group(1) in imp or caller.family == "js":
+                return m.group(1) in imp and imp[m.group(1)].files is EXTERNAL
+            return m.group(1) not in idx.mods.get(where, ()) and idx.layout is not None \
+                and rust_files([m.group(1)], where, idx.layout) is EXTERNAL
+        return call.hint in imp and imp[call.hint].files is EXTERNAL
     m = re.search(rf"(?<![\w.])((?:\w+\.)*){re.escape(call.hint)}\b", call.recv_type)
     if not m or getattr(call, "hint_path", None):
         return False
@@ -565,6 +813,8 @@ def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] |
     imp = idx.imports.get(caller.path)
     if not imp:
         return None
+    if _is_variable(call):
+        return None
     if caller.family in ("go", "python") and call.receiver and call.receiver in caller.locals and caller.kind != "module":
         return None  # a local or parameter with the name of a module: auth.login() where auth is a fixture
     if call.kind == "other" and call.recv_expr is not None and call.receiver is None:
@@ -598,7 +848,7 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
     counts: the name's own scope, an import, or a receiver whose type is known. Never the name alone."""
     fam = caller.family
     cands = idx.by_name.get((fam, call.name), [])
-    if fam == "python":  # reading x.size runs the property's getter, writing it the setter
+    if fam in ("python", "js"):  # reading x.size runs the property's getter, writing it the setter
         cands = [d for d in cands if (d.accessor == "set") == (call.value == "store")
                  and not (call.value == "store" and d.accessor is None)]
     makes = call.value in ("arg", "applied")  # a class passed on is there to be made; one merely named is not
@@ -606,19 +856,41 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
 
     def of_class(cls: str, where: str | None = None) -> list[tuple[Def, str]]:
         for c in idx.lineage(fam, cls):
-            hit = _nearest(_in_package([d for d in cands if d.container == c], call, caller, idx)
-                           if c == cls else [d for d in cands if d.container == c], caller)
+            named = [d for d in cands if d.container == c]
+            if c != cls:
+                named = idx.trait_only(fam, c, named)
+            if c == cls and named:
+                kept = _at_home(_in_package(named, call, caller, idx), call, caller, idx)
+                if not kept and fam in LEXICAL:
+                    return []
+                named = kept
+            hit = _nearest(named, caller)
             if hit:
                 hit = [d for d in hit if where and d.path == where] or hit
                 one = len({_class_identity(d, idx) for d in hit}) == 1
                 return [(d, "sure" if one else "likely") for d in hit[:2]]
-            if call.name in idx.members.get((fam, c), {}):
+            if call.name in idx.members.get((fam, c), {}) and (fam, c) not in idx.interfaces:
                 return []  # a field of that name
         # h.Serve where h is an interface: any type that implements it.
         kids = idx.descendants(fam, cls)
         impls = sorted(_nearest_twins([d for d in cands if d.container in kids], caller), key=lambda d: (d.path, d.start))
         return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]] if (fam, cls) in idx.interfaces else []
 
+    if call.plain and fam in LEXICAL:
+        return _by_scope(call, caller, idx, cands) or []
+    if call.plain and fam == "csharp":  # the class's own member, or one of a class around it or below it
+        if call.name in caller.locals or not caller.container:
+            return []
+        outer = caller.qual.split(".")[-3::-1]
+        for cls in dict.fromkeys([caller.container, *outer]):
+            if (fam, cls) in idx.classes:
+                hit = of_class(cls)
+                own = next((t for c in idx.lineage(fam, cls) for t in [idx.members.get((fam, c), {}).get(call.name)] if t), None)
+                if getattr(call, "_base", False) and own and type_name(own, None, caller.lang) == call.name:
+                    return [(d, "likely") for d, _ in hit]  # CancellationToken.None: the property, or its type?
+                if hit or call.name in idx.members.get((fam, cls), {}):
+                    return hit
+        return []
     if call.plain:
         if call.name in imp:
             i = imp[call.name]
@@ -642,8 +914,14 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
         return [(here[-1] if fam == "python" else here[0], "sure")] if here else []
     if call.typed_receiver and call.hint:
         return of_class(call.hint, getattr(call, "hint_path", None))
+    if fam == "rust":
+        found = _in_module(call, caller, idx)
+        if found is not None or not call.receiver:
+            return found or []
+        call.hint = call.receiver
+        return of_class(call.receiver)
     r = (call.receiver or "").strip("(*)")
-    if not r or r.split(".")[0] in caller.locals:
+    if not r or (r.split(".")[0] in caller.locals and fam != "js") or _is_variable(call):
         return []
     files = idx.module_of(call.recv_expr, caller) if fam == "python" else []
     if files or (r in imp and imp[r].symbol is None):  # a module or package: lib.target, pkg.lib.target
@@ -652,8 +930,14 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
         return [(d, "sure") for d in found[:2]]
     cls = r.split(".")[-1]
     if (fam, cls) in idx.classes and (r not in imp or imp[r].files is not EXTERNAL):
+        call.hint = call.hint or (cls if fam == "js" else None)
         return of_class(cls)  # Srv.stat, (*Srv).Handle, store.Repo.Save
     return []
+
+
+def _is_variable(call: Call) -> bool:
+    """JavaScript: is the receiver a variable or parameter declared in this file, not an import?"""
+    return getattr(call, "_recv_bound", None) is not None and getattr(call, "_recv_bound")[1]
 
 
 def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
@@ -661,10 +945,18 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     fam = caller.family
     if call.value:
         return _resolve_value(call, caller, idx)
+    cands = idx.by_name.get((fam, call.name), [])
+    if fam in LEXICAL and call.kind in ("bare", "ctor", "ref"):
+        found = _by_scope(call, caller, idx, [d for d in cands if d.kind != "constructor"])
+        if found is not None:
+            return found
+    if fam == "rust" and call.kind == "other":
+        found = _in_module(call, caller, idx)
+        if found is not None:
+            return found
     by_import = _via_imports(call, caller, idx)
     if by_import is not None:
         return by_import
-    cands = idx.by_name.get((fam, call.name), [])
 
     if fam == "python" and call.kind in ("bare", "ctor"):
         # A bare name is this file's own or an import's; open(…) is not some other file's open().
@@ -674,20 +966,26 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             made = [d for d in idx.ctors.get((fam, call.name), []) if d.path == caller.path]
             return [(d, "sure") for d in (own or made)[-1:]]
     if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
-        c = _nearest(idx.ctors.get((fam, call.name), []), caller)
+        c = _nearest(idx.ctors.get((fam, getattr(call, "_cls", call.name)), []), caller)
         return [(d, "sure" if len(c) == 1 else "likely") for d in c]
     if not cands:
         return []
 
     if call.kind == "self":
         same = [d for d in cands if d.container and d.container == caller.container]
+        if fam == "csharp" and same and not any(_takes(d, call, idx) for d in same):
+            # Transform(x) in a class whose own Transform takes something else: a base's, or object's Equals(a, b).
+            up = next((ds for b in idx.lineage(fam, caller.container)[1:]
+                       for ds in [[d for d in cands if d.container == b and _takes(d, call, idx)]] if ds), None)
+            if up or call.name in OBJECT_METHODS:
+                return [(d, "sure") for d in up or []]
         if same:
             local = [d for d in same if d.path == caller.path] or same
             return [(d, "sure") for d in local]
         # Inherited from a base the repo defines: sure. Otherwise (Java's static imports) a guess.
         if caller.container:
             for base in idx.lineage(fam, caller.container)[1:]:
-                inherited = _nearest([d for d in cands if d.container == base], caller)
+                inherited = _nearest(idx.trait_only(fam, base, [d for d in cands if d.container == base]), caller)
                 if inherited:
                     return [(d, "sure" if len({_class_identity(x, idx) for x in inherited}) == 1 else "likely")
                             for d in inherited]
@@ -696,15 +994,23 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
 
     # Go, Python: `client.Do(…)` where client is a variable of unknown type, not the type or module `client`.
     local = (fam in ("go", "python") and not call.typed_receiver and call.receiver is not None
-             and call.receiver == call.hint and call.receiver in caller.locals and caller.kind != "module")
+             and call.receiver == call.hint and call.receiver in caller.locals and caller.kind != "module") or (
+                 not call.typed_receiver and _is_variable(call))
     if getattr(call, "_foreign", False):
         return []  # a value a library gave back
     if call.hint:
-        hinted = _nearest(_in_package([d for d in cands if d.container == call.hint], call, caller, idx)
-                          if not local else [], caller)
-        if not hinted and call.typed_receiver:
+        named = [d for d in cands if d.container == call.hint] if not local else []
+        kept = _at_home(_in_package(named, call, caller, idx), call, caller, idx)
+        if named and not kept and fam in LEXICAL:
+            return []  # another type of that name
+        hinted = _nearest(kept, caller)
+        if fam == "csharp" and hinted and call.typed_receiver and not any(_takes(d, call, idx) for d in hinted):
+            up = next((ds for b in idx.lineage(fam, call.hint)[1:]
+                       for ds in [[d for d in cands if d.container == b and _takes(d, call, idx)]] if ds), None)
+            hinted = up or ([] if call.name in OBJECT_METHODS else hinted)
+        if not hinted and (call.typed_receiver or fam == "rust" and getattr(call, "_path", None) and call.hint[:1].isupper()):
             for base in idx.lineage(fam, call.hint)[1:]:  # inherited, or a Go embedded struct's
-                hinted = _nearest([d for d in cands if d.container == base], caller)
+                hinted = _nearest(idx.trait_only(fam, base, [d for d in cands if d.container == base]), caller)
                 if hinted:
                     break
             if not hinted and fam == "csharp":
@@ -733,7 +1039,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             hinted = [d for d in hinted if d.path == where] or hinted
         if hinted:
             # Two classes of that name in different places (httpx's sync and async twins): not sure which.
-            one = len({_class_identity(d, idx) for d in hinted}) == 1
+            one = len({_class_identity(d, idx) for d in (kept if fam in LEXICAL and set(map(id, hinted)) <= set(map(id, kept))
+                                                         and not where else hinted)}) == 1
             return [(d, "sure" if one else "likely") for d in hinted]
         # module.function() / pkg.Func()
         by_module = [d for d in cands if not local and not d.container and
@@ -779,6 +1086,10 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             (fam, call.hint) in idx.classes or (fam, call.hint) in idx.interfaces or (fam, call.hint) in idx.aliases
             or call.hint in caller.tparams or call.hint in caller.ctparams or call.hint in ("Any", "any", "object")):
         return []  # known, and not a type of the repo: xs: list, r: *http.Request
+    if fam == "rust" and call.typed_receiver and call.hint and not (
+            (fam, call.hint) in idx.classes or (fam, call.hint) in idx.homes or (fam, call.hint) in idx.aliases
+            or call.hint in caller.tparams or call.hint in caller.ctparams):
+        return []  # a PathBuf, a Vec
     if call.name in COMMON or call.name.startswith("__"):
         return []
     if fam in ("rust", "java", "csharp"):

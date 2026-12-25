@@ -22,7 +22,7 @@ class Call:
     type_args: list = field(default_factory=list)  # Get<Repo>(), get::<Repo>(): explicit type arguments
     plain: bool = False  # called by its bare name, f() or Method(), with no receiver
     callee: tuple | None = None  # f() where f is a local or parameter: what f is (see Extractor._bind)
-    value: str | None = None  # Go and Python names used as values: "arg" (passed, or put in a collection),
+    value: str | None = None  # names used as values: "arg" (passed, or put in a collection),
     #                           "applied" (a decorator), "store" (x.name = …) or "read" (anywhere else)
 
 
@@ -64,13 +64,17 @@ class Def:
     has_body: bool = True  # False for an interface or abstract method declared without code
     marks: list = field(default_factory=list)  # annotations, attributes, decorators as written: @GetMapping("/x")
     class_marks: list = field(default_factory=list)  # the same on its class: @RequestMapping("/api")
+    scope: int | None = None  # JavaScript, Rust: the block it is declared in (see Extractor._binding)
+    getset: str | None = None  # JavaScript `get size()`, `set size(n)`: "get" or "set"
 
     def code_at(self, line: int) -> str:
         """The source line a call sits on, trimmed."""
         if self.kind == "module":
             text = self.call_code.get(line, "")
         else:
-            lines = self.text.split("\n")
+            lines = self.__dict__.get("_lines")
+            if lines is None:  # asked once per call: a method of thousands of lines is split once
+                lines = self.__dict__["_lines"] = self.text.split("\n")
             i = line - self.start
             text = lines[i] if 0 <= i < len(lines) else ""
         text = text.strip()
@@ -78,7 +82,10 @@ class Def:
 
     @property
     def accessor(self) -> str | None:
-        """Python: "get" or "set" for a property, whose code runs when the attribute is read or written."""
+        """"get" or "set" for a property, whose code runs when the attribute is read or written. A C# property
+        is one definition with both; it counts as "get"."""
+        if self.getset or self.kind == "property":
+            return self.getset or "get"
         for m in self.marks:
             if re.match(r"@([\w.]*\.)?(cached_)?property\b|@[\w.]+\.getter$", m):
                 return "get"

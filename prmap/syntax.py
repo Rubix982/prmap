@@ -45,12 +45,21 @@ KEYWORD_ARGS = {"keyword_argument"}
 SPREADS = {"list_splat", "dictionary_splat", "spread_element", "variadic_argument", "parenthesized_list_splat"}
 
 
+def args_node(node: ts.Node) -> ts.Node | None:
+    a = node.child_by_field_name("arguments")
+    if a is None and node.type in ("implicit_object_creation_expression", "constructor_initializer"):
+        a = next((c for c in node.children if c.type == "argument_list"), None)
+    return a
+
+
 def call_shape(node: ts.Node) -> tuple[int | None, tuple, int | None]:
     """(positional arguments, keyword argument names, line of the called name) for a call node."""
-    args = node.child_by_field_name("arguments")
+    args = args_node(node)
     fn = node.child_by_field_name("function") or node.child_by_field_name("name")
     line = None
     if fn is not None:
+        if fn.type == "conditional_access_expression":  # C# a?.Run()
+            fn = fn.named_children[-1]
         last = (fn.child_by_field_name("property") or fn.child_by_field_name("attribute")
                 or fn.child_by_field_name("field") or fn.child_by_field_name("name") or fn)
         line = last.start_point.row + 1
@@ -82,7 +91,8 @@ def receiver_of(node: ts.Node) -> str | None:
         obj = node.child_by_field_name("object")
     elif fn is not None:
         obj = (fn.child_by_field_name("object") or fn.child_by_field_name("operand")
-               or fn.child_by_field_name("value") or fn.child_by_field_name("expression"))
+               or fn.child_by_field_name("value") or fn.child_by_field_name("expression")
+               or fn.child_by_field_name("condition"))
     else:
         obj = None
     if obj is None:
@@ -133,7 +143,7 @@ NULL_LITS = {"none", "null", "nil", "null_literal", "undefined"}
 
 
 MEMBER_NODES = {"attribute", "member_expression", "selector_expression", "field_expression",
-                "member_access_expression", "field_access"}
+                "member_access_expression", "field_access", "conditional_access_expression"}
 
 
 INDEX_NODES = {"subscript", "index_expression", "element_access_expression", "array_access", "subscript_expression"}
@@ -170,7 +180,8 @@ def receiver_node(node: ts.Node) -> ts.Node | None:
     if fn is None:
         return None
     return (fn.child_by_field_name("object") or fn.child_by_field_name("operand")
-            or fn.child_by_field_name("value") or fn.child_by_field_name("expression"))
+            or fn.child_by_field_name("value") or fn.child_by_field_name("expression")
+            or fn.child_by_field_name("condition"))
 
 
 def call_type_args(node: ts.Node) -> list[str]:
@@ -181,6 +192,7 @@ def call_type_args(node: ts.Node) -> list[str]:
         if fn.type == "generic_function":
             ta = fn.child_by_field_name("type_arguments")
         else:
+            fn = fn.named_children[-1] if fn.type == "conditional_access_expression" else fn
             g = fn if fn.type == "generic_name" else fn.child_by_field_name("name")
             if g is not None and g.type == "generic_name":
                 ta = next((c for c in g.named_children if c.type == "type_argument_list"), None)
@@ -190,6 +202,12 @@ def call_type_args(node: ts.Node) -> list[str]:
 
 
 def _member_parts(n: ts.Node) -> tuple[ts.Node, str] | None:
+    if n.type == "conditional_access_expression":
+        base, last = n.child_by_field_name("condition"), n.named_children[-1]
+        prop = last.child_by_field_name("name") if last.type == "member_binding_expression" else None
+        if prop is not None and prop.type == "generic_name":
+            prop = next((c for c in prop.named_children if c.type == "identifier"), prop)
+        return (base, _text(prop)) if base is not None and prop is not None else None
     base = (n.child_by_field_name("object") or n.child_by_field_name("value") or n.child_by_field_name("operand")
             or n.child_by_field_name("expression"))
     prop = (n.child_by_field_name("property") or n.child_by_field_name("attribute") or n.child_by_field_name("field")
@@ -201,11 +219,24 @@ def _member_parts(n: ts.Node) -> tuple[ts.Node, str] | None:
     return base, _text(prop)
 
 
+RUST_MAKES = {"Some": "Option", "Ok": "Result",
+              **{f"{x}::new": x for x in ("Box", "Rc", "Arc", "RefCell", "Cell", "Mutex", "RwLock", "Pin")}}
+
+
+def owner_expr(node: ts.Node | None, depth: int = 0) -> tuple | None:
+    """What stands before the dot in x.f: an expression, or in C# also a generic class, Policy<int>.Handle()."""
+    n = _unwrap(node) if node is not None else None
+    return ("type", _text(n)) if n is not None and n.type == "generic_name" else expr_of(node, depth)
+
+
 def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
     """What an expression is, as far as typing it goes: ("var", x), ("self",), ("member", e, name),
     ("call", position), ("type", text) for new X(), X{} and casts, ("index", e) for e[i]; None otherwise."""
     if node is None or depth > 12:
         return None
+    if node.type == "await_expression" and node.children[-1].type == "await":  # Rust: request.send().await
+        e = expr_of(node.named_children[0], depth + 1)
+        return ("await", e) if e else None
     n = _unwrap(node)
     if n is None:
         return None
@@ -225,19 +256,26 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         return ("self",) if x in SELF_WORDS or t != "identifier" else ("var", x)
     if t in MEMBER_NODES:
         parts = _member_parts(n)
-        b = expr_of(parts[0], depth + 1) if parts else None
+        b = owner_expr(parts[0], depth + 1) if parts else None
         return ("member", b, parts[1]) if b else None
     if t == "scoped_identifier":  # Rust Type::CONST, Self::DEFAULT
         path, name = n.child_by_field_name("path"), n.child_by_field_name("name")
         if path is None or name is None:
             return None
         head = re.sub(r"::<.*>$|<.*>$", "", _text(path)).split("::")[-1]
+        if head[:1].islower() and re.fullmatch(r"[A-Z]\w*[a-z]\w*", _text(name)):
+            return ("var", _text(name))  # shells::Elvish, a unit struct
         return ("member", ("self",) if head == "Self" else ("var", head), _text(name))
     if t in CALL_NODES:
         fn, args = n.child_by_field_name("function"), n.child_by_field_name("arguments")
         if t == "call_expression" and fn is not None and fn.type == "identifier" and args is not None \
                 and args.type == "argument_list" and args.named_children and _text(fn) in ("new", "make"):
             return ("type", _text(args.named_children[0]))  # Go new(Repo), make(chan *Repo)
+        if args is not None and args.type == "arguments" and len(args.named_children) == 1 and fn.end_byte - fn.start_byte < 16:
+            made = RUST_MAKES.get(_text(fn))
+            if made:
+                e = expr_of(args.named_children[0], depth + 1)
+                return ("wrap", e, made) if e else None
         return ("call", (n.start_byte, n.end_byte))
     if t == "conditional_expression" and n.type == "conditional_expression" and len(n.named_children) == 3 \
             and n.child_by_field_name("condition") is None:  # Python: Form(x) if x else None
@@ -391,6 +429,13 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
         name = n.child_by_field_name("name")
         if name is not None and name.type == "identifier":
             put(_text(name), expr_of(n.child_by_field_name("value")))
+        elif name is not None and name.type == "object_pattern":  # const { repo, log: l } = makeAll()
+            e = expr_of(n.child_by_field_name("value"))
+            for c in name.named_children if e else []:
+                if c.type == "shorthand_property_identifier_pattern":
+                    put(_text(c), ("member", e, _text(c)))
+                elif c.type == "pair_pattern" and c.child_by_field_name("value").type == "identifier":
+                    put(_text(c.child_by_field_name("value")), ("member", e, _text(c.child_by_field_name("key"))))
     elif t in ("assignment_expression",):
         put(target(n.child_by_field_name("left")), expr_of(n.child_by_field_name("right")))
     elif t == "for_in_statement":
@@ -404,9 +449,11 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
         if pat is not None and pat.type == "identifier":
             put(_text(pat), expr_of(n.child_by_field_name("value")))
         elif pat is not None:
-            for c in pat.named_children:
+            e = expr_of(n.child_by_field_name("value")) if pat.type == "tuple_pattern" else None
+            for i, c in enumerate(pat.named_children):
+                c = c.named_children[-1] if c.type == "mut_pattern" and c.named_children else c
                 if c.type == "identifier":
-                    names.add(_text(c))
+                    put(_text(c), ("item", e, i) if e else None)
     elif t == "for_expression":
         pat = n.child_by_field_name("pattern")
         if pat is not None and pat.type == "identifier":
@@ -440,8 +487,13 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
                 put(_text(c), ("iter", e) if i == 1 and e else ("recv", e) if len(ids) == 1 and e else None)
     elif t == "variable_declarator" and lang in ("java", "csharp"):
         name = n.child_by_field_name("name")
+        pair = next((c for c in n.named_children if c.type == "tuple_pattern"), None) if name is None else None
         if name is not None:
             put(_text(name), expr_of(_cs_value(n)))
+        elif pair is not None and n.named_children[-1] != pair:  # var (mediator, output) = Build();
+            e = expr_of(n.named_children[-1])
+            for i, c in enumerate(pair.named_children):
+                put(_text(c), ("item", e, i) if e else None)
     elif t == "foreach_statement":  # C#
         left = n.child_by_field_name("left")
         if left is not None and left.type == "identifier":
@@ -469,6 +521,31 @@ HELD_NODES = {"named_expression", "assignment", "for_statement", "for_in_clause"
 
 SHALLOW_STOP = {"function_definition", "function_declaration", "method_definition", "class_definition",
                 "class_declaration", "function_item", "impl_item", "statement_block", "block"} | LAMBDAS
+
+
+PATTERNS = {"object_pattern", "array_pattern", "tuple_pattern", "tuple_struct_pattern", "struct_pattern", "slice_pattern",
+            "match_pattern", "let_condition", "closure_parameters"}
+
+
+def pattern_names(n: ts.Node | None) -> list[str]:
+    """The names a JavaScript or Rust pattern binds: { a, b: c = 1, ...d }, Some((x, ref y))."""
+    if n is None:
+        return []
+    t = n.type
+    if t in ("identifier", "shorthand_property_identifier_pattern", "shorthand_field_identifier"):
+        return [_text(n)]
+    kids = {"let_condition": ["pattern"], "assignment_pattern": ["left"], "object_assignment_pattern": ["left"],
+            "pair_pattern": ["value"], "parameter": ["pattern"], "required_parameter": ["pattern"],
+            "optional_parameter": ["pattern"], "captured_pattern": None}.get(t)
+    if kids is not None:
+        return [x for k in kids for x in pattern_names(n.child_by_field_name(k))]
+    if t == "field_pattern":
+        inner = n.child_by_field_name("pattern")
+        return pattern_names(inner if inner is not None else n.child_by_field_name("name"))
+    if t in ("scoped_identifier", "type_identifier", "field_expression", "call_expression", "binary_expression"):
+        return []
+    skip = [n.child_by_field_name(f) for f in ("type", "condition")]
+    return [x for c in n.named_children if not any(s is not None and s == c for s in skip) for x in pattern_names(c)]
 
 
 def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str], held: dict | None = None,
@@ -500,6 +577,8 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
                 names.add(_text(fname))  # a nested function: calls to it are not calls to a def elsewhere
         if t == "type_switch_statement" and n.child_by_field_name("alias") is not None:
             names.add(_text(n.child_by_field_name("alias")))
+        if t in PATTERNS and lang in ("javascript", "typescript", "tsx", "rust"):
+            names.update(pattern_names(n))
         name = typ = None
         if t in HELD_NODES:
             _note_held(lang, n, held, names)
@@ -588,8 +667,10 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
                         if field_decl:
                             out["self." + key] = out[key]
                 typ = None
-            elif t == "property_declaration":
-                name, typ = n.child_by_field_name("name"), n.child_by_field_name("type")
+            elif t in ("property_declaration", "declaration_pattern", "declaration_expression", "catch_declaration"):
+                name, typ = n.child_by_field_name("name"), n.child_by_field_name("type")  # x is Repo r, out Repo r
+                if typ is not None and typ.type == "implicit_type":
+                    typ = None
             elif t == "foreach_statement":
                 typ, name = n.child_by_field_name("type"), n.child_by_field_name("left")
                 if typ is not None and typ.type == "implicit_type":
@@ -723,7 +804,12 @@ def type_params_of(lang: str, node: ts.Node) -> dict[str, str | None]:
         for n in names:
             if n is not None:
                 out[_text(n).split(":")[0].strip()] = btext
-    for clause in node.children:  # C#: where T : Base
+    for clause in node.children:  # C#: where T : Base; Rust: where T: Trait
+        if clause.type == "where_clause":
+            for w in clause.named_children:
+                left, bounds = w.child_by_field_name("left"), w.child_by_field_name("bounds")
+                if left is not None and bounds is not None and out.get(_text(left), "") is None:
+                    out[_text(left)] = clean(_text(bounds).lstrip(": ").split("+")[0])
         if clause.type == "type_parameter_constraints_clause":
             kids = clause.named_children
             if kids and kids[0].type == "identifier" and _text(kids[0]) in out:
@@ -883,10 +969,129 @@ def _isinstance(cond: ts.Node | None) -> tuple[str, str] | None:
     return None
 
 
+def _rust_binds(pat: ts.Node | None, e, out: dict):
+    """What a Rust pattern's names are, given what it matches: Some(x) and Ok(x) of an Option<Repo> make x a Repo."""
+    if pat is None:
+        return
+    t = pat.type
+    if t == "identifier":
+        out[_text(pat)] = e
+    elif t in ("mut_pattern", "reference_pattern", "ref_pattern", "match_pattern") and pat.named_children:
+        kids = [c for c in pat.named_children if c.type != "mutable_specifier"]
+        _rust_binds(kids[0] if kids else None, e, out)
+    elif t == "tuple_struct_pattern" and _text(pat.child_by_field_name("type")) in ("Some", "Ok") and len(pat.named_children) == 2:
+        _rust_binds(pat.named_children[1], e, out)
+    elif t == "tuple_pattern":
+        for i, c in enumerate(pat.named_children):
+            _rust_binds(c, ("item", e, i) if e else None, out)
+    else:
+        out.update(dict.fromkeys(pattern_names(pat)))
+
+
+def _js_binds(pat: ts.Node | None, e, out: dict):
+    """The same for JavaScript: const { repo, log: l } = makeAll()."""
+    if pat is None:
+        return
+    if pat.type == "identifier":
+        out[_text(pat)] = e
+    elif pat.type == "object_pattern" and e:
+        for c in pat.named_children:
+            if c.type == "shorthand_property_identifier_pattern":
+                out[_text(c)] = ("member", e, _text(c))
+            elif c.type == "pair_pattern":
+                _js_binds(c.child_by_field_name("value"), ("member", e, _text(c.child_by_field_name("key"))), out)
+            else:
+                out.update(dict.fromkeys(pattern_names(c)))
+    else:
+        out.update(dict.fromkeys(pattern_names(pat)))
+
+
+def _block_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
+    """JavaScript and Rust: a `let` holds from where it stands to the end of its block, and a later one of the
+    same name takes over: `let m = cmd.try_get(); let m = m.unwrap();`. Rust's patterns bind for one arm or body."""
+    out, stack = [], [node]
+    rust = lang == "rust"
+    while stack:
+        n = stack.pop()
+        own: dict = {}
+        if n.type in ("block", "statement_block", "program", "switch_case", "switch_default"):
+            for st in n.named_children:
+                st = st.child_by_field_name("declaration") or st if st.type == "export_statement" else st
+                own = {}
+                if st.type == "let_declaration":
+                    ty = st.child_by_field_name("type")
+                    _rust_binds(st.child_by_field_name("pattern"), ("type", _text(ty)) if ty is not None and "_" not in _text(ty).split("<")[-1]
+                                else expr_of(st.child_by_field_name("value")), own)
+                elif st.type == "lexical_declaration" and n.type != "program":
+                    for d in st.named_children:
+                        if d.type == "variable_declarator":
+                            ty = d.child_by_field_name("type")
+                            e = ("type", _text(ty.named_children[0])) if ty is not None and ty.named_children else \
+                                expr_of(d.child_by_field_name("value"))
+                            if e is None and any(c.type == "let" for c in st.children):
+                                continue  # let app; … app = new Hono(): the assignment says what it is
+                            _js_binds(d.child_by_field_name("name"), e, own)
+                if own:
+                    out.append((st.end_byte, n.end_byte, own))
+        elif rust and n.type in ("if_expression", "while_expression"):
+            body = n.child_by_field_name("consequence") or n.child_by_field_name("body")
+            todo = [n.child_by_field_name("condition")]
+            while todo:
+                c = todo.pop()
+                if c is not None and c.type == "let_condition":
+                    own = {}
+                    _rust_binds(c.child_by_field_name("pattern"), expr_of(c.child_by_field_name("value")), own)
+                    if own and body is not None:
+                        out.append((c.end_byte, body.end_byte, own))
+                elif c is not None and c.type == "let_chain":
+                    todo += c.named_children
+        elif rust and n.type == "match_expression":
+            e, body = expr_of(n.child_by_field_name("value")), n.child_by_field_name("body")
+            for arm in body.named_children if body is not None else []:
+                pat, own = arm.child_by_field_name("pattern"), {}
+                if arm.type == "match_arm" and pat is not None:
+                    _rust_binds(pat, e, own)
+                    out.append((pat.start_byte, arm.end_byte, own))
+        elif rust and n.type == "for_expression":
+            e = expr_of(n.child_by_field_name("value"))
+            body = n.child_by_field_name("body")
+            _rust_binds(n.child_by_field_name("pattern"), ("iter", e) if e else None, own)
+            if own and body is not None:
+                out.append((body.start_byte, body.end_byte, own))
+        stack.extend(n.children)
+    return out
+
+
+def _cs_scopes(node: ts.Node) -> list[tuple[int, int, dict]]:
+    """C#: a lambda put in a property or field takes its parameters from that one's delegate type:
+    new RetryOptions { ShouldHandle = args => args.Outcome … }."""
+    out, stack = [], [node]
+    while stack:
+        n = stack.pop()
+        if n.type == "assignment_expression":
+            left, right = n.child_by_field_name("left"), _unwrap(n.child_by_field_name("right"))
+            if left is not None and right is not None and right.type == "lambda_expression":
+                e = expr_of(left)
+                holder = n.parent.parent if n.parent is not None and n.parent.type == "initializer_expression" else None
+                if holder is not None:
+                    ty = holder.child_by_field_name("type")
+                    e = ("member", ("type", _text(ty)), _text(left)) if ty is not None else None
+                types = _lambda_param_types(right)
+                own = {x: ("type", types[j]) if j < len(types) and types[j] else ("dparam", e, j) if e else None
+                       for j, x in enumerate(_lambda_param_names(right))}
+                out.append((right.start_byte, right.end_byte, own))
+        stack.extend(n.children)
+    return out
+
+
 def inner_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
     """Go and Python: what each function written inside `node` declares, and where that holds: (start, end,
     name -> expression or None). In r.Get("/", func(w http.ResponseWriter, r *http.Request) { … }) the second
     r is a request only in there."""
+    if lang in ("javascript", "typescript", "tsx", "rust"):
+        return _block_scopes(lang, node)
+    if lang == "csharp":
+        return _cs_scopes(node)
     out, stack = [], list(node.children) if lang in ("go", "python") else []
     while stack:
         n = stack.pop()
@@ -1122,12 +1327,20 @@ def marks_of(lang: str, node: ts.Node) -> list[str]:
 def visibility(lang: str, node: ts.Node) -> tuple[bool, bool]:
     """(private to its class, private to its crate) from the declaration's modifiers."""
     if lang == "rust":
+        around = node.parent.parent if node.parent is not None else None
+        if around is not None and (around.type == "trait_item" or around.type == "impl_item"
+                                   and around.child_by_field_name("trait") is not None):
+            return False, False  # a trait's methods go wherever the trait goes
         vis = next((c for c in node.children if c.type == "visibility_modifier"), None)
         return False, vis is None or _text(vis).replace(" ", "") != "pub"
     if lang in ("java", "csharp"):
         mods = [c for c in node.children if c.type in ("modifiers", "modifier")]
         words = {w for m in mods for w in _text(m).split()}
-        return "private" in words, False
+        if lang == "csharp" and not words & {"public", "internal", "protected", "private"}:  # private unless it says so
+            at = node.parent.parent if node.parent is not None else None
+            return (at is not None and at.type in ("class_declaration", "struct_declaration", "record_declaration") and
+                    not any(c.type == "explicit_interface_specifier" for c in node.children)), False
+        return "private" in words and "protected" not in words, False
     if lang in ("typescript", "tsx"):
         acc = next((c for c in node.children if c.type == "accessibility_modifier"), None)
         return acc is not None and _text(acc) == "private", False

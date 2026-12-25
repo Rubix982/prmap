@@ -168,7 +168,7 @@ def split(text: str | None) -> tuple[str, list[str]] | None:
     t = clean(text)
     if not t:
         return None
-    t = _MODS.sub(" ", t).strip()
+    t = _MODS.sub(" ", re.sub(r"&\s*'\w+(?!['\w])", "&", t)).strip()  # &'a mut Repo
     t = re.sub(r"\?$", "", t).strip()
     if not t:
         return None
@@ -190,7 +190,10 @@ def split(text: str | None) -> tuple[str, list[str]] | None:
     m = re.match(r"^([\w.:`]+)\s*(?:::)?\s*([<\[])(.*)([>\]])$", t)
     if m:
         outer = re.split(r"\.|::", m.group(1))[-1]
-        return outer, top_args(m.group(3))
+        args = top_args(m.group(3))
+        if "'" in m.group(3) or "=" in m.group(3):  # Rust: Cow<'a, str>, Iterator<Item = &Arg>
+            args = [re.sub(r"^\w+\s*=\s*(?!>)", "", a) for a in args if not re.fullmatch(r"'\w+", a)]
+        return outer, args
     if re.fullmatch(r"[\w.:`]+", t):
         return re.split(r"\.|::", t)[-1], []
     if t.startswith("(") and t.endswith(")"):
@@ -676,7 +679,7 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
     # Different outer names: a base class, or a library collection's interface (List<T> is an IEnumerable<T>).
     pn = f"{po}`{len(pargs)}" if ctx.lang == "csharp" and pargs else po
     anc = ctx.ancestors(an) | ctx.ancestors(ao)
-    if pn in anc or po in anc:
+    if pn in anc or (po in anc and ctx.lang != "csharp"):  # C#: IRequest is not IRequest<T>
         return True
     lib = LIB_BASES.get(_FAMILY.get(ctx.lang, ""), {}).get(ao, set())
     if po in lib and len(pargs) == len(aargs):
@@ -760,6 +763,8 @@ def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: 
         return True if n is not None else None
     if ctx.lang != "csharp":
         return True if n is not None else None
+    if n is None and type_name(p, None, ctx.lang) in ctx.classes:
+        return False  # AddMediatR(cfg => …) is not AddMediatR(MediatRServiceConfiguration)
     wants = delegate_gives_value(p)
     dret = delegate_return(p)
     if gives_value == "default":

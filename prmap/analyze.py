@@ -427,12 +427,16 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             m = re.search(r"^module\s+(\S+)", gomod.decode("utf-8", "replace"), re.M)
             layout.go_module = m.group(1) if m else None
         # Packages that live in this repo: imports of them are not "outside the repo".
-        for manifest in [p for p in layout.paths if posixpath.basename(p) in ("package.json", "Cargo.toml", "go.mod",
-                                                                                "pyproject.toml", "setup.cfg")]:
+        for manifest in [p for p in sorted(layout.paths) if posixpath.basename(p) in (
+                "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "setup.cfg", "jsconfig.json")
+                or re.fullmatch(r"tsconfig[\w.-]*\.json", posixpath.basename(p))]:
             if skip_path(manifest):
                 continue
             raw = blobs.read(head_sha, manifest)
-            text = raw.decode("utf-8", "replace") if raw else ""
+            text = raw.decode("utf-8", "replace") if raw and len(raw) <= MAX_FILE_BYTES else ""
+            layout.add_manifest(manifest, text)
+            if posixpath.basename(manifest).startswith(("tsconfig", "jsconfig")):
+                continue
             if manifest.endswith("package.json"):
                 m = re.search(r'"name"\s*:\s*"([^"]+)"', text)
             elif manifest.endswith("go.mod"):
@@ -564,6 +568,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     idx = build_index(all_head, deleted, file_types)
     idx.crate_roots = layout.crate_roots
     idx.imports = imports_by_path
+    idx.layout = layout
     head_box = {b.d.key: b for b in boxes.values() if b.status != "deleted"}
     del_box = {id(b.d): b for b in boxes.values() if b.status == "deleted"}
 
