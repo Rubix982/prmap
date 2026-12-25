@@ -136,6 +136,7 @@ class Extractor:
         self._gtypes: dict[str, str] = {}
         self._gheld: dict = {}
         self._scoped: dict = {}
+        self._late_fields: dict = {}  # Python class -> self.field set outside __init__ -> the types it is given
         self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
         self.base_order: dict = {}  # class -> its bases as written, the parent class first
         self._block_decls: dict = {}  # block position -> declarations in it (see _outer_scope)
@@ -248,6 +249,13 @@ class Extractor:
                     self._scoped.setdefault(nm, []).append((s0, e0, what))
                     d.locals.add(nm)
 
+    def _add_inner_scopes(self, node: ts.Node):
+        for s0, e0, own in inner_scopes(self.lang, node):
+            for nm, e in own.items():
+                have = self._scoped.setdefault(nm, [])
+                if not any(x[0] == s0 for x in have):  # a lambda passed to a call is already there
+                    have.append((s0, e0, ("raw", e) if e else None))
+
     def _bind_calls(self, d: Def, calls: list, types: dict, held: dict):
         """Type each call's receiver, arguments and callee as far as this scope says."""
         if d.container:
@@ -303,12 +311,13 @@ class Extractor:
                 held.setdefault(k, v)
         d.var_types = {k: v for k, v in types.items() if not k.startswith("self.") and v}
         self._lambda_scopes(d, d.calls)
-        for s0, e0, own in inner_scopes(self.lang, node):
-            for nm, e in own.items():
-                have = self._scoped.setdefault(nm, [])
-                if not any(x[0] == s0 for x in have):  # a lambda passed to a call is already there
-                    have.append((s0, e0, ("raw", e) if e else None))
+        self._add_inner_scopes(node)
         self._bind_calls(d, d.calls, types, held)
+        if d.container and d.kind == "method" and self.lang == "python":  # self.repo = Repo() in setUp, connect, …
+            late = self._late_fields.setdefault(d.container, {})
+            for k in {k for k in (*types, *held) if k.startswith("self.")} - set(self.field_types.get(d.container, {})):
+                b = ("type", types[k]) if types.get(k) else self._bind(held[k], d, types, held) if held.get(k) else None
+                late.setdefault(k, set()).add(b[1] if b is not None and b[0] == "type" else None)
         if d.kind == "constructor" and d.container:  # self.repo = repo, this.repo = new Repo()
             mine = {}
             for k in [k for k in held if k.startswith("self.")]:
@@ -447,12 +456,14 @@ class Extractor:
     # ---- walk
     def run(self) -> list[Def]:
         tree = parse(self.lang, self.src)
+        self.parsed = self.src  # the bytes the tree being walked was read from
         self.health = "ok"
         fixed = self.repair(self.lines) if tree.root_node.has_error else None
         if fixed is not None:
-            t2 = parse(self.lang, "\n".join(fixed).encode())
+            whole = "\n".join(fixed).encode()
+            t2 = parse(self.lang, whole)
             if not t2.root_node.has_error:
-                tree, self.health = t2, "recovered"
+                tree, self.health, self.parsed = t2, "recovered", whole
         if not tree.root_node.has_error:
             self._walk(tree.root_node, [], None, None)
         else:
@@ -465,6 +476,7 @@ class Extractor:
             for start, end in top_level_blocks(source):
                 chunk = ("\n" * start + "\n".join(source[start:end])).encode()
                 t = parse(self.lang, chunk)
+                self.parsed = chunk
                 if t.root_node.has_error:
                     self.health = "partial"
                 self._walk(t.root_node, [], None, None)
@@ -481,6 +493,10 @@ class Extractor:
         # Calls outside any method (top-level code, describe blocks): typed by module variables and by the
         # declarations of the blocks around them.
         self._lambda_scopes(m, m.calls)
+        for top in tree.root_node.named_children if self.health == "ok" else []:
+            if top.type not in ("function_definition", "class_definition", "decorated_definition",
+                                "function_declaration", "method_declaration"):
+                self._add_inner_scopes(top)
         m.locals = set()  # module-level names are globals, typed through the index, not unknown locals
         groups: dict = {}
         for c in m.calls:
@@ -492,6 +508,10 @@ class Extractor:
             b = self._bind(("var", name), m, self._gtypes, self._gheld)
             if b is not None and b[0] != "name":
                 self.types.globals[name] = b
+        for cls, late in self._late_fields.items():
+            for k, ts in late.items():
+                if len(ts) == 1 and None not in ts:
+                    self.field_types.setdefault(cls, {}).setdefault(k, next(iter(ts)))
         for cls, fields in self.field_types.items():
             mem = self.types.members.setdefault(cls, {})
             for k, v in fields.items():
@@ -610,11 +630,24 @@ class Extractor:
                             self._walk(child, scope, d, recv_var)
                 if d.accessor == "get" and container and d.ret_text:  # self.stream.read(), stream a property
                     self.field_types.setdefault(container, {}).setdefault("self." + name, d.ret_text)
+                if kind == "alias":
+                    d.calls.extend(self.call_info(node, d, None))  # _freeze = freeze
                 for child in node.children:
                     self._walk(child, scope, d, recv_var)
                 self._type_receivers(d, node)
                 return
 
+        if current is not None and self.lang == "python" and node.type == "class_definition":
+            # A class made inside a function (common in tests) has no boxes, but what it inherits is known. Its
+            # own methods count as function-typed fields, so a call to one does not land on the base's.
+            local = _text(_field(node, "name"))
+            fields = self.field_types.setdefault(local, {})
+            self.types.bases.setdefault(local, set()).update(class_bases(self.lang, node))
+            body = _field(node, "body")
+            for m in body.named_children if body is not None else []:
+                m = _field(m, "definition") if m.type == "decorated_definition" else m
+                if m is not None and m.type == "function_definition":
+                    fields.setdefault("self." + _text(_field(m, "name")), "Callable[..., object]")
         target = current or self.module
         found = self.call_info(node, target, recv)
         if found:
@@ -656,6 +689,7 @@ class Extractor:
             target.calls.extend(found)
             if current is None:
                 for c in found:
+                    c._in_class = scope[-1] if scope else None
                     c._outer = self._outer_scope(node)
                 for c in found:
                     self.module.call_code.setdefault(c.line, self.lines[c.line - 1] if c.line <= len(self.lines) else "")
@@ -706,7 +740,7 @@ GO_NOT_VALUES = {
 PUT_IN = {"argument_list", "keyword_argument", "list", "tuple", "dictionary", "set", "pair"}  # Python
 
 
-def _value_refs(node: ts.Node, skip: dict, member: str) -> list[Call]:
+def _value_refs(node: ts.Node, skip: dict, member: str, src: bytes) -> list[Call]:
     """Go and Python: the names and `x.name`s directly under `node` that are used as values. That is how a
     function is passed, stored, returned or applied without being called on the spot: reg(s.handle),
     {"save": handler}, Opts{Fn: run}, return s.serve, @login_required. Most names are ordinary variables;
@@ -723,6 +757,9 @@ def _value_refs(node: ts.Node, skip: dict, member: str) -> list[Call]:
         return []
     left_out = [_field(node, f) for f in fields]
     out = []
+
+    def text(n: ts.Node | None) -> str:  # node.text is slow, and this runs for every name in the repo
+        return src[n.start_byte:n.end_byte].decode("utf-8", "replace") if n is not None else ""
     for c in kids:
         store = False
         if any(x is not None and x == c for x in left_out):
@@ -734,14 +771,19 @@ def _value_refs(node: ts.Node, skip: dict, member: str) -> list[Call]:
                       else "arg" if node.type in PUT_IN else "read")
         call._pos = c.start_byte
         if c.type == "identifier":
-            if _text(c) in SELF_WORDS and member == "attribute":
+            if text(c) in SELF_WORDS and member == "attribute":
                 continue
-            call.name, call.plain = _text(c), True
+            call.name, call.plain = text(c), True
         else:
             obj = c.child_by_field_name("object") or c.child_by_field_name("operand")
-            call.name = _text(c.child_by_field_name("attribute") or c.child_by_field_name("field"))
-            call.receiver = _text(obj) if obj is not None and len(obj.text) <= 200 else None
+            call.name = text(c.child_by_field_name("attribute") or c.child_by_field_name("field"))
+            call.receiver = text(obj) if obj is not None and obj.end_byte - obj.start_byte <= 200 else None
             inner = _unwrap(obj) if obj is not None else None
+            if inner is not None and inner.type == "identifier":
+                x = text(inner)
+                call._recv_raw = ("self",) if x in SELF_WORDS else ("var", x)
+                out.append(call)
+                continue
             if inner is not None and inner.type == "call" and _text(_field(inner, "function")) == "super":
                 call._super = True
             else:
@@ -804,7 +846,7 @@ class PythonExtractor(Extractor):
                 if otext == "super()" or otext.startswith("super("):
                     return [Call(attr, "other", None, line)]
                 return [Call(attr, "other", otext if obj is not None and obj.type == "identifier" else None, line)]
-        return _value_refs(node, PY_NOT_VALUES, "attribute")
+        return _value_refs(node, PY_NOT_VALUES, "attribute", self.parsed)
 
 
 # ---------------------------------------------------------------- JS / TS
@@ -1060,7 +1102,7 @@ class GoExtractor(Extractor):
             # function, it is a call.
             ty = _field(node, "type")
             g = _field(ty, "type") if ty is not None and ty.type == "generic_type" else None
-            refs = _value_refs(node, GO_NOT_VALUES, "selector_expression")
+            refs = _value_refs(node, GO_NOT_VALUES, "selector_expression", self.parsed)
             for r in refs:
                 r.value = "arg"
             if g is not None and g.type == "type_identifier":
@@ -1068,7 +1110,7 @@ class GoExtractor(Extractor):
             if g is not None and g.type == "qualified_type":
                 return [Call(_text(_field(g, "name")), "other", _text(_field(g, "package")), node.start_point.row + 1),
                         *refs]
-        return _value_refs(node, GO_NOT_VALUES, "selector_expression")
+        return _value_refs(node, GO_NOT_VALUES, "selector_expression", self.parsed)
 
 
 # ---------------------------------------------------------------- Java

@@ -5,8 +5,9 @@ from __future__ import annotations
 import posixpath
 import re
 
+from .imports import EXTERNAL
 from .model import Call, Def
-from .resolve import Index, _drop_receiver, resolve
+from .resolve import Index, _drop_receiver, _library_type, resolve
 from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
                        mentions, split, substitute, top_args, type_name, unify, unify_class)
 
@@ -307,12 +308,12 @@ class Typer:
             if d.returns:
                 t = self.instantiate(d, call)
                 if t:
-                    types.add(Located(t, d.path) if d.kind == "constructor" else t)
+                    types.add(Located(t, d.path) if d.kind == "constructor" or fam == "go" else t)
         if len(types) == 1:
             return types.pop()
         if found:
             return None
-        if (fam, call.name) in self.idx.classes and (call.kind in ("bare", "ctor")
+        if (fam, call.name) in self.idx.classes and not self.foreign(("call", call), caller) and (call.kind in ("bare", "ctor")
                                                      or (fam == "python" and call.name[:1].isupper())):
             return call.name  # Repo() for a class with no constructor of its own; httpx.Client()
         if call.kind == "other" and (call.recv_type or call.recv_expr is not None):
@@ -415,6 +416,28 @@ class Typer:
             changed = True
         return changed
 
+    def foreign(self, e, caller: Def, depth: int = 0) -> bool:
+        """Go, Python: does this value come out of a library? `s = requests.Session()`, `srv := lib.New()`: a
+        method of the repo that happens to have the right name is not what s.get() calls."""
+        if e is None or depth > 8 or caller.family not in ("go", "python"):
+            return False
+        imp = self.idx.imports.get(caller.path, {})
+        k = e[0]
+        if k == "name":
+            return e[1] in imp and imp[e[1]].files is EXTERNAL
+        if k == "call":
+            c = e[1]
+            if c.kind == "bare" and c.name not in caller.locals:
+                return c.name in imp and imp[c.name].files is EXTERNAL
+            if c.recv_type:
+                return _library_type(c, caller, self.idx)
+            return self.foreign(c.recv_expr, caller, depth + 1)
+        if k == "each":
+            return all(self.foreign(x, caller, depth + 1) for x in e[1])
+        if k in ("member", "index", "iter", "await", "enter"):
+            return self.foreign(e[1], caller, depth + 1)
+        return False
+
     def _prepare(self, call: Call, caller: Def):
         if (call.kind == "other" or call.value) and not call.typed_receiver and call.recv_expr is not None:
             t = self.type_of(call.recv_expr, caller)
@@ -425,6 +448,8 @@ class Typer:
                 call.hint, call.typed_receiver = tn, True
                 if isinstance(t, Located):
                     call.hint_path = t.path
+            elif not t and self.foreign(call.recv_expr, caller):
+                call._foreign = True
         for i, a in enumerate(call.arg_info):
             if a is not None and a[0] == "expr":
                 e = a[1]

@@ -454,6 +454,25 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     return found[:3]
 
 
+def _in_package(found: list[Def], call: Call, caller: Def, idx: Index) -> list[Def]:
+    """Go: of methods on same-named types, those of the package the receiver's type names. caddyconfig.Adapter
+    (an interface) is not caddyfile.Adapter (a struct), and a plain Adapter is the package's own."""
+    if caller.family != "go" or not found or not call.typed_receiver or not call.recv_type:
+        return found
+    m = re.search(rf"(?<![\w.])(?:(\w+)\.)?{re.escape(call.hint or '')}\b", call.recv_type)
+    written = getattr(call, "hint_path", None) or (caller.path if call.recv_expr is None else None)
+    if not m or written is None:
+        return found  # a field's type: which file declared it is not kept
+    if m.group(1):
+        i = idx.imports.get(written, {}).get(m.group(1))
+        if i is None or not i.files:
+            return found
+        where = {posixpath.dirname(f) for f in i.files}
+    else:
+        where = {posixpath.dirname(written)}
+    return [d for d in found if posixpath.dirname(d.path) in where]
+
+
 def _library_type(call: Call, caller: Def, idx: Index) -> bool:
     """Go and Python: is the receiver's type one the caller imports from outside the repo? `r httpx.Request` is
     not the repo's own Request, nor http.Client its own Client."""
@@ -587,7 +606,8 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
 
     def of_class(cls: str, where: str | None = None) -> list[tuple[Def, str]]:
         for c in idx.lineage(fam, cls):
-            hit = _nearest([d for d in cands if d.container == c], caller)
+            hit = _nearest(_in_package([d for d in cands if d.container == c], call, caller, idx)
+                           if c == cls else [d for d in cands if d.container == c], caller)
             if hit:
                 hit = [d for d in hit if where and d.path == where] or hit
                 one = len({_class_identity(d, idx) for d in hit}) == 1
@@ -611,8 +631,9 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
         if not here and fam == "go":  # the rest of the package; its test files only from other test files
             here = [d for d in funcs if posixpath.dirname(d.path) == posixpath.dirname(caller.path)
                     and (is_test_path(caller.path) or not is_test_path(d.path))]
-        if not here and caller.container and caller.kind == "alias":  # in a class body: tag = to_json
-            here = [d for d in cands if d.container == caller.container and d.path == caller.path]
+        body = caller.container if caller.kind == "alias" else getattr(call, "_in_class", None)
+        if not here and body:  # in a class body: tag = to_json, choices = property(_get, _set)
+            here = [d for d in cands if d.container == body and d.path == caller.path]
         if not here and makes:
             here = [d for d in idx.ctors.get((fam, call.name), []) if d.path == caller.path]
         if not here and fam == "python":
@@ -645,6 +666,13 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         return by_import
     cands = idx.by_name.get((fam, call.name), [])
 
+    if fam == "python" and call.kind in ("bare", "ctor"):
+        # A bare name is this file's own or an import's; open(…) is not some other file's open().
+        imp = idx.imports.get(caller.path, {})
+        if call.name not in imp and not any(k.startswith("*") for k in imp) and caller.path in idx.imports:
+            own = [d for d in cands if d.path == caller.path and not d.container]
+            made = [d for d in idx.ctors.get((fam, call.name), []) if d.path == caller.path]
+            return [(d, "sure") for d in (own or made)[-1:]]
     if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
         c = _nearest(idx.ctors.get((fam, call.name), []), caller)
         return [(d, "sure" if len(c) == 1 else "likely") for d in c]
@@ -666,8 +694,14 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         meths = [d for d in cands if d.container]
         return [(d, "likely") for d in meths] if 0 < len(meths) <= 2 else []
 
+    # Go, Python: `client.Do(…)` where client is a variable of unknown type, not the type or module `client`.
+    local = (fam in ("go", "python") and not call.typed_receiver and call.receiver is not None
+             and call.receiver == call.hint and call.receiver in caller.locals and caller.kind != "module")
+    if getattr(call, "_foreign", False):
+        return []  # a value a library gave back
     if call.hint:
-        hinted = _nearest([d for d in cands if d.container == call.hint], caller)
+        hinted = _nearest(_in_package([d for d in cands if d.container == call.hint], call, caller, idx)
+                          if not local else [], caller)
         if not hinted and call.typed_receiver:
             for base in idx.lineage(fam, call.hint)[1:]:  # inherited, or a Go embedded struct's
                 hinted = _nearest([d for d in cands if d.container == base], caller)
@@ -677,6 +711,12 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 ext = _extensions(cands, call.hint, fam, idx)
                 if ext:
                     return ext
+            if not hinted and fam == "go" and (fam, call.hint) in idx.interfaces:
+                # conf.Adapter, an interface, may hold any type with its methods, file.Adapter among them.
+                kids = idx.descendants(fam, call.hint) | {call.hint}
+                impls = sorted([d for d in cands if d.container in kids], key=lambda d: (d.path, d.start))
+                if impls:
+                    return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]]
             if not hinted and getattr(call, "_super", False):
                 return []  # super.read() in a class extending a library class: the library's method
             if not hinted:
@@ -696,7 +736,6 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             one = len({_class_identity(d, idx) for d in hinted}) == 1
             return [(d, "sure" if one else "likely") for d in hinted]
         # module.function() / pkg.Func()
-        local = fam in ("go", "python") and call.receiver in caller.locals and caller.kind != "module"
         by_module = [d for d in cands if not local and not d.container and
                      (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
         if by_module:
@@ -736,6 +775,10 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         return []
 
     # kind == "other": receiver type unknown.
+    if fam in ("go", "python") and call.typed_receiver and call.hint and not (
+            (fam, call.hint) in idx.classes or (fam, call.hint) in idx.interfaces or (fam, call.hint) in idx.aliases
+            or call.hint in caller.tparams or call.hint in caller.ctparams or call.hint in ("Any", "any", "object")):
+        return []  # known, and not a type of the repo: xs: list, r: *http.Request
     if call.name in COMMON or call.name.startswith("__"):
         return []
     if fam in ("rust", "java", "csharp"):

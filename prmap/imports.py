@@ -163,6 +163,7 @@ def _lines(text: str, first: tuple[str, ...]):
 def _split_names(text: str) -> list[tuple[str, str]]:
     """'a, b as c' -> [(a, a), (b, c)] : (name in the module, name in this file)."""
     out = []
+    text = re.sub(r"#[^\n]*", "", text)  # from x import (  # noqa
     for part in text.strip("() \n").split(","):
         part = part.strip()
         if not part or part == "*":

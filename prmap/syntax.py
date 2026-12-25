@@ -586,7 +586,7 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
                 if typ is not None and typ.type == "implicit_type":
                     typ = None
         elif lang == "go":
-            if t in ("parameter_declaration", "var_spec", "variadic_parameter_declaration"):
+            if t in ("parameter_declaration", "var_spec", "const_spec", "variadic_parameter_declaration"):
                 typ = n.child_by_field_name("type")
                 for c in n.children:
                     if c.type == "identifier" and typ is not None:
@@ -857,7 +857,9 @@ def class_bases(lang: str, node: ts.Node, ordered: bool = False):
     return names if ordered else set(names)
 
 
-INNER_FUNCTIONS = {"func_literal", "function_definition"}
+# Python's comprehensions too: [s for s in self.streams] leaves an outer s alone.
+INNER_FUNCTIONS = {"func_literal", "function_definition", "list_comprehension", "set_comprehension",
+                   "dictionary_comprehension", "generator_expression"}
 
 
 def inner_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
