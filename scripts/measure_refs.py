@@ -52,7 +52,9 @@ SETS = {
             "hono": ("honojs/hono", 5693), "trpc": ("trpc/trpc", 8274), "polly": ("App-vNext/Polly", 3313),
             "mediatr": ("jbogard/MediatR", 1192), "serilog": ("serilog/serilog", 2343),
             "ripgrep": ("BurntSushi/ripgrep", 3630), "axum": ("tokio-rs/axum", 3981), "clap": ("clap-rs/clap", 6569),
-            "flask": ("pallets/flask", 5928), "httpx": ("encode/httpx", 3673), "starlette": ("encode/starlette", 3736)},
+            "flask": ("pallets/flask", 5928), "httpx": ("encode/httpx", 3673), "starlette": ("encode/starlette", 3736),
+            # Added on 2026-12-25 to read what C# calls are missed in larger, older code.
+            "hangfire": ("HangfireIO/Hangfire", "01f457f5"), "nlog": ("NLog/NLog", "4314494f7")},
     # Chosen on 2026-12-25 before any was run: two Go services, a Python library, a framework and a task queue.
     "fresh": {"memos": ("usememos/memos", "0146baf"), "caddy": ("caddyserver/caddy", "5d7ae8c"),
               "requests": ("psf/requests", "76dfda3"), "drf": ("encode/django-rest-framework", "48c6f99"),
@@ -64,6 +66,8 @@ SETS = {
     "last2": {"excalidraw": ("excalidraw/excalidraw", "c2afe49"), "nest": ("nestjs/nest", "ae947f4"),
               "fluentvalidation": ("FluentValidation/FluentValidation", "5903fa6"), "quartznet": ("quartznet/quartznet", "f1f828a"),
               "bat": ("sharkdp/bat", "fe0ba83"), "just": ("casey/just", "d3ddfb5")},
+    # Chosen before the rules for handlers, C# calls and dashed links were done; its misses were never read.
+    "last3": {"h3": ("unjs/h3", "238aa8a"), "autofac": ("autofac/Autofac", "4cb8569a")},
 }
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 

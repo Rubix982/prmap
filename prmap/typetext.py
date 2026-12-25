@@ -76,7 +76,8 @@ LIBRARY = {
                ("DateTimeOffset", "UtcNow"): "DateTimeOffset", ("Encoding", "UTF8"): "Encoding",
                ("Environment", "NewLine"): "string", ("Exception", "Message"): "string",
                ("HttpResponseMessage", "Content"): "HttpContent", ("TimeProvider", "System"): "TimeProvider",
-               ("CancellationToken", "IsCancellationRequested"): "bool", ("Stopwatch", "Elapsed"): "TimeSpan"},
+               ("CancellationToken", "IsCancellationRequested"): "bool", ("Stopwatch", "Elapsed"): "TimeSpan",
+               ("CultureInfo", "InvariantCulture"): "CultureInfo", ("CultureInfo", "CurrentCulture"): "CultureInfo"},
     "java": {("System", "out"): "PrintStream", ("System", "err"): "PrintStream"},
     "python": {}, "js": {}, "go": {}, "rust": {},
 }
@@ -287,18 +288,24 @@ def element(text: str | None, how: str = "iter", lang: str | None = None) -> str
         if outer in MAPS and len(args) == 2:
             if how == "index" or lang == "go":
                 return args[1]
-            return args[0] if lang == "python" else None
+            return args[0] if lang == "python" else f"KeyValuePair<{args[0]}, {args[1]}>" if lang == "csharp" else None
         if outer in ("str", "string", "String"):
             return t
         return None
     return None
 
 
+def _plain_fn(text: str | None) -> str | None:
+    """Expression<Func<T, R>> takes the same lambda as Func<T, R>."""
+    m = re.match(r"^(?:System\.Linq\.Expressions\.)?Expression<(.*)>\??$", text or "")
+    return m.group(1) if m else re.sub(r"\?$", "", text) if text and re.match(r"^(System\.)?(Func|Action)\b", text) else text
+
+
 def delegate_return(text: str | None) -> str | None:
     """What calling a value of this function type gives back: Func<A, R> -> R, Callable[[A], R] -> R,
     (a: A) => R -> R, func(a A) (R, error) -> R, impl Fn(A) -> R -> R. 'void' when it gives nothing,
     None when the text is not a function type."""
-    t = clean(text)
+    t = _plain_fn(clean(text))
     if not t:
         return None
     s = split(t)
@@ -338,7 +345,7 @@ def delegate_return(text: str | None) -> str | None:
 def delegate_arity(text: str | None) -> int | None:
     """How many parameters a function-typed parameter takes: Func<A, R>, Action<A>, Callable[[A], R],
     (a: A) => R, impl Fn(A) -> R, func(a int) error."""
-    t = clean(text) or ""
+    t = _plain_fn(clean(text)) or ""
     s = split(t)
     if s and s[0] in ("Box", "Rc", "Arc") and s[1]:
         t = clean(s[1][0]) or ""
@@ -409,7 +416,7 @@ def _go_params(inner: str) -> list[str]:
 def delegate_params(text: str | None) -> list[str] | None:
     """The parameter types a function type passes to its lambda: Func<A, B, R> -> [A, B], Action<A> -> [A],
     Callable[[A], R] -> [A], (a: A) => R -> [A], Fn(A) -> R -> [A], func(a A) R -> [A]."""
-    t = clean(text) or ""
+    t = _plain_fn(clean(text)) or ""
     s = split(t)
     if s and s[0] in ("Box", "Rc", "Arc") and s[1]:
         t = clean(s[1][0]) or ""
@@ -572,6 +579,8 @@ def _variances(outer: str, n: int, ctx: Ctx) -> list[str | None]:
     lang = _FAMILY.get(ctx.lang, ctx.lang)
     if outer in ("Func", "Callable") and lang in ("csharp", "python"):
         return ["i"] * (n - 1) + ["o"] if n else []
+    if outer == "Expression" and lang == "csharp":
+        return ["o"]
     if outer == "Action" and lang == "csharp":
         return ["i"] * n
     if outer in ("tuple", "Tuple") and lang == "python":
@@ -625,6 +634,24 @@ def _arg_verdict(a: str, p: str, v: str | None, ctx: Ctx, depth: int) -> bool | 
     return None
 
 
+# What a C# string or number is besides itself; no conversion leads to any other interface, nor to these classes.
+BASIC_IS = {"IEnumerable", "IComparable", "IConvertible", "ICloneable", "IEquatable", "IFormattable", "ISpanFormattable",
+            "IParsable", "ISpanParsable", "INumber", "IUtf8SpanFormattable"}
+# What a C# array of T converts to, for the same T.
+ARRAY_IS = {"IEnumerable", "ICollection", "IList", "IReadOnlyList", "IReadOnlyCollection", "Span", "ReadOnlySpan", "Memory",
+            "ReadOnlyMemory"}
+# Interfaces and classes that values have without saying so: enums, structs, records.
+EVERY_VALUE_IS = {"IEquatable", "IComparable", "IConvertible", "IFormattable", "ISpanFormattable", "Enum", "ValueType", "object",
+                  "Object", "dynamic", "Comparable", "Serializable", "Record", "Constable"}
+NOT_BASIC = {"Func", "Action", "Predicate", "Expression", "CancellationToken", "TimeSpan", "DateTime", "DateTimeOffset", "Guid",
+             "Type", "Encoding", "CultureInfo", "Task", "ValueTask", "List", "Dictionary", "HashSet", "Stream", "Uri",
+             "StringBuilder", "TextWriter", "TextReader", "TimeProvider", "Random", "Assembly", "MethodInfo", "Delegate"}
+
+
+def _never_basic(t: str) -> bool:
+    return t in NOT_BASIC or t.endswith("Exception") or bool(re.match(r"^I[A-Z][a-z]", t)) and t not in BASIC_IS
+
+
 def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) -> bool | None:
     """Can a value of type `arg` go into a parameter of type `param`? True, False, or None when the text
     cannot tell (unbounded generics, types from outside the repo, structural languages)."""
@@ -675,10 +702,14 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
                 return True
             return pfam == afam
         other = po if afam else ao
+        if ctx.lang == "csharp" and _never_basic(other):
+            return False
         return False if other in ctx.classes and not pargs and not aargs else None
     if po == "[]" and ao == "[]" and pargs and aargs:  # arrays: covariant in C# and Java, not in Go or Rust
         v = {"csharp": "o", "java": "o", "go": "n", "rust": "n"}.get(ctx.lang)
         return _arg_verdict(aargs[0], pargs[0], v, ctx, depth)
+    if ao == "[]" and aargs and ctx.lang == "csharp" and len(pargs) == 1 and po in ARRAY_IS:
+        return _arg_verdict(aargs[0], pargs[0], "o", ctx, depth)
     if po in ("[]", "map", "func", "()") or ao in ("[]", "map", "func", "()"):
         return None
     if po == ao:
@@ -686,15 +717,26 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
             if ctx.lang == "csharp" and po in ("ValueTask", "Task") and (bool(pargs) != bool(aargs)):
                 # Task<T> is a Task, but a bare Task is not a Task<T>; ValueTask and ValueTask<T> are unrelated.
                 return True if po == "Task" and aargs and not pargs else False
-            if not pargs or not aargs:
+            if (not pargs or not aargs) and not (ctx.lang == "csharp" and po == "Action"):
                 return None  # a raw List takes any List
-            return False if ctx.lang == "csharp" and po in ctx.classes else None
+            return False if ctx.lang == "csharp" and (po in ctx.classes or po in ("Func", "Action")) else None
         if not pargs:
             return True
         verdicts = [_arg_verdict(x, y, v, ctx, depth) for x, y, v in zip(aargs, pargs, _variances(po, len(pargs), ctx))]
         if False in verdicts:
             return False
         return None if None in verdicts else True
+    if ctx.lang == "csharp":  # Expression<Action<T>> is no Expression<Action>, and a repo class is neither
+        fn = ("Func", "Action", "Expression")
+        if ao in fn and po in fn:
+            return False
+        if ao not in (*fn, "Delegate", "MulticastDelegate", "LambdaExpression") and po not in ("Delegate",) and an not in ctx.classes \
+                and (po in fn or delegate_params(ctx.alias(po) or "") is not None) and not ctx.alias(ao):
+            return False  # an Exception is no Func<string>
+        if ao.endswith("Exception") and re.match(r"^I[A-Z][a-z]", po) and po != "ISerializable" and an not in ctx.classes:
+            return False
+        if ao in fn and (pn0 in ctx.classes or po in ctx.classes) or po in fn and (an in ctx.classes or ao in ctx.classes):
+            return False
     # Different outer names: a base class, or a library collection's interface (List<T> is an IEnumerable<T>).
     pn = f"{po}`{len(pargs)}" if ctx.lang == "csharp" and pargs else po
     anc = ctx.ancestors(an) | ctx.ancestors(ao)
@@ -705,6 +747,8 @@ def compat_type(arg: str | None, param: str | None, ctx: Ctx, depth: int = 0) ->
         return compat_type(f"{po}<{', '.join(aargs)}>", p, ctx, depth + 1) if pargs else True
     a_cls = an in ctx.classes or ao in ctx.classes
     p_cls = pn in ctx.classes or po in ctx.classes
+    if a_cls and not p_cls and ctx.lang in ("csharp", "java") and po not in EVERY_VALUE_IS and all(x in ctx.classes for x in anc):
+        return False  # a class of the repo that extends nothing of a library is no IEnumerable<T>
     if a_cls and p_cls and ctx.nominal:
         if "Protocol" in ctx.ancestors(po) or "Protocol" in ctx.ancestors(pn):
             return None  # structural in Python too
@@ -753,11 +797,13 @@ def compat_lit(kind: str, param: str | None, ctx: Ctx, sub: str | None = None) -
     srcs = ctx.sources(po)
     if any(family(type_name(x, None, ctx.lang)) == kind for x in srcs):
         return True  # implicit operator Money(decimal d) takes a number
+    if ctx.lang == "csharp" and _never_basic(po):
+        return False
     return False if (po in ctx.classes and not pargs) else None
 
 
 def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: str | None = None,
-                  is_async: bool = False, solo: set | None = None) -> bool | None:
+                  is_async: bool = False, solo: set | None = None, acts: bool = False) -> bool | None:
     """A lambda with n parameters for a function-typed parameter. `gives_value` is what it hands back
     (True, False for a bare Task, "void", "default" for only `return default`, or None); `ret` the type of
     what it returns, when known."""
@@ -766,7 +812,7 @@ def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: 
         return None
     pu = union(p)
     if pu and len(pu) > 1:
-        vs = [compat_lambda(n_params, gives_value, m, ctx, ret, is_async, solo) for m in pu if not _is_null(m)]
+        vs = [compat_lambda(n_params, gives_value, m, ctx, ret, is_async, solo, acts) for m in pu if not _is_null(m)]
         if True in vs:
             return True
         return False if vs and all(v is False for v in vs) else None
@@ -777,7 +823,7 @@ def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: 
     if ctx.lang == "java":
         # A block lambda that returns a value is never void-compatible, one with no return never gives a value.
         wants = delegate_gives_value(p)
-        if gives_value in (True, "void") and wants is not None and (gives_value is True) != (wants is True):
+        if gives_value in (True, "void") and not (acts and gives_value is True) and wants is not None and (gives_value is True) != (wants is True):
             return False
         return True if n is not None else None
     if ctx.lang != "csharp":
@@ -798,7 +844,7 @@ def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: 
             sw = split(dret)
             want = sw[1][0] if sw and sw[0] in ("Task", "ValueTask") and sw[1] else ("void" if sw and sw[0] in ("Task", "ValueTask") else dret)
         if want == "void":
-            return False
+            return None if acts else False  # x => x.Save() can be an Action, but a Func goes first
         v = compat_type(ret, want, ctx)
         if v is False:
             return False
@@ -807,6 +853,10 @@ def compat_lambda(n_params: int, gives_value, param: str | None, ctx: Ctx, ret: 
     if gives_value is not None and wants is not None and gives_value != wants:
         open_result = dret in ctx.tparams  # Func<…, TResult>: TResult could be a Task too
         async_for_action = gives_value is False and wants == "void"  # async void: allowed, never preferred
+        if acts and wants == "void":
+            return None
+        if gives_value == "void" and not is_async:
+            return False  # { Save(); } gives nothing for any Func
         if not open_result and not async_for_action:
             return False
         if async_for_action:

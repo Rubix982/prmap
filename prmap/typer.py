@@ -7,23 +7,31 @@ import re
 
 from .imports import EXTERNAL
 from .model import Call, Def
-from .resolve import LEXICAL, Index, _drop_receiver, _library_type, resolve
+from .resolve import LEXICAL, SINGLETONS, Index, _drop_receiver, _library_type, resolve
+from .syntax import aligned
 from .tstypes import SAME_MEMBERS, shape
 from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
                        mentions, split, substitute, top_args, type_name, unify, unify_class)
-
-
-SINGLETONS = {"Empty", "None", "Default", "Instance", "Shared", "Zero", "One", "MaxValue", "MinValue", "Infinite",
-              "EMPTY", "NONE", "DEFAULT", "INSTANCE", "ZERO", "ONE"}
 
 
 # Library methods that hand back the value they were called on (or a view of the same collection),
 # and ones that hand back one item of it. Only used when the method is not defined in the repo.
 SAME_VALUE = {"unwrap", "expect", "clone", "to_owned", "as_ref", "as_mut", "borrow", "borrow_mut", "unwrap_or_default",
               "ConfigureAwait", "lock", "iter", "iter_mut", "into_iter", "ToList", "ToArray", "AsEnumerable",
-              "Where", "OrderBy", "OrderByDescending", "ToImmutableArray", "ToImmutableList", "filter", "slice",
+              "Where", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Reverse", "Concat", "Except",
+              "TakeWhile", "SkipWhile", "TakeLast", "SkipLast", "ToHashSet", "ToImmutableArray", "ToImmutableList", "filter", "slice",
               "stream", "toList", "copy", "Distinct", "Skip", "Take", "Received", "DidNotReceive",
               "ReceivedWithAnyArgs", "DidNotReceiveWithAnyArgs"}
+
+
+# What methods every value or collection has give back, whatever they are called on.
+BASIC_RESULTS = {"csharp": {"ToString": "string", "GetHashCode": "int", "GetType": "Type", "Equals": "bool", "Any": "bool",
+                            "All": "bool", "Contains": "bool", "Count": "int", "StartsWith": "bool", "EndsWith": "bool"},
+                 "java": {"toString": "String", "hashCode": "int", "equals": "boolean", "getClass": "Class", "isEmpty": "boolean",
+                          "size": "int", "length": "int", "contains": "boolean", "startsWith": "boolean", "endsWith": "boolean"}}
+TEXT_RESULTS = {"Join", "Format", "Concat", "Substring", "Trim", "TrimEnd", "TrimStart", "Replace", "ToUpper", "ToLower",
+                "ToUpperInvariant", "ToLowerInvariant", "PadLeft", "PadRight", "Insert", "Remove", "join", "format", "concat",
+                "substring", "trim", "replace", "replaceAll", "toUpperCase", "toLowerCase", "strip", "repeat"}
 
 
 MOCKED = {"Setup", "Verify", "SetupGet", "SetupSequence", "VerifyGet", "When", "WhenForAnyArgs"}
@@ -138,6 +146,9 @@ class Typer:
         if k == "fret" and caller.family == "js":
             t = self.type_of(e[1], caller, depth + 1)
             return self._same_class([r for _, r in self.js_functions(t, caller.path)]) if t else None
+        if k == "arrayof":
+            t = self.type_of(e[1], caller, depth + 1)
+            return t + "[]" if t else None
         if k == "argof" and caller.family == "js":  # serve({ fetch: (req) => … }): what serve takes there
             return self._same_class(self.js_slots(e[1], e[2], caller))
         if k == "lparam":
@@ -179,9 +190,17 @@ class Typer:
             ps = delegate_params(self.idx.alias_text(caller.family, self.type_of(e[1], caller, depth + 1)) or
                                  self.type_of(e[1], caller, depth + 1))
             return ps[e[2]] if ps and e[2] < len(ps) and ps[e[2]] not in ("any", "object", "_") else None
-        if k == "aparam":  # Add(new(1)): the type of the parameter it goes to
-            ts = {p[e[2]].type_text for d, _ in self.targets(e[1], caller)
-                  for p in [[x for x in d.params or [] if x.kind in ("req", "opt")]] if e[2] < len(p)}
+        if k in ("aparam", "argof"):  # Add(new(1)): the type of the parameter it goes to
+            found = self.targets(e[1], caller)
+            ts = {p[i].type_text for d, _ in found for i in [e[2] - (1 if _drop_receiver(e[1], d) else 0)]
+                  for p in [[x for x in d.params or [] if x.kind in ("req", "opt")]] if 0 <= i < len(p)}
+            if not found or all(d.kind == "property" for d, _ in found):  # generate(new(context)), Generator!.Invoke(new(context))
+                c = e[1]
+                t = self.type_of(c.callee, caller, depth + 1) if c.callee is not None else \
+                    (c.recv_type or self.type_of(c.recv_expr, caller, depth + 1)) if c.name in ("Invoke", "InvokeAsync") else \
+                    self.member_of(c.recv_type or caller.container or "", c.name, caller) if c.recv_type or c.kind == "self" else None
+                ps = delegate_params(self.idx.alias_text(caller.family, t) or t) if t else None
+                return ps[e[2]] if ps and e[2] < len(ps) else None
             return ts.pop() if len(ts) == 1 else None
         if k in ("iter", "index"):
             bt = self.type_of(e[1], caller, depth + 1)
@@ -229,12 +248,16 @@ class Typer:
         o = clean(owner) or ""
         if caller.lang == "csharp" and name == "Object" and re.match(r"^(Moq\.)?Mock<", o):
             return args_of(o, "csharp")[0]
+        if o.startswith("KeyValuePair<") and name in ("Key", "Value"):
+            return args_of(o, "csharp")[name == "Value"]
         if o.startswith("(") and o.endswith(")"):  # a C# tuple: (Func<…> callback, TState state)
             for el in top_args(o[1:-1]):
                 ty, _, nm = el.rpartition(" ")
                 if nm == name and ty and ty != "object":
                     return ty
             return None
+        if caller.lang == "csharp" and o.endswith("?") and name == "Value":
+            return o[:-1]
         fam = caller.family
         if fam == "js":
             t = self.js_member(owner, name, caller.path)
@@ -268,11 +291,11 @@ class Typer:
                 return t
         outs = set()
         for d, _ in found:
-            slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
-            k = i - (1 if _drop_receiver(call, d) else 0)
-            if not (0 <= k < len(slots)) or not slots[k].type_text:
+            slot = next((p for a, p in aligned(d.params, call, _drop_receiver(call, d), d.family == "csharp")
+                         if a is not None and a is call.arg_info[i]), None) if i < len(call.arg_info) else None
+            if slot is None or not slot.type_text:
                 continue
-            pt = substitute(slots[k].type_text, self.bindings(d, call))
+            pt = substitute(slot.type_text, self.bindings(d, call))
             pt = self.idx.alias_text(d.family, pt) or pt
             ps = delegate_params(pt)
             if ps is not None and j < len(ps) and ps[j] not in ("any", "object", "_"):
@@ -520,6 +543,9 @@ class Typer:
         if field is not None:
             return field or None  # state.callback(...) on a (Func<…> callback, TState state) tuple
         types = set()
+        if fam == "csharp" and found and all(d.kind == "property" for d, _ in found):
+            t = self._delegate_text(self.member_of(found[0][0].container or "", call.name, caller), fam)  # Factory() with `static Func<Repo> Factory { get { … } }`
+            return t or None
         if fam in LEXICAL and call.kind == "other" and not call.typed_receiver and all(c == "likely" for _, c in found):
             return None  # found by its name alone: no ground to build on
         for d, _ in found:
@@ -555,6 +581,10 @@ class Typer:
         lib = LIBRARY_CALLS.get(fam, {}).get((owner, call.name)) if owner and (fam, owner) not in self.idx.classes else None
         if lib:
             return lib  # Task.Delay(…), client.GetAsync(…)
+        if call.kind == "other" and caller.lang in ("csharp", "java"):
+            t = BASIC_RESULTS[caller.lang].get(call.name)
+            if t or owner in ("string", "String") and call.name in TEXT_RESULTS:
+                return t or owner
         if call.type_args and len(call.type_args) == 1 and call.name in GIVES_TYPE_ARG:
             return call.type_args[0]  # sp.GetRequiredService<IRepo>(), JsonSerializer.Deserialize<Order>(json)
         if call.plain and call.name in SAME_AS_ARG and call.arg_info and call.arg_info[0] is not None \
@@ -587,9 +617,7 @@ class Typer:
             m.update(zip(own, call.type_args))
         if d.this_type and call.recv_type:
             unify(d.this_type, call.recv_type, names, m)
-        slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
-        infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
-        for p, info in zip(slots, infos):
+        for info, p in aligned(d.params, call, _drop_receiver(call, d), d.family == "csharp"):
             if info is None or not p.type_text:
                 continue
             if info[0] == "type":
@@ -626,6 +654,13 @@ class Typer:
                       else f"Func<{', '.join(ps + [d.ret_text])}>")
         return texts.pop() if len(texts) == 1 else None
 
+    def _void(self, e, caller: Def) -> str | None:
+        """C#, Java: "void" for a call of a method that gives nothing back."""
+        if e[0] != "call" or caller.lang not in ("csharp", "java"):
+            return None
+        found = self.targets(e[1], caller)
+        return "void" if found and all(d.ret_text == "void" for d, _ in found) else None
+
     def _type_lambdas(self, call: Call, caller: Def) -> bool:
         """Type what each lambda argument returns (now that its parameters can be typed): `ct => Run(ct)`
         where Run gives a ValueTask is a bare-Task lambda, `ct => GetAsync(ct)` a value-giving one."""
@@ -634,7 +669,7 @@ class Typer:
             if a is None or a[0] != "lambda" or len(a) < 4 or not a[3].get("rets") or "ret" in a[3]:
                 continue
             extra = a[3]
-            types = [self.type_of(r, caller) if r is not None else None for r in extra["rets"]]
+            types = [self.type_of(r, caller) or self._void(r, caller) if r is not None else None for r in extra["rets"]]
             if not types or None in types or len(set(types)) != 1:
                 continue
             t, is_async, gives = types[0], extra.get("async", False), a[2]
@@ -671,6 +706,13 @@ class Typer:
             return self.foreign(e[1], caller, depth + 1)
         return False
 
+    def _namespaced(self, e, caller: Def) -> bool:
+        """C#: is this expression only names no variable, member or class has: NLog.Common?"""
+        while e is not None and e[0] == "member":
+            e = e[1]
+        return e is not None and e[0] == "name" and e[1][:1].isupper() and e[1] not in caller.locals \
+            and ("csharp", e[1]) not in self.idx.classes and not self.type_of(e, caller)
+
     def _prepare(self, call: Call, caller: Def):
         new = getattr(call, "_new_of", None)
         if new is not None:
@@ -687,6 +729,8 @@ class Typer:
                 call.hint, call.typed_receiver = tn, True
                 if isinstance(t, Located):
                     call.hint_path = t.path
+            elif not t and caller.family == "csharp" and call.recv_expr[0] == "member" and self._namespaced(call.recv_expr[1], caller):
+                call.hint = call.receiver = call.recv_expr[2]  # Common.InternalLogger.Warn(…): a class after its namespace
             elif not t and self.foreign(call.recv_expr, caller):
                 call._foreign = True
         for i, a in enumerate(call.arg_info):

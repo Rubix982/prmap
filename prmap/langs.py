@@ -6,6 +6,7 @@ calls made inside it. Name resolution happens later, in analyze.py.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ import tree_sitter as ts
 from .model import Call, Def, Param  # noqa: F401 (re-exported)
 from .syntax import (args_node, inner_scopes, pattern_names, _member_parts, CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
                      _sig, _strip_generics, _text, _unwrap, arg_compat, call_shape, call_type_args, class_bases,
-                     describe_arg, expr_of, owner_expr, fit, js_function_arg, js_returns, marks_of, modifiers_of, params_node, parse_params,
+                     describe_arg, expr_of, owner_expr, fit, cs_made, cs_matched, js_function_arg, js_returns, marks_of, modifiers_of, params_node, parse_params,
                      receiver_node, receiver_of, returns_of, declared_return, type_params_of, visibility,
                      _lambda_param_names, _lambda_param_types)
 from .typetext import args_of, clean, type_name
@@ -118,6 +119,7 @@ class FileTypes:
     conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
     iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
     homes: set = field(default_factory=set)  # JavaScript, Rust: the classes, structs, enums and traits declared here
+    quals: set = field(default_factory=set)  # the classes written here, with the ones around them: Outer.Inner
     mods: set = field(default_factory=set)  # Rust: the modules written inside this file
     shapes: dict = field(default_factory=dict)  # TypeScript: interface or alias -> ([(type parameter, default)], text)
     module: "Def | None" = None  # owns the calls in module-level expressions
@@ -180,6 +182,9 @@ class Extractor:
         """A same-length copy of the lines that a grammar bug will not trip on, or None."""
         return None
 
+    def other_reading(self):
+        """C#: add what only the unread branch of an #if holds."""
+
     def getset(self, node: ts.Node) -> str | None:
         return None
 
@@ -234,7 +239,7 @@ class Extractor:
                 return ("member", ("type", d.container), name) if d.container else None
             b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap"):
+        if k in ("index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b, *e[2:]) if b else None
         if k == "each":
@@ -339,6 +344,10 @@ class Extractor:
         held: dict = {}
         names: set = set()
         _decls(self.lang, node, d.container, types, held, names)
+        for p in d.params or [] if self.lang == "csharp" else ():  # params object[] args: no node of its own
+            if p.kind == "var" and p.type_text:
+                types.setdefault(p.name, p.type_text)
+                names.add(p.name)
         d.locals = names | {p.name for p in d.params or []}
         if self.lang == "csharp":  # params object[] values: the grammar has no parameter node for it
             for p in d.params or []:
@@ -542,6 +551,7 @@ class Extractor:
                 if t.root_node.has_error:
                     self.health = "partial"
                 self._walk(t.root_node, [], None, None)
+        self.other_reading()
         # Overloads, property setters etc. share a name: keep each one addressable.
         seen: dict[str, int] = {}
         for d in self.defs:
@@ -620,6 +630,7 @@ class Extractor:
                                 pn, pt = p.child_by_field_name("pattern"), p.child_by_field_name("type")
                                 if pn is not None and pt is not None and pt.named_children:
                                     fields["self." + _text(pn)] = clean(_text(pt.named_children[0]))
+            self.types.quals.add(".".join([*scope, cname]))
             ft = self.field_types.setdefault(cname, {})
             for k, v in fields.items():
                 if v:
@@ -663,6 +674,12 @@ class Extractor:
                 to = clean(_text(node.child_by_field_name("type")))
                 if ps and ps[0].type_text and to:
                     self.types.conversions.append((ps[0].type_text, to))
+            if node.type == "enum_declaration" and self.lang == "csharp":  # Color.Red is a Color
+                en = _text(node.child_by_field_name("name"))
+                body = node.child_by_field_name("body")
+                self.types.members.setdefault(en, {}).update(
+                    {_text(m.child_by_field_name("name")): en for m in (body.named_children if body is not None else [])
+                     if m.type == "enum_member_declaration"})
             if node.type == "interface_declaration" and self.lang in ("typescript", "tsx"):
                 nm = node.child_by_field_name("name")
                 if nm is not None:
@@ -893,7 +910,7 @@ CS_NOT_VALUES = {
     "using_directive": None, "namespace_declaration": None, "file_scoped_namespace_declaration": None, "attribute": None,
     "attribute_argument": None, "cast_expression": ("type",), "as_expression": ("right",), "is_expression": ("right",),
     "declaration_pattern": None, "type_pattern": None, "recursive_pattern": None, "constant_pattern": None,
-    "var_pattern": None, "subpattern": None, "typeof_expression": None, "sizeof_expression": None,
+    "var_pattern": None, "typeof_expression": None, "sizeof_expression": None,
     "default_expression": None, "catch_declaration": None, "foreach_statement": ("type", "left"),
     "declaration_expression": None, "array_type": None, "nullable_type": None, "tuple_element": None, "ref_type": None,
     "pointer_type": None, "name_colon": None, "name_equals": None, "labeled_statement": None, "goto_statement": None,
@@ -945,6 +962,10 @@ def _value_refs(node: ts.Node, family: str, src: bytes) -> list[Call]:
             if node.type not in ASSIGNS or (c.type == "identifier" and family != "csharp"):
                 continue
             store = True  # self.debug = x runs a property's setter
+        elif family == "csharp" and node.type in ASSIGNS and c == _field(node, "left"):
+            store = True
+        elif node.type in ("subpattern", "with_initializer") and c != node.named_children[0]:
+            pass
         call = Call("", "ref", None, c.end_point.row + 1)
         call.value = ("store" if store else "applied" if node.type == "decorator"
                       else "arg" if node.type in put_in else "read")
@@ -959,12 +980,15 @@ def _value_refs(node: ts.Node, family: str, src: bytes) -> list[Call]:
             if family == "python" and text(c) in SELF_WORDS:
                 continue
             call.name, call.plain = text(c), True
-            call._base = node.type in ("member_access_expression", "conditional_access_expression")
-            made = node.parent.parent if store and node.parent is not None and node.parent.type == "initializer_expression" else None
-            if made is not None:  # C# new Options { Level = x } sets Options.Level
-                if made.type != "object_creation_expression":
-                    continue
-                call.plain, call._recv_raw = False, ("type", _text(_field(made, "type")))
+            call._base = text(_field(node, "name")) or "?" if node.type == "member_access_expression" else \
+                "?" if node.type == "conditional_access_expression" else None  # LogLevel.Trace: what is read from it
+            of = cs_made(node.parent) if store and node.parent is not None and node.parent.type == "initializer_expression" else \
+                cs_made(node) if node.type == "with_initializer" and c == node.named_children[0] else \
+                cs_matched(node.parent.parent) if node.type == "subpattern" and c == node.named_children[0] else False
+            if of is None:
+                continue
+            if of:  # C# new Options { Level = x } sets Options.Level, x is Repo { Size: 1 } reads Repo.Size
+                call.plain, call._recv_raw = False, of
         elif c.type == "scoped_identifier":
             call.name = text(_field(c, "name"))
             _rust_path(call, text(_field(c, "path")))
@@ -1616,7 +1640,85 @@ def top_level_blocks(lines: list[str]) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------- C#
 
 
+def _cs_defined(expr: str) -> bool:
+    """Is this #if true for a current .NET build? Unknown switches count as off, FEATURE_… as on."""
+    words = re.findall(r"\w+|&&|\|\||!=|==|[!()]", re.sub(r"//.*", "", expr))[:200]
+
+    def name() -> bool:
+        w = words.pop(0) if words else "false"
+        if w == "!":
+            return not name()
+        if w == "(":
+            v = either()
+            if words and words[0] == ")":
+                words.pop(0)
+            return v
+        return w in ("true", "NET", "NETCOREAPP", "TRACE", "DEBUG") or w.startswith("FEATURE_") \
+            or bool(re.fullmatch(r"NET(COREAPP)?\d+(_\d+)?_OR_GREATER", w))
+
+    def both() -> bool:
+        v = name()
+        while words and words[0] in ("&&", "==", "!="):
+            op, w = words.pop(0), name()
+            v = v and w if op == "&&" else (v == w) == (op == "==")
+        return v
+
+    def either() -> bool:
+        v = both()
+        while words and words[0] == "||":
+            words.pop(0)
+            w = both()
+            v = v or w
+        return v
+    return either()
+
+
+def cs_branches(lines: list[str], other: bool = False) -> tuple[list[str], set[int]]:
+    """The file with one branch of each #if kept and the rest blank, and which lines were blanked. The grammar
+    cannot follow an #if that splits a declaration. `other` keeps the branch the first reading leaves out."""
+    out, gone = list(lines), set()
+    stack: list[list] = []  # [is this branch read, was one read before it, is the block around it read]
+    for i, line in enumerate(lines):
+        m = re.match(r"^\s*#\s*(if|elif|else|endif)\b(.*)$", line)
+        if m is None:
+            if stack and not (stack[-1][0] and stack[-1][2]):
+                out[i] = ""
+                gone.add(i)
+            continue
+        out[i] = ""
+        word = m.group(1)
+        if word == "if":
+            here = _cs_defined(m.group(2))
+            stack.append([here != other, here != other, not stack or (stack[-1][0] and stack[-1][2])])
+        elif word == "endif" and stack:
+            stack.pop()
+        elif stack and word in ("elif", "else"):
+            top = stack[-1]
+            top[0] = not top[1] and (word == "else" or other or _cs_defined(m.group(2)))
+            top[1] = top[1] or top[0]
+    return out, gone
+
+
 class CSharpExtractor(Extractor):
+    second = False  # reading the branches the first reading left out
+
+    def repair(self, lines):
+        if not any(re.match(r"\s*#\s*if\b", x) for x in lines):
+            return None
+        out, self._gone = cs_branches(lines, self.second)
+        return out
+
+    def other_reading(self):
+        gone = getattr(self, "_gone", None)
+        if not gone or self.second:
+            return
+        ex = type(self)(self.path, self.lang, self.src)
+        ex.second = True
+        with contextlib.suppress(ParseTimeout):
+            have = {(d.start, d.name) for d in self.defs}
+            self.defs += [d for d in ex.run() if d.kind != "module" and d.start - 1 in gone and (d.start, d.name) not in have]
+            self.defs.sort(key=lambda d: d.start)
+
     CONTAINERS = ("class_declaration", "struct_declaration", "interface_declaration", "record_declaration",
                   "record_struct_declaration")
 
@@ -1672,7 +1774,7 @@ class CSharpExtractor(Extractor):
                 obj, name = parts
                 if obj.type == "this":
                     return [Call(name, "self", None, line)]
-                return [Call(name, "other", _text(obj) if obj.type == "identifier" else None, line)]
+                return [Call(name, "other", _text(obj) if obj.type in ("identifier", "predefined_type") else None, line)]
         if t == "object_creation_expression":
             return [self._made(_field(node, "type"), line)]
         if t == "implicit_object_creation_expression":  # Repo r = new(db); => new(db); static Repo Shared { get; } = new();
@@ -1709,9 +1811,12 @@ class CSharpExtractor(Extractor):
         return call is not None and call.type == "invocation_expression" and _text(_field(call, "function")) == "nameof"
 
     def _made(self, typ: ts.Node | None, line: int) -> Call:
+        outer = None
         while typ is not None and typ.type in ("qualified_name", "alias_qualified_name", "nullable_type") and typ.named_children:
+            outer = typ.named_children[0] if typ.type == "qualified_name" else outer
             typ = typ.named_children[-1] if typ.type != "nullable_type" else typ.named_children[0]
         call = Call(_strip_generics(self._plain(typ)).split(".")[-1], "ctor", None, line)
+        call._outer = _strip_generics(_text(outer)).split(".")[-1] if outer is not None else None  # new Two.Handler(1)
         args = next((c for c in typ.named_children if c.type == "type_argument_list"), None) if typ is not None else None
         call._cls = f"{call.name}`{len(args.named_children)}" if args is not None else call.name
         return call

@@ -64,7 +64,8 @@ def call_shape(node: ts.Node) -> tuple[int | None, tuple, int | None]:
                 or fn.child_by_field_name("field") or fn.child_by_field_name("name") or fn)
         line = last.start_point.row + 1
     if args is None:
-        return None, (), line
+        made = node.type == "object_creation_expression" and any(c.type == "initializer_expression" for c in node.children)
+        return 0 if made else None, (), line  # C#: new Repo { Name = "x" }
     if args.type == "generator_expression":
         return 1, (), line
     pos, kw = 0, []
@@ -77,7 +78,7 @@ def call_shape(node: ts.Node) -> tuple[int | None, tuple, int | None]:
             kw.append(_text(a.child_by_field_name("name")))
             continue
         if a.type == "argument":  # C#: `name: value` is a named argument
-            nm = next((c for c in a.children if c.type in ("name_colon",)), None)
+            nm = next((c for c in a.children if c.type in ("name_colon",)), None) or a.child_by_field_name("name")
             if nm is not None:
                 kw.append(_text(nm).rstrip(":").strip())
                 continue
@@ -310,6 +311,17 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
             name = _text(nm) if nm is not None else (_text(val) if val.type == "identifier" else f"Item{k + 1}")
             items.append((name, expr_of(val, depth + 1)))
         return ("tuple", items)
+    if t == "typeof_expression":
+        return ("type", "Type")
+    if t == "implicit_array_creation_expression":  # C# new[] { a, b }
+        items = n.named_children[-1].named_children if n.named_children else []
+        first = items[0] if items else None
+        if first is not None and first.type in ("string_literal", "interpolated_string_expression", "verbatim_string_literal"):
+            return ("type", "string[]")
+        if first is not None and first.type == "integer_literal":
+            return ("type", "int[]")
+        e = expr_of(first, depth + 1)
+        return ("arrayof", e) if e else None
     if t == "default_expression":
         ty = n.child_by_field_name("type")
         return ("type", _text(ty)) if ty is not None else None
@@ -319,6 +331,59 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
                 or (n.named_children[0] if n.named_children else None))
         b = expr_of(base, depth + 1)
         return ("index", b) if b else None
+    return None
+
+
+def cs_made(init: ts.Node | None, depth: int = 0) -> tuple | None:
+    """C#: the object whose properties `{ Name = x }` sets: new Repo { … }, Main = { … }, b with { … }."""
+    p = init.parent if init is not None else None
+    if p is None or depth > 8:
+        return None
+    if p.type == "object_creation_expression":
+        ty = p.child_by_field_name("type")
+        return ("type", _text(ty)) if ty is not None else None
+    if p.type == "with_expression":
+        return expr_of(p.named_children[0])
+    if p.type == "implicit_object_creation_expression":  # new() { … }: the type of where it goes
+        up = p.parent
+        if up is not None and up.type == "argument" and up.parent.type == "argument_list":
+            whole = up.parent.parent
+            return ("argof", (whole.start_byte, whole.end_byte), [c for c in up.parent.named_children if c.type == "argument"].index(up))
+        if up is not None and up.type == "assignment_expression":
+            p = up
+        else:
+            return None
+    if p.type == "assignment_expression":
+        left = p.child_by_field_name("left")
+        if p.parent is not None and p.parent.type == "initializer_expression":
+            e = cs_made(p.parent, depth + 1)
+            return ("member", e, _text(left)) if e and left.type == "identifier" else None
+        return expr_of(left)
+    return None
+
+
+def cs_matched(pattern: ts.Node | None, depth: int = 0) -> tuple | None:
+    """C#: what the property pattern `{ Size: 1 }` looks into: x is Repo { … }, x switch { { … } => … }."""
+    if pattern is None or depth > 8:
+        return None
+    ty = pattern.child_by_field_name("type")
+    if ty is not None:
+        return ("type", _text(ty))
+    p = pattern.parent
+    while p is not None and p.type in ("negated_pattern", "and_pattern", "or_pattern", "parenthesized_pattern", "case_pattern_switch_label",
+                                       "switch_section", "switch_body", "switch_expression_arm", "switch_expression_body"):
+        p = p.parent
+    if p is None:
+        return None
+    if p.type == "is_pattern_expression":
+        return expr_of(p.child_by_field_name("expression"))
+    if p.type == "switch_expression":
+        return expr_of(p.named_children[0])
+    if p.type == "switch_statement":
+        return expr_of(p.child_by_field_name("value"))
+    if p.type == "subpattern":
+        e = cs_matched(p.parent.parent, depth + 1) if p.parent is not None else None
+        return ("member", e, _text(p.named_children[0])) if e and p.named_children[0].type == "identifier" else None
     return None
 
 
@@ -439,6 +504,12 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
                 elif c.type == "pair_pattern" and c.child_by_field_name("value").type == "identifier":
                     put(_text(c.child_by_field_name("value")), ("member", e, _text(c.child_by_field_name("key"))))
     elif t in ("assignment_expression",):
+        if lang in ("java", "csharp"):  # total = 1 declares nothing there; { Name = x } sets another object's property
+            key = target(n.child_by_field_name("left"))
+            if key is None or n.parent is not None and n.parent.type == "initializer_expression":
+                return
+            if not key.startswith("self.") and key not in names:
+                return
         put(target(n.child_by_field_name("left")), expr_of(n.child_by_field_name("right")))
     elif t == "for_in_statement":
         left = n.child_by_field_name("left")
@@ -823,11 +894,40 @@ def type_params_of(lang: str, node: ts.Node) -> dict[str, str | None]:
     return out
 
 
+# Expressions that can stand as a statement: () => list.Add(x) is a Func<bool> and an Action too.
+ACTS = {"invocation_expression", "await_expression", "assignment_expression", "object_creation_expression",
+        "conditional_access_expression", "implicit_object_creation_expression", "postfix_unary_expression",
+        "prefix_unary_expression", "method_invocation"}
+
+
+def _worked_out(a: ts.Node):
+    """What an operator gives when the syntax alone says so: a == b and !a a bool, 3 + 1 a number, "x" + y a text."""
+    if a.type in ("is_expression", "is_pattern_expression", "instanceof_expression"):
+        return ("lit", "bool")
+    if a.type in ("conditional_expression", "ternary_expression"):
+        arms = [describe_arg(a.child_by_field_name(f)) if a.child_by_field_name(f) is not None else None
+                for f in ("consequence", "alternative")]
+        return arms[0] if arms[0] == arms[1] and arms[0] and arms[0][0] == "lit" else None
+    ops = {c.type for c in a.children if not c.is_named}
+    if ops & {"==", "!=", "===", "!==", "<", ">", "<=", ">=", "!", "instanceof"}:
+        return ("lit", "bool")
+    if ops & {"&&", "||"}:  # in JavaScript they give one of the two values
+        both = [describe_arg(c) for c in a.named_children]
+        return ("lit", "bool") if both == [("lit", "bool")] * 2 else None
+    if ops & {"+", "-", "*", "/", "%"}:
+        both = [describe_arg(c) for c in a.named_children]
+        if all(x is not None and x[:2] == ("lit", "number") for x in both):
+            return max(both, key=lambda x: x[2] == "float")
+        if "+" in ops and ("lit", "text") in both:
+            return ("lit", "text")
+    return None
+
+
 def describe_arg(a: ts.Node):
     """What an argument is, as far as the syntax says: ("lit", text|number|bool|null), ("lambda", n parameters,
     gives a value?), ("classref", Repo) for Repo.class and typeof(Repo), ("expr", e) to be typed, or None."""
-    if a.type == "argument" and a.named_children:  # C#
-        a = a.named_children[-1]
+    if a.type == "argument" and a.children:  # C#; `this` is an unnamed node
+        a = next((c for c in reversed(a.children) if c.type != "comment"), a)
     a = _unwrap(a)
     if a is None:
         return None
@@ -842,6 +942,11 @@ def describe_arg(a: ts.Node):
         return ("lit", "bool")
     if t in NULL_LITS:
         return ("lit", "null")
+    if t in ("binary_expression", "unary_expression", "prefix_unary_expression", "conditional_expression",
+             "ternary_expression", "is_expression", "is_pattern_expression", "instanceof_expression"):
+        worked = _worked_out(a)
+        if worked:
+            return worked
     if t == "default_expression" and a.child_by_field_name("type") is None:
         return ("lit", "default")  # C#'s bare `default`: no type of its own
     if t in LAMBDAS:
@@ -853,7 +958,11 @@ def describe_arg(a: ts.Node):
         else:
             n = len([c for c in ps.named_children if c.type not in ("comment",)])
         is_async = any(_text(c) == "async" for c in a.children[:4])
-        return ("lambda", n, _lambda_gives_value(a), {"async": is_async, "rets": _lambda_returns(a)})
+        extra = {"async": is_async, "rets": _lambda_returns(a)}
+        body = _unwrap(a.child_by_field_name("body"))
+        if a.type == "lambda_expression" and body is not None and body.type in ACTS:
+            extra["acts"] = True
+        return ("lambda", n, _lambda_gives_value(a), extra)
     if t == "class_literal" and a.named_children:
         return ("classref", _text(a.named_children[0]))
     if t == "typeof_expression":
@@ -872,6 +981,17 @@ def _ret_expr(e: ts.Node | None):
     return expr_of(e)
 
 
+def _lit_type(lam: ts.Node, value: ts.Node):
+    """C#, Java: the type of a returned literal, () => "x" or () => a == b."""
+    d = describe_arg(value) if lam.type == "lambda_expression" else None
+    java = any(c.type == "->" for c in lam.children)
+    if not d or d[0] != "lit" or d[1] in ("null", "default"):
+        return None
+    name = {"text": "String" if java else "string", "bool": "boolean" if java else "bool",
+            "number": "double" if d[2:] == ("float",) else "int"}[d[1]]
+    return ("type", name)
+
+
 def _lambda_returns(lam: ts.Node) -> list:
     """What a lambda hands back, as expressions to type later: its body when that is an expression,
     else each `return x` (not those of lambdas nested inside it)."""
@@ -879,7 +999,7 @@ def _lambda_returns(lam: ts.Node) -> list:
     if body is None:
         return []
     if body.type not in ("block", "statement_block"):
-        e = _ret_expr(body)
+        e = _ret_expr(body) or _lit_type(lam, body)
         return [e] if e else []
     out, stack = [], list(body.children)
     while stack:
@@ -887,7 +1007,7 @@ def _lambda_returns(lam: ts.Node) -> list:
         if n.type in LAMBDAS or n.type in ("local_function_statement", "function_declaration"):
             continue
         if n.type == "return_statement" and n.named_children:
-            e = _ret_expr(n.named_children[0])
+            e = _ret_expr(n.named_children[0]) or _lit_type(lam, n.named_children[0])
             if e is None:
                 return []  # one return we cannot read: the lambda's result type is not known
             out.append(e)
@@ -911,7 +1031,7 @@ def _lambda_gives_value(lam: ts.Node):
         e = _unwrap(body)
         if e is not None and e.type == "default_expression" and e.child_by_field_name("type") is None:
             return "default"
-        return True if e is not None and e.type in lits else None
+        return True if e is not None and (e.type in lits or _worked_out(e)) else None
     returned, throws = [], False
     stack = list(body.children)
     while stack:
@@ -1159,6 +1279,27 @@ def _block_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
     return out
 
 
+def _cs_goal(n: ts.Node) -> ts.Node | None:
+    """C#: the type written for the variable, property or result that this value becomes."""
+    p = n.parent
+    while p is not None and p.type in ("parenthesized_expression", "conditional_expression", "switch_expression_arm", "switch_expression"):
+        p = p.parent
+    if p is None:
+        return None
+    if p.type in ("variable_declarator", "equals_value_clause"):
+        while p is not None and p.type != "variable_declaration":
+            p = p.parent
+        ty = p.child_by_field_name("type") if p is not None else None
+        return ty if ty is not None and ty.type != "implicit_type" else None
+    if p.type in ("return_statement", "arrow_expression_clause", "property_declaration"):
+        while p is not None and p.type not in ("method_declaration", "property_declaration", "local_function_statement",
+                                               "lambda_expression", "anonymous_method_expression"):
+            p = p.parent
+        if p is not None and p.type not in ("lambda_expression", "anonymous_method_expression"):
+            return p.child_by_field_name("returns") or p.child_by_field_name("type")
+    return None
+
+
 def _cs_scopes(node: ts.Node) -> list[tuple[int, int, dict]]:
     """C#: a lambda put in a property or field takes its parameters from that one's delegate type:
     new RetryOptions { ShouldHandle = args => args.Outcome … }."""
@@ -1177,6 +1318,13 @@ def _cs_scopes(node: ts.Node) -> list[tuple[int, int, dict]]:
                 own = {x: ("type", types[j]) if j < len(types) and types[j] else ("dparam", e, j) if e else None
                        for j, x in enumerate(_lambda_param_names(right))}
                 out.append((right.start_byte, right.end_byte, own))
+        elif n.type == "lambda_expression":  # Func<Repo, int> f = r => …; Func<Repo, int> Pick() => r => …; return r => …
+            ty = _cs_goal(n)
+            if ty is not None:
+                types = _lambda_param_types(n)
+                out.append((n.start_byte, n.end_byte, {
+                    x: ("type", types[j] if j < len(types) and types[j] else None) if j < len(types) and types[j]
+                    else ("dparam", ("type", _text(ty)), j) for j, x in enumerate(_lambda_param_names(n))}))
         stack.extend(n.children)
     return out
 
@@ -1249,7 +1397,8 @@ def arg_compat(info, param: Param, ctx: Ctx) -> bool | None:
     if kind == "lambda":
         extra = info[3] if len(info) > 3 else {}
         return compat_lambda(info[1], info[2] if len(info) > 2 else None, param.type_text, ctx,
-                             extra.get("ret"), extra.get("async", False), ctx.solo.get(param.name, set()))
+                             extra.get("ret"), extra.get("async", False), ctx.solo.get(param.name, set()),
+                             extra.get("acts", False))
     if kind == "classref":
         return compat_type("Type", param.type_text, ctx) if ctx.lang == "csharp" else None
     return None
@@ -1385,8 +1534,8 @@ def _parse_params(lang: str, node: ts.Node | None, method: bool) -> list[Param] 
                 nm = c.child_by_field_name("name")
                 after = [x for x in c.named_children if nm is not None and x.start_byte > nm.end_byte]
                 out.append(Param(name, "opt" if after else "req"))
-            elif t == "identifier" and i > 0 and kids[i - 1].type == "array_type":
-                out.append(Param(name, "var"))  # `params int[] ids` parses as array_type + identifier
+            elif t == "identifier" and i > 0 and kids[i - 1].type not in ("parameter", "identifier", "attribute_list"):
+                out.append(Param(_text(c), "var", clean(_text(kids[i - 1]))))  # `params int[] ids`: array_type + identifier
     return out
 
 
@@ -1394,7 +1543,9 @@ def modifiers_of(lang: str, node: ts.Node) -> set[str]:
     """static, abstract, virtual, override, ... as written on a method (Python: its decorators)."""
     if lang in ("java", "csharp"):
         mods = [c for c in node.children if c.type in ("modifiers", "modifier")]
-        return {w for m in mods for w in _text(m).split() if not w.startswith("@")}
+        own = {w for m in mods for w in _text(m).split() if not w.startswith("@")}
+        # void IStore.Save(): reached through the interface only, never on the class itself.
+        return own | ({"explicit"} if any(c.type == "explicit_interface_specifier" for c in node.children) else set())
     if lang in ("typescript", "tsx", "javascript"):
         return {_text(c) for c in node.children if _text(c) in ("static", "abstract", "override", "async")}
     if lang == "python" and node.parent is not None and node.parent.type == "decorated_definition":
@@ -1444,6 +1595,30 @@ def visibility(lang: str, node: ts.Node) -> tuple[bool, bool]:
     return False, False
 
 
+def aligned(params: list[Param] | None, call: Call, drop_receiver: bool = False, rest: bool = False) -> list[tuple]:
+    """Each argument of the call with the parameter it goes to, named ones by their name. With `rest`, C#'s and
+    Java's variable arguments too: each with the type of one item, or the array itself with that of the array."""
+    infos = call.arg_info[1:] if drop_receiver else call.arg_info
+    named = len(call.arg_info) - (call.args or 0)
+    named = named if call.kwargs and named == len(call.kwargs) else 0
+    first = infos[:len(infos) - named]
+    slots = [p for p in params or [] if p.kind in ("req", "opt")]
+    out = list(zip(first, slots))
+    if named:
+        by_name = {p.name: p for p in params or []}
+        out += [(i, by_name[k]) for i, k in zip(infos[-named:], call.kwargs) if k in by_name]
+    var = next((p for p in params or [] if p.kind == "var"), None)
+    more = first[len(slots):]
+    if not rest or var is None or not var.type_text or not more:
+        return out
+    whole = re.sub(r"\s", "", var.type_text).rstrip("?")
+    given = re.sub(r"\s", "", more[0][1]).rstrip("?") if len(more) == 1 and more[0] is not None and more[0][0] == "type" else ""
+    if given.endswith("[]") or given and given.split("<")[0] == whole.split("<")[0]:
+        return out + [(more[0], Param(var.name, "whole", var.type_text))]
+    item = re.sub(r"^\w+<(.*)>$", r"\1", whole) if whole.endswith(">") else whole[:-2] if whole.endswith("[]") else whole
+    return out + [(i, Param(var.name, "var", item)) for i in more]
+
+
 def fit(params: list[Param] | None, call: Call, drop_receiver: bool = False, compat=None) -> tuple[bool | None, str]:
     """Would this call be accepted by these parameters? (True, ""), (False, why) or (None, "").
     With `compat(info, param)`, the argument types are checked as well as their number."""
@@ -1464,9 +1639,8 @@ def fit(params: list[Param] | None, call: Call, drop_receiver: bool = False, com
     if unknown:
         return False, "passes " + ", ".join(f"{k}=" for k in unknown) + ", which the signature does not have"
     if compat is not None:
-        infos = call.arg_info[1:] if drop_receiver else call.arg_info
         shown = getattr(compat, "shown", None)
-        for info, p in zip(infos, slots):
+        for info, p in aligned(params, call, drop_receiver):
             if compat(info, p) is False:
                 return False, f"passes {describe_for_reason(info)} as {p.name}, which takes {shown(p) if shown else p.type_text}"
     return True, ""

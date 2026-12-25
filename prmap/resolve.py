@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from .imports import EXTERNAL, MODULE, Imported, RepoLayout, rust_files
 from .langs import FAMILY, lang_for
 from .model import Call, Def, Param
-from .syntax import arg_compat, fit
-from .typetext import Ctx, args_of, mentions, split, substitute, type_name
+from .syntax import aligned, arg_compat, fit
+from .typetext import COLLECTIONS, Ctx, args_of, delegate_params, delegate_return, mentions, split, substitute, type_name, unify
 
 
 # Method names too common to resolve when the receiver's type is unknown (x.get(), list.append()).
@@ -67,6 +67,7 @@ class Index:
     conv_into: dict = field(default_factory=dict)  # (family, class) -> types an implicit operator turns into it
     homes: dict = field(default_factory=dict)  # (family, type name) -> the files that declare it (JavaScript, Rust)
     file_bases: dict = field(default_factory=dict)  # (file, class) -> its direct bases as named there (the same two)
+    quals: dict = field(default_factory=dict)  # file -> the classes written in it: Outer.Inner
     traits: dict = field(default_factory=dict)  # Rust trait -> the files that declare one
     mods: dict = field(default_factory=dict)  # Rust file -> the modules written inside it
     shapes: dict = field(default_factory=dict)  # TypeScript: (file, type name) -> (type parameters, text)
@@ -368,6 +369,7 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
                 idx.file_members.update({(path, c): m for c, m in ft.members.items() if m})
             for c in ft.interfaces if fam == "rust" else ():
                 idx.traits.setdefault(c, set()).add(path)
+        idx.quals[path] = ft.quals
         for c in ft.homes:
             idx.homes.setdefault((fam, c), set()).add(path)
         idx.interfaces |= {(fam, c) for c in ft.interfaces}
@@ -465,7 +467,7 @@ def _class_identity(d: Def, idx: Index) -> tuple:
     """Which class a method belongs to: same-named classes in different places are different classes,
     except a C# partial class, Go's methods spread over a package, and Rust's impls within one crate."""
     if d.family == "csharp":
-        return (d.container,)
+        return (d.qual.split(" #")[0].rpartition(".")[0],)  # Scheduled.Handler and Deleted.Handler are two classes
     if d.family == "go":
         return (posixpath.dirname(d.path), d.container)
     if d.family == "rust":
@@ -474,9 +476,16 @@ def _class_identity(d: Def, idx: Index) -> tuple:
 
 
 def _drop_receiver(call: Call, d: Def) -> bool:
-    # Class.method(obj, x) in Python, Type::method(value, x) in Rust: the receiver is an argument.
+    # Class.method(obj, x) in Python, Type::method(value, x) in Rust: the receiver is an argument. So it is in C#
+    # when an extension method is called as what it is, a static one: Ext.Often(repo, x), Often(repo, x).
+    if d.this_type and d.family == "csharp":
+        return call.kind == "self" and call.plain or call.hint == d.container and not call.typed_receiver
     return (call.kind == "other" and bool(call.hint) and call.hint == d.container and not call.typed_receiver
             and call.receiver == call.hint and d.family in ("python", "rust"))
+
+
+STRING_METHODS = set("StartsWith EndsWith Contains Replace Split Trim TrimStart TrimEnd IndexOf LastIndexOf Substring "
+                     "ToUpper ToLower Equals Insert Remove PadLeft PadRight CompareTo CopyTo ToCharArray".split())
 
 
 def _extensions(cands: list[Def], hint: str, fam: str, idx: Index) -> list[tuple[Def, str]]:
@@ -485,7 +494,7 @@ def _extensions(cands: list[Def], hint: str, fam: str, idx: Index) -> list[tuple
     line = {hint} | idx.ancestors(fam, hint)
     out = []
     for d in cands:
-        if not d.this_type:
+        if not d.this_type or hint in ("string", "String") and (d.name in STRING_METHODS or d.name.startswith(("To", "IndexOf"))):  # its own method goes first
             continue
         tn = type_name(d.this_type, None, d.lang)
         if tn in line:
@@ -524,11 +533,93 @@ def _real_type(call: Call, caller: Def, idx: Index):
 
 def _takes(d: Def, call: Call, idx: Index) -> bool:
     """Can `d` take the arguments of this call, as far as their number and types say?"""
-    if call.args is not None and fit(d.params, call, False)[0] is False:
+    drop = _drop_receiver(call, d)
+    if call.args is not None and fit(d.params, call, drop)[0] is False:
         return False
     compat = idx.compat(d, call)
-    slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
-    return all(compat(i, p) is not False for i, p in zip(call.arg_info, slots))
+    return all(compat(i, p) is not False for i, p in aligned(d.params, call, drop, d.family == "csharp"))
+
+
+def _closeness(info, text: str | None, d: Def, compat) -> int | None:
+    """C#: how closely a parameter takes an argument: 3 exactly, or a type parameter that becomes it; 2 after a
+    conversion; 0 as an object. None when that cannot be told."""
+    t = re.sub(r"[?\s]", "", text or "")
+    if t in d.tparams and t not in d.ctparams:
+        bound = d.tparams[t]  # where T : IRequest: only what is one
+        return 3 if not bound or compat(info, Param("", "req", bound)) else None
+    if t in ("object", "dynamic"):
+        return 0
+    if info is None:  # only sure to fit a type parameter exactly, see above
+        return None
+    own = {p for p in d.tparams if p not in d.ctparams}
+    if info[0] == "lambda" and len(info) > 3:
+        want, ret, waits = delegate_return(text), info[3].get("ret"), info[3].get("async")
+        if want is None or compat(info, Param("", "req", text)) is False:
+            return None
+        if want == "void":
+            return 3 if info[2] == "void" else 1
+        if waits:
+            want = (args_of(want, "csharp") or ["void"])[0]
+            ret = ret or ("void" if info[2] is False else None)
+        elif info[2] is False and not ret:
+            ret = "Task"
+        return _exactly(want, ret, own)
+    if info[0] == "type":
+        if mentions(text, own) and _exactly(text, info[1], own) == 3:
+            return 3
+        return 3 if re.sub(r"[?\s]", "", info[1]) == t else 2 if compat(info, Param("", "req", text)) else None
+    if info[0] == "lit":
+        exact = {"text": "string", "bool": "bool", "number": "double" if info[2:] == ("float",) else "int"}.get(info[1])
+        return 3 if exact == t else 2 if compat(info, Param("", "req", text)) else None
+    return 2 if compat(info, Param("", "req", text)) else None
+
+
+def _exactly(want: str, given: str | None, own: set) -> int | None:
+    """3 if `want` becomes `given` once its type parameters are filled in from it, else 2: a conversion."""
+    if not given:
+        return None
+    m: dict = {}
+    unify(want, given, own, m)
+    return 3 if re.sub(r"[?\s]", "", substitute(want, m)) == re.sub(r"[?\s]", "", given) else 2
+
+
+def _priority(d: Def) -> int:
+    m = re.search(r"\[OverloadResolutionPriority\((-?\d+)\)\]", d.text[:1500].split("{")[0])
+    return int(m.group(1)) if m else 0
+
+
+def _best_overload(found: list, call: Call, idx: Index) -> Def | None:
+    """C#: the overload that takes every argument at least as closely as each other one, and one more closely; or, if
+    all are alike, the one that is not generic, needs no `params` and leaves no default out. None when unclear."""
+    rows = []
+    for d, _ in found:
+        pairs = aligned(d.params, call, _drop_receiver(call, d), True)
+        given = len(call.arg_info) - (1 if _drop_receiver(call, d) else 0)
+        texts = [p.type_text for _, p in pairs]
+        if len(pairs) != given or None in texts:
+            return None
+        compat = idx.compat(d, call)
+        slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
+        spread = any(p.kind == "var" for p in d.params or []) and not any(p.kind == "whole" for _, p in pairs)
+        own = len([t for t in d.tparams if t not in d.ctparams])
+        names = {t for t in d.tparams if t not in d.ctparams}
+        texts = [i[1] if i and i[0] == "type" and mentions(t, names) and _exactly(t, i[1], names) == 3 else t
+                 for (i, _), t in zip(pairs, texts)]
+        texts = [re.sub(r"[?\s]", "", t) for t in texts]
+        rows.append((d, texts, [_closeness(i, p.type_text, d, compat) for i, p in pairs],
+                     (spread, own > 0, len(slots) - given)))
+
+    def beats(a, b) -> bool:
+        more = False
+        for ta, tb, x, y in zip(a[1], b[1], a[2], b[2]):
+            if ta == tb:
+                continue
+            if x is None or y is None or x <= y:
+                return False  # two conversions, or two function types: C# has finer rules
+            more = True
+        return more or a[1] == b[1] and a[3] < b[3]
+    top = [a for a in rows if all(beats(a, b) for b in rows if b is not a)]
+    return top[0][0] if len(top) == 1 else None
 
 
 def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
@@ -554,6 +645,12 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         found = reach
     if caller.family == "rust" and call.name in ("from", "try_from") and call.kind in ("other", "self"):
         found = [(d, "likely") for d, _ in found]  # one `impl From<…>` of those there are, some in std or a macro
+    if caller.lang == "csharp" and any("explicit" in d.modifiers for d, _ in found):
+        found = [x for x in found if "explicit" not in x[0].modifiers]  # void IStore.Save() is only the interface's
+    if call.args and caller.lang == "csharp" and any(d.kind == "property" for d, _ in found):
+        # dict.Count(x => …) is not the property Count, unless that holds a function
+        found = [x for x in found if x[0].kind != "property" or delegate_params(
+            idx.alias_text("csharp", x[0].ret_text or x[0].returns) or x[0].ret_text or x[0].returns) is not None]
     if len(found) < 2:
         return found
     if call.kind == "other" and caller.container and call.receiver and "." not in call.receiver:
@@ -577,15 +674,15 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         scored = []
         for d, conf in found:
             compat = idx.compat(d, call)
-            slots = [p for p in (d.params or []) if p.kind in ("req", "opt")]
-            infos = call.arg_info[1:] if _drop_receiver(call, d) else call.arg_info
-            verdicts = [compat(i, p) for i, p in zip(infos, slots)]
-            rest = [p for p in d.params or [] if p.kind == "var"]
-            if rest and len(infos) == len(slots) + 1 and infos[-1] is not None and infos[-1][0] == "type" and rest[0].type_text:
-                whole = re.sub(r"[?\s]", "", rest[0].type_text)  # Write(message, values) with values an object[]
-                verdicts.append(True if whole.endswith("[]") and whole == re.sub(r"[?\s]", "", infos[-1][1]) else None)
+            verdicts = []
+            for i, p in aligned(d.params, call, _drop_receiver(call, d), d.family == "csharp"):
+                same = p.kind == "whole" and re.sub(r"[?\s]", "", p.type_text) == re.sub(r"[?\s]", "", i[1])
+                verdicts.append(same or compat(i, p))  # Write(message, values) with values an object[]
             if False not in verdicts:
                 scored.append((sum(1 for v in verdicts if v), d, conf))
+        if scored and caller.lang == "csharp" and overloads:  # [OverloadResolutionPriority(-1)] stands back for the others
+            ranks = [_priority(d) for _, d, _ in scored]
+            scored = [x for x, r in zip(scored, ranks) if r == max(ranks)]
         if scored:
             best = max(x[0] for x in scored)
             top = [x for x in scored if x[0] == best]
@@ -593,6 +690,17 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 found = [(d, c) for _, d, c in top]
                 if overloads and len(found) == 1 and type_known:
                     found = [(found[0][0], "sure")]  # the argument types picked the one overload
+    if len(found) > 1 and caller.lang == "csharp":  # params ReadOnlySpan<object> goes before params object[]
+        spans = [x for x in found for p in (x[0].params or [])[-1:] if p.kind == "var" and "Span<" in (p.type_text or "")]
+        arrays = [x for x in found for p in (x[0].params or [])[-1:] if p.kind == "var" and "Span<" not in (p.type_text or "")]
+        if len(spans) == len(arrays) == 1 and len(found) == 2:
+            found = [(spans[0][0], "sure" if type_known else "likely")]
+    if len(found) > 1 and caller.lang == "csharp" and call.args is not None and len(call.arg_info) == call.args + len(call.kwargs) \
+            and len({_overload_key(d) for d, _ in found}) == 1:
+        best = _best_overload(found, call, idx)
+        if best is not None:
+            # An argument of unknown type may be an `object` itself, which would change the choice.
+            return [(best, "sure" if type_known and None not in call.arg_info else "likely")]
     if len(found) > 1 and len({_overload_key(d) for d, _ in found}) == 1:
         found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
     elif len(found) > 1 and found[0][0].this_type and call.receiver != found[0][0].container:
@@ -600,6 +708,8 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     return found[:3]
 
 
+SINGLETONS = {"Empty", "None", "Default", "Instance", "Shared", "Zero", "One", "MaxValue", "MinValue", "Infinite",
+              "EMPTY", "NONE", "DEFAULT", "INSTANCE", "ZERO", "ONE"}
 OBJECT_METHODS = {"Equals", "ReferenceEquals", "GetHashCode", "ToString", "GetType"}
 LEXICAL = {"js", "rust"}  # languages where Extractor._binding says which declaration a bare name is
 
@@ -635,8 +745,26 @@ def _by_scope(call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tup
     return [] if MODULE in imp or caller.family == "rust" else None
 
 
+def _nested(found: list[Def], call: Call, caller: Def) -> list[Def]:
+    """C#: of methods on same-named nested classes, those of the one meant: Scheduled.Handler, or the Handler inside
+    the class around the caller."""
+    if len({d.qual.split(" #")[0] for d in found}) < 2:
+        return found
+    m = re.search(r"([\w.]+)\.\w+$", re.sub(r"<.*>|\?", "", call.recv_type or ""))
+    tail = m.group(1).split(".")[-1] if m else getattr(call, "_outer", None)
+    named = [d for d in found if tail and tail in d.qual.split(".")[:-2]]
+    around = caller.qual.split(".")[:-1]
+    for n in range(len(around), 0, -1) if not named else ():
+        named = [d for d in found if d.qual.split(".")[:n] == around[:n]]
+        if named:
+            break
+    return named or found
+
+
 def _at_home(found: list[Def], call: Call, caller: Def, idx: Index) -> list[Def]:
     """JavaScript, Rust: of methods on same-named types, those of the type this file means by that name."""
+    if caller.family == "csharp":
+        return _nested(found, call, caller)
     if caller.family not in LEXICAL or not found or not call.hint:
         return found
     where = getattr(call, "hint_path", None)
@@ -891,7 +1019,10 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
             if (fam, cls) in idx.classes:
                 hit = of_class(cls)
                 own = next((t for c in idx.lineage(fam, cls) for t in [idx.members.get((fam, c), {}).get(call.name)] if t), None)
-                if getattr(call, "_base", False) and own and type_name(own, None, caller.lang) == call.name:
+                if getattr(call, "_base", None) and own and type_name(own, None, caller.lang) == call.name:
+                    if call._base in SINGLETONS or type_name(idx.members.get((fam, call.name), {}).get(call._base), None,
+                                                             caller.lang) == call.name:
+                        return []  # LogLevel.Trace, a value the type itself holds: the type, not the property LogLevel
                     return [(d, "likely") for d, _ in hit]  # CancellationToken.None: the property, or its type?
                 if hit or call.name in idx.members.get((fam, cls), {}):
                     return hit
@@ -945,6 +1076,28 @@ def _is_variable(call: Call) -> bool:
     return getattr(call, "_recv_bound", None) is not None and getattr(call, "_recv_bound")[1]
 
 
+def _may_be(hint: str, this: str, d: Def, idx: Index) -> bool:
+    """C#: may a library type `hint` be what an extension method on `this` wants? Only what it implements."""
+    if this in d.tparams or this in ("object", hint):
+        return True
+    return ("csharp", this) not in idx.classes and bool(re.match(r"I[A-Z]", this)) and (hint in COLLECTIONS or not re.match(r"I[A-Z]", hint)
+                                                                                        ) and hint not in CS_KEYWORD_TYPES
+
+
+CS_KEYWORD_TYPES = {"string", "int", "long", "bool", "char", "double", "float", "decimal", "byte", "short", "object",
+                    "uint", "ulong", "ushort", "sbyte"}
+
+
+def _is_library(call: Call, caller: Def, idx: Index) -> bool:
+    """C#, Java: is the receiver of a type, or a class named as it stands, that the repo does not have?"""
+    fam, hint = caller.family, call.hint
+    if (fam, hint) in idx.classes or (fam, hint) in idx.interfaces or (fam, hint) in idx.aliases \
+            or hint in caller.tparams or hint in caller.ctparams:
+        return False
+    return call.typed_receiver or fam == "csharp" and hint in CS_KEYWORD_TYPES or \
+        call.receiver == hint and hint not in caller.locals and hint[:1].isupper()
+
+
 def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
     fam = caller.family
@@ -972,6 +1125,14 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             return [(d, "sure") for d in (own or made)[-1:]]
     if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
         c = _nearest(idx.ctors.get((fam, getattr(call, "_cls", call.name)), []), caller)
+        if fam == "csharp":
+            c = _nested(c, call, caller)
+            around = [x for x in caller.qual.split(".")[:-1]]
+            for n in range(len(around), 0, -1) if not getattr(call, "_outer", None) else ():  # the class inside this one, which may have no constructor written
+                q = ".".join([*around[:n], getattr(call, "_cls", call.name)])
+                if q in idx.quals.get(caller.path, ()):
+                    c = [d for d in c if ".".join(d.qual.split(" #")[0].split(".")[:-1]) == q]
+                    break
         return [(d, "sure" if len(c) == 1 else "likely") for d in c]
     if not cands:
         return []
@@ -1012,6 +1173,10 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         if fam == "csharp" and hinted and call.typed_receiver and not any(_takes(d, call, idx) for d in hinted):
             up = next((ds for b in idx.lineage(fam, call.hint)[1:]
                        for ds in [[d for d in cands if d.container == b and _takes(d, call, idx)]] if ds), None)
+            if not up:  # none of its own takes these arguments: an extension method does
+                ext = [(d, c) for d, c in _extensions(cands, call.hint, fam, idx) if _takes(d, call, idx)]
+                if ext:
+                    return ext
             hinted = up or ([] if call.name in OBJECT_METHODS else hinted)
         if not hinted and (call.typed_receiver or fam == "rust" and getattr(call, "_path", None) and call.hint[:1].isupper()):
             for base in idx.lineage(fam, call.hint)[1:]:  # inherited, or a Go embedded struct's
@@ -1095,6 +1260,10 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             (fam, call.hint) in idx.classes or (fam, call.hint) in idx.homes or (fam, call.hint) in idx.aliases
             or call.hint in caller.tparams or call.hint in caller.ctparams):
         return []  # a PathBuf, a Vec
+    if fam in ("csharp", "java") and call.hint and _is_library(call, caller, idx):
+        ext = [d for d in cands if d.this_type and call.typed_receiver and call.hint != "dynamic"
+               and _may_be(call.hint, type_name(d.this_type, None, d.lang) or "", d, idx)]  # at most an extension method
+        return [(d, "likely") for d in ext[:2]]
     if call.name in COMMON or call.name.startswith("__"):
         return []
     if fam in ("rust", "java", "csharp"):

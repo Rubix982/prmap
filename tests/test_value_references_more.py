@@ -289,3 +289,146 @@ public class Uses : Base {
 @pytest.mark.parametrize("case", CS_CASES)
 def test_csharp(cs_links, case):
     _check(cs_links, case, CS_CASES[case][1])
+
+
+# ---- C#: which overload a call goes to, and what a value is
+CS_OVER = """using System;
+namespace App;
+public enum Mode { Fast, Slow }
+public delegate string Maker();
+public class Log {
+    public void Say(string m) { int a = 1; }
+    public void Say<T>(string m, T v) { int a = 1; }
+    public void Say<A, B>(string m, A v, B w) { int a = 1; }
+    public void Say(string m, params object[] args) { int a = 1; }
+    public void Fail(Exception e, string m) { int a = 1; }
+    public void Fail(IFormatProvider p, string m) { int a = 1; }
+    public void Fail(Maker m, string x) { int a = 1; }
+    public int Count { get { return 1; } }
+    public void Mute() { }
+}
+public class Job {
+    public static void Start(Action work) { int a = 1; }
+    public static void Start(Func<int> work) { int a = 1; }
+    public static void Load(Action<Log> work) { int a = 1; }
+    public static void Load(Log log) { int a = 1; }
+    public static void Pick(Mode mode) { int a = 1; }
+    public static void Pick(Func<Mode, bool> test) { int a = 1; }
+    public static void Report(string name, Log log = null, int level = 0) { int a = 1; }
+    public static void Report(string name, Log log = null, Job job = null) { int a = 1; }
+}
+public interface IStore { void Keep(int x); }
+public class Store : IStore {
+    void IStore.Keep(int x) { int a = 1; }
+    public void Keep(int x) { int a = 1; }
+}
+public static class StoreExt {
+    public static void Keep(this Store s, string x) { int a = 1; }
+}
+"""
+CS_OVER_CASES = {
+    "OneArgument": ('log.Say("x");', "Log.Say"),
+    "GenericBeforeParams": ('log.Say("x", 1);', "Log.Say #2"),
+    "GenericWithUnknown": ('log.Say("x", Lib.Get());', "Log.Say #2?"),
+    "TwoGenerics": ('log.Say("x", 1, "y");', "Log.Say #3"),
+    "ParamsArray": ('object[] xs = null; log.Say("x", xs);', "Log.Say #4"),
+    "ParamsPassedOn": ("", "Log.Say #4"),
+    "AnException": ('log.Fail(new InvalidOperationException(), "x");', "Log.Fail"),
+    "VoidLambda": ("Job.Start(() => log.Mute());", "Job.Start"),
+    "BlockLambda": ("Job.Start(() => { log.Mute(); });", "Job.Start"),
+    "ValueLambda": ("Job.Start(() => 3);", "Job.Start #2"),
+    "LambdaOrClass": ("Job.Load(l => l.Mute());", "Job.Load"),
+    "EnumMember": ("Job.Pick(Mode.Fast);", "Job.Pick"),
+    "NamedArguments": ('Job.Report("x", job: new Job());', "Job.Report #2"),
+    "NotTheInterfaceOnlyMethod": ("store.Keep(1);", "Store.Keep #2"),
+    "ExtensionWhenNoneFits": ('store.Keep("x");', "StoreExt.Keep"),
+    "ThisAsArgument": ('log.Say("x", this);', "Log.Say #2"),
+    "ComparedIsABool": ('log.Say("x", 1 == 2);', "Log.Say #2"),
+    # not the repo's method
+    "KeywordType": ('var b = string.Say("x");', None),
+    "LibraryClass": ('Console.Say("x");', None),
+    "PropertyCalled": ("var n = logs.Count(x => x != null);", None),
+    "Dynamic": ('dynamic d = null; d.Say("x");', None),
+}
+
+
+@pytest.fixture(scope="module")
+def cs_over(tmp_path_factory):
+    uses = """using System;
+namespace App;
+public class Uses {
+    readonly Log log;
+    readonly Store store;
+    readonly System.Collections.Generic.List<Log> logs;
+    void ParamsPassedOn(string m, params object[] rest) { log.Say(m, rest); }
+""" + "".join(f"    void {k}() {{ {body} }}\n" for k, (body, _) in CS_OVER_CASES.items() if body) + "}\n"
+    files = {"src/Log.cs": CS_OVER, "src/Uses.cs": uses}
+    changed = {"src/Log.cs": CS_OVER.replace("int a = 1;", "int a = 2;").replace("return 1;", "return 2;")}
+    return _links(tmp_path_factory.mktemp("csover"), files, changed, "src/Uses.cs")
+
+
+@pytest.mark.parametrize("case", CS_OVER_CASES)
+def test_csharp_overloads(cs_over, case):
+    _check(cs_over, case, CS_OVER_CASES[case][1])
+
+
+CS_TYPES = """using System;
+using System.Collections.Generic;
+namespace App.Common {
+    public class Item {
+        public int Size { get { return 1; } }
+        public string Name { get { return ""; } set { int a = 1; } }
+        public void Save() { int a = 1; }
+        public static void Tidy() { int a = 1; }
+    }
+    public class Shape { public Level Level { get { return null; } } }
+    public class Level { public static readonly Level Low = null; public int N() { return 1; } }
+#if NET9_0
+    public class Twice : Item {
+#else
+    public class Twice {
+#endif
+        public void Both() { int a = 1; }
+#if NET9_0
+        public void OnlyNew() { int a = 1; }
+#endif
+    }
+    public class One { public class Handler { public Handler(int x) { int a = 1; } } }
+    public class Two { public class Handler { public Handler(int x) { int a = 1; } } }
+}
+"""
+CS_TYPES_CASES = {
+    "OfADictionary": ("foreach (var kv in map) { kv.Value.Save(); }", "Item.Save"),
+    "OfASortedList": ("foreach (var i in items.Where(x => x != null).OrderBy(x => x)) { i.Save(); }", "Item.Save"),
+    "NullableValue": ("Item? n = null; n.Value.Save();", "Item.Save"),
+    "AfterItsNamespace": ("App.Common.Item.Tidy();", "Item.Tidy"),
+    "InitializerSets": ('var i = new Item { Name = "x" };', "Item.Name"),
+    "PatternReads": ("object o = null; if (o is Item { Size: 1 }) { }", "Item.Size"),
+    "SplitClass": ("new Twice().Both();", "Twice.Both"),
+    "OtherBranch": ("new Twice().OnlyNew();", "Twice.OnlyNew"),
+    "NestedByItsOuter": ("var h = new Two.Handler(1);", "Two.Handler.Handler"),
+    # not the repo's method
+    "TypeNotProperty": ("var l = Level.Low;", None),
+    "OwnNestedClass": ("var h = new Handler();", None),
+}
+
+
+@pytest.fixture(scope="module")
+def cs_types(tmp_path_factory):
+    uses = """using System.Collections.Generic;
+using App.Common;
+namespace App;
+public class Uses : Shape {
+    readonly Dictionary<string, Item> map;
+    readonly List<Item> items;
+    class Handler { }
+""" + "".join(f"    void {k}() {{ {body} }}\n" for k, (body, _) in CS_TYPES_CASES.items()) + "}\n"
+    files = {"src/Item.cs": CS_TYPES, "src/Uses.cs": uses}
+    changed = {"src/Item.cs": CS_TYPES.replace("int a = 1;", "int a = 2;").replace("return 1;", "return 2;")
+               .replace("return null;", "return Level.Low;")}
+    return _links(tmp_path_factory.mktemp("cstypes"), files, changed, "src/Uses.cs")
+
+
+@pytest.mark.parametrize("case", CS_TYPES_CASES)
+def test_csharp_types(cs_types, case):
+    _check(cs_types, case, CS_TYPES_CASES[case][1])
