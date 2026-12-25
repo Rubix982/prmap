@@ -62,6 +62,10 @@ GO_CASES = {  # a function body (or a whole declaration, with its name as NAME) 
     "array_of_named_slice": ("var t tree; ns := t.kids[0]; ns.Find(1)", "nodes.Find"),
     "typed_constant": ("High.Name(1)", "Level.Name"),
     "outer_name_kept_in_closure": ("s := &Srv{}; each(func(s *Other) { _ = s }); s.Handle(1)", "Srv.Handle"),
+    "made_with_new": ("s := new(Srv); s.Handle(1)", "Srv.Handle"),
+    "received": ("c := make(chan *Srv); s := <-c; s.Handle(1)", "Srv.Handle"),
+    "ranged_channel": ("c := make(chan *Srv); for s := range c { s.Handle(1) }", "Srv.Handle"),
+    "type_switch": ("var a any; switch s := a.(type) { case *Srv: s.Handle(1); case *Other: _ = s }", "Srv.Handle"),
     # not the repo's function
     "closure_parameter_shadows": ("s := &Srv{}; _ = s; each(func(s *Other) { s.Handle(1) })", None),
     "field_with_the_same_name": ("_ = Opts2{target: 1}", None),
@@ -198,6 +202,7 @@ PY_CASES = {
     "walrus": ("if (s := Srv()):\n        s.handle()", "Srv.handle"),
     "set_again_to_the_same_type": ("s = make()\n    s = s.copy()\n    s.handle()", "Srv.handle"),
     "one_side_none": ("s = make() if flag else None\n    s.handle()", "Srv.handle"),
+    "isinstance_check": ("if isinstance(flag, Srv) and flag:\n        flag.handle()", "Srv.handle"),
     "import_after_a_comment": ("commented()", "commented"),
     "class_inside_a_function": ("class Mine(Srv):\n        pass\n    Mine().handle()", "Srv.handle"),
     "class_inside_a_function_overrides": ("class Own(Srv):\n        def handle(self):\n            pass\n    Own().handle()", None),

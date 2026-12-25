@@ -125,6 +125,9 @@ class Typer:
                     continue  # q = q.copy_set(…), asked while finding q's own type
                 ts.add(self.type_of(x, caller, depth + 1))
             return ts.pop() if len(ts) == 1 else None
+        if k == "recv":  # Go: <-ch, or range over it
+            m = re.match(r"^(?:<-\s*)?chan\b(?:\s*<-)?\s*(.+)$", self.type_of(e[1], caller, depth + 1) or "")
+            return m.group(1) if m else None
         if k == "enter":  # with Session() as s
             return self.entered(self.type_of(e[1], caller, depth + 1), caller)
         if k == "await":
@@ -434,7 +437,7 @@ class Typer:
             return self.foreign(c.recv_expr, caller, depth + 1)
         if k == "each":
             return all(self.foreign(x, caller, depth + 1) for x in e[1])
-        if k in ("member", "index", "iter", "await", "enter"):
+        if k in ("member", "index", "iter", "await", "enter", "recv"):
             return self.foreign(e[1], caller, depth + 1)
         return False
 

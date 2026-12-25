@@ -2325,7 +2325,7 @@ function relItem(c, kind) {
   if (c.test) tags.push("test");
   if (c.confidence === "likely") tags.push(`inferred: ${c.why || "matched by name only"}`);
   else if (c.via) tags.push(`through ${c.via}`);
-  if (c.ref) tags.push("passed as a value");
+  if (c.ref) tags.push("used as a value");
   const callLine = kind === "callee" ? c.call_line : c.line;
   const where = kind === "callee" && c.call_line ? `${c.path}:${c.line}, called on line ${c.call_line}` : `${c.path}:${c.line}`;
   const body = [el("span", { class: "nm", text: c.name }), el("span", { class: "wh", text: where }),

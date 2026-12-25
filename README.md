@@ -319,7 +319,20 @@ found nine problems, all fixed and each with a test (`tests/test_hostile_input.p
 prmap links a call to a definition by the caller's imports, then the type of the receiver, then the name.
 Types come from declarations, fields, what calls return, loops over typed collections, lambda parameters and
 generics, among others; calls through an interface or base class link, dashed, to the overrides they may land
-in. Accuracy was checked three ways, on PRs from eighteen repositories:
+in. In Go and Python, a function used as a value (a callback, a struct field, a dict entry, a decorator) and a
+property count too.
+
+**Go and Python, every reference in whole repositories**, against the Go type checker and Pyright. These four
+were picked after the rules were written, and measured before and after the December 2026 work on callbacks:
+
+| Repository | Calls found | Used as a value, found | Properties found | Solid links the checker has too |
+|---|---|---|---|---|
+| task (Go) | 2286 → 2300 of 2318 | 7 → 104 of 104 | | 100% → 99.8% |
+| soft-serve (Go) | 2287 → 2300 of 2317 | 11 → 84 of 84 | | 98.5% → 99.7% |
+| mitmproxy (Python) | 7381 → 7900 of 8336 | 42 → 355 of 366 | 0 → 1095 of 1310 | 98.1% → 99.2% |
+| uvicorn (Python) | 1668 → 1674 of 1735 | 45 → 184 of 205 | 0 → 49 of 49 | 99.1% → 99.8% |
+
+**All six languages**, on PRs from eighteen repositories, checked three ways:
 
 - **On the nine PRs the rules were built on**, every link that turned solid in a round was read by hand, and
   all were correct (70 in the round before last, 40 in the last).
@@ -337,14 +350,17 @@ in. Accuracy was checked three ways, on PRs from eighteen repositories:
 | Java (jdtls) | 63 of 78 | 30 of 95 |
 
 Most of Java's gap is jdtls counting every call of an overridden library method (`equals`, `Reader.read`) on
-any type in the hierarchy, including values that cannot reach the changed one. These are a few hundred links,
-so treat a dashed line as a lead to check, not a fact. The rules, the PRs and each gap:
+any type in the hierarchy, including values that cannot reach the changed one. Treat a dashed line as a lead to
+check, not a fact: in Go and Python the checkers confirm about a third of them. The rules, the PRs and each gap:
 [docs/accuracy.md](docs/accuracy.md).
 
 ## Known limits
 
 - There is no full type inference. A value whose type comes from a library call prmap does not know is matched
   by name, and common names on such values (`get`, `save`, `Dispose`, …) are skipped instead of guessed.
+- In TypeScript, JavaScript, C# and Rust, most functions used as values are missed: a bare name passed to a
+  call is found, but not `{ onSave: save }`, `reg(this.save)`, `Click += form.Save` or `Opts { run: go }`. Go,
+  Python and Java (`Form::save`) have this.
 - Routes are read from annotations, decorators and the classes a handler extends (Spring, JAX-RS, ASP.NET,
   Flask, FastAPI). A handler registered by passing a function to a router call (Express, Hono, gin, axum,
   ASP.NET minimal APIs) is not named; its chains start at the handler.
@@ -359,8 +375,11 @@ so treat a dashed line as a lead to check, not a fact. The rules, the PRs and ea
 
 - prmap knows a short list of library members and calls, chosen because they settle overloads (`cts.Token`,
   `Task.Delay`, `HttpClient.GetAsync`, `TimeSpan.FromSeconds`), and stops there on purpose: more tables are
-  easy to write and hard to review. A value whose type comes from any other library call, a Python
-  `with … as x` block or a Python tuple is matched by name.
+  easy to write and hard to review. A value whose type comes from any other library call or
+  a Python tuple is matched by name; in Go and Python it is not linked when the value plainly comes from a library.
+- Python: a class made inside a function has no box of its own, a field set to different types in different
+  methods has no known type, and mocks and `getattr` are not followed. Go: the fields of an unnamed struct (a
+  test table) have no known type.
 - A call through a library type (`Object`, `java.io.Reader`) is not linked to the repository's overrides of
   that method: any implementation in the world could be behind it. Calls through the repository's own
   interfaces and base classes are.
@@ -414,6 +433,9 @@ Two scripts check prmap against real PRs (they need network access the first tim
 - `python scripts/check_links.py check --set tuned` (or `--set fresh`) reruns prmap on a fixed set of PRs and
   diffs every caller link against the saved lists in `tests/links/`; `save` writes a new baseline after a
   reviewed change.
+- `python scripts/measure_refs.py --set last` checks every link in whole Go and Python repositories against the
+  Go type checker and Pyright (`--set dev` for the ones the rules were written on; add `--show missed` or
+  `--show wrong` to read samples).
 - `python scripts/find_references.py --set tuned --lang go,python` compares prmap's callers with each
   language's own find-references (gopls, rust-analyzer, jdtls, csharp-ls, jedi, the TypeScript compiler),
   which must be installed.

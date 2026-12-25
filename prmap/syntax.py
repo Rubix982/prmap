@@ -212,6 +212,9 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
     t = n.type
     if t == "unary_expression":  # Go &x, *x
         op = n.child_by_field_name("operator")
+        if op is not None and _text(op) == "<-":  # Go <-ready: what the channel carries
+            e = expr_of(n.child_by_field_name("operand"), depth + 1)
+            return ("recv", e) if e else None
         if op is None or _text(op) not in ("&", "*"):
             return None
         return expr_of(n.child_by_field_name("operand") or n.child_by_field_name("argument"), depth + 1)
@@ -231,6 +234,10 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         head = re.sub(r"::<.*>$|<.*>$", "", _text(path)).split("::")[-1]
         return ("member", ("self",) if head == "Self" else ("var", head), _text(name))
     if t in CALL_NODES:
+        fn, args = n.child_by_field_name("function"), n.child_by_field_name("arguments")
+        if t == "call_expression" and fn is not None and fn.type == "identifier" and args is not None \
+                and args.type == "argument_list" and args.named_children and _text(fn) in ("new", "make"):
+            return ("type", _text(args.named_children[0]))  # Go new(Repo), make(chan *Repo)
         return ("call", (n.start_byte, n.end_byte))
     if t == "conditional_expression" and n.type == "conditional_expression" and len(n.named_children) == 3 \
             and n.child_by_field_name("condition") is None:  # Python: Form(x) if x else None
@@ -429,8 +436,8 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
         ids = left.named_children if left is not None else []
         e = expr_of(n.child_by_field_name("right"))
         for i, c in enumerate(ids):
-            if c.type == "identifier":
-                put(_text(c), ("iter", e) if i == 1 and e else None)
+            if c.type == "identifier":  # for x := range ch gives what the channel carries
+                put(_text(c), ("iter", e) if i == 1 and e else ("recv", e) if len(ids) == 1 and e else None)
     elif t == "variable_declarator" and lang in ("java", "csharp"):
         name = n.child_by_field_name("name")
         if name is not None:
@@ -491,6 +498,8 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
             fname = n.child_by_field_name("name")
             if fname is not None:
                 names.add(_text(fname))  # a nested function: calls to it are not calls to a def elsewhere
+        if t == "type_switch_statement" and n.child_by_field_name("alias") is not None:
+            names.add(_text(n.child_by_field_name("alias")))
         name = typ = None
         if t in HELD_NODES:
             _note_held(lang, n, held, names)
@@ -862,6 +871,18 @@ INNER_FUNCTIONS = {"func_literal", "function_definition", "list_comprehension", 
                    "dictionary_comprehension", "generator_expression"}
 
 
+def _isinstance(cond: ts.Node | None) -> tuple[str, str] | None:
+    """`isinstance(x, Repo)`, alone or before an `and`: (x, Repo)."""
+    while cond is not None and cond.type == "boolean_operator" and any(c.type == "and" for c in cond.children):
+        cond = cond.child_by_field_name("left")
+    if cond is None or cond.type != "call" or _text(cond.child_by_field_name("function")) != "isinstance":
+        return None
+    args = cond.child_by_field_name("arguments").named_children
+    if len(args) == 2 and args[0].type == "identifier" and args[1].type in ("identifier", "attribute"):
+        return _text(args[0]), _text(args[1])
+    return None
+
+
 def inner_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
     """Go and Python: what each function written inside `node` declares, and where that holds: (start, end,
     name -> expression or None). In r.Get("/", func(w http.ResponseWriter, r *http.Request) { … }) the second
@@ -877,6 +898,18 @@ def inner_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
             own.update({k: v for k, v in held.items() if not k.startswith("self.")})
             own.update({k: ("type", v) for k, v in types.items() if v and not k.startswith("self.")})
             out.append((n.start_byte, n.end_byte, own))
+        elif n.type == "type_switch_statement" and n.child_by_field_name("alias") is not None:
+            for c in n.named_children:  # switch s := x.(type) { case *Repo: s is a *Repo in here }
+                ts_ = c.children_by_field_name("type") if c.type == "type_case" else []
+                ts_ = [x for x in ts_ if x.is_named]
+                if ts_:
+                    out.append((c.start_byte, c.end_byte, {_text(n.child_by_field_name("alias")):
+                                                           ("type", _text(ts_[0])) if len(ts_) == 1 else None}))
+        elif lang == "python" and n.type in ("if_statement", "elif_clause"):
+            found = _isinstance(n.child_by_field_name("condition"))
+            body = n.child_by_field_name("consequence")
+            if found and body is not None:
+                out.append((body.start_byte, body.end_byte, {found[0]: ("type", found[1])}))
         stack.extend(n.children)
     return out
 

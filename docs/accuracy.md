@@ -30,6 +30,15 @@ from:
   C# extension methods (`static TB AddTimeout<TB>(this TB b)`, so
   `new Builder().AddTimeout(5).Build()` stays a builder)
 
+In Go and Python a function also counts as used where it is named without being
+called: passed (`reg(s.handle)`), stored (`{"save": save}`, `Opts{Fn: run}`,
+`s.next = run`), returned, given as a default, or applied as a decorator. So do
+Python properties, whose code runs when they are read or set. Most names in a
+value position are ordinary variables, so these link only on proof (the file or
+package, an import, the receiver's known type), never on the name alone. They
+show as "used as a value", except decorators and properties, which run on the
+spot and show as calls.
+
 A method the receiver's class inherits counts as its own, and so do a Go
 struct's embedded structs. A call to an interface or base method also links,
 dashed and marked "through IRepo.Save", to the overrides it may land in at run
@@ -65,6 +74,57 @@ does not fit an `int`. Generic arguments follow each language's variance: a
 (Python) but not a `List<Base>`, and Java's `List<? extends Base>` takes it.
 TypeScript and Go compare shapes, not names, so passing a different class is
 not called a break there.
+
+## Go and Python: whole repositories
+
+`scripts/measure_refs.py` treats every method in a repository as changed and
+compares every link with a type checker: go/types for Go, Pyright for Python.
+It was written in December 2026, after callbacks turned out to be missed in daily
+use. The older checks below had missed that: they covered 6 callers in Go and 14
+in Python.
+
+Six repositories were used to write the rules (chi, cobra, gin, flask, httpx,
+starlette). Five more were measured once unseen, then read for further bugs
+(memos, caddy, requests, Django REST framework, celery). The four below were
+picked after that and measured once, before and after the work:
+
+| Repository | Calls found | Used as a value, found | Properties found | Solid links the checker has too |
+|---|---|---|---|---|
+| task (Go) | 2286 → 2300 of 2318 | 7 → 104 of 104 | | 100% → 99.8% |
+| soft-serve (Go) | 2287 → 2300 of 2317 | 11 → 84 of 84 | | 98.5% → 99.7% |
+| mitmproxy (Python) | 7381 → 7900 of 8336 | 42 → 355 of 366 | 0 → 1095 of 1310 | 98.1% → 99.2% |
+| uvicorn (Python) | 1668 → 1674 of 1735 | 45 → 184 of 205 | 0 → 49 of 49 | 99.1% → 99.8% |
+
+Over the four, functions used as values went from 105 of 759 found to 727, calls
+from 13,622 of 14,706 to 14,174, and properties from 0 of 1,359 to 1,144. One
+later fix (Go's `new`, channels and type switches, Python's `isinstance`), made
+after a caddy PR lost a correct link, moved these by at most 4 points, all up.
+
+The weakest repository is celery: 92% of calls and 91% of values, with much of
+what is left going through mocks and objects made at run time.
+
+How to read it:
+
+- The checker names the interface method, not what runs, so links "through" an
+  interface are left out of the last column.
+- Pyright cannot type everything. A solid link it does not have is not always
+  wrong: many of those read by hand were right.
+- Of the dashed links that are not through an interface, the checkers confirm 556
+  of 1,513 (37%) in these four. They are guesses by name.
+
+The same work was run on 26 merged PRs. The 12 in Java, Rust, C# and TypeScript
+did not change. In Go and Python no correct link was lost, and five wrong ones in
+mitmproxy went away: calls in production code that had pointed at a test's mock.
+
+`tests/test_value_references.py` keeps one small case per pattern, including
+names that must not link: a built-in, a library's type of the same name, a
+closure's own parameter.
+
+TypeScript, JavaScript, C# and Rust do not have this yet. A probe of common
+callback forms found 1 of 8 in TypeScript, 0 of 4 in C#, 0 of 4 in Rust, and 3 of
+3 in Java.
+
+## All six languages: the PR checks
 
 Accuracy was checked in three ways. All the PRs below were cloned and run by
 `scripts/check_links.py`, and the call sites were read by hand.

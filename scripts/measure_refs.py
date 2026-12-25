@@ -11,7 +11,7 @@ checker has too; for Python a link Pyright cannot resolve counts against it, so 
 Links through an interface are left out of both: the checker names the interface method, not what runs.
 
 The rules were fixed while reading the "dev" repositories. The "fresh" ones were chosen beforehand and
-measured once before their misses were read and fixed too; the "last" ones only ever measured.
+measured once before their misses were read and fixed too; the misses of the "last" ones were never read.
 The checkers' answers are kept in ~/.cache/prmap/_measure per commit; delete that folder to ask again.
 Needs: go, and Pyright (npm i pyright, in ~/.cache/prmap/_measure/tools).
 """
@@ -48,7 +48,7 @@ SETS = {
     "fresh": {"memos": ("usememos/memos", "0146baf"), "caddy": ("caddyserver/caddy", "5d7ae8c"),
               "requests": ("psf/requests", "76dfda3"), "drf": ("encode/django-rest-framework", "48c6f99"),
               "celery": ("celery/celery", "e24fb61")},
-    # Chosen the same day once the rules were final, measured once, and nothing changed afterwards.
+    # Chosen the same day after those fixes; its misses were never read. docs/accuracy.md has the first run.
     "last": {"task": ("go-task/task", "4c18585"), "soft-serve": ("charmbracelet/soft-serve", "e87b6c0"),
              "mitmproxy": ("mitmproxy/mitmproxy", "484d8a5"), "uvicorn": ("encode/uvicorn", "2a9369d")},
 }

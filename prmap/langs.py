@@ -202,7 +202,7 @@ class Extractor:
                 return ("member", ("type", d.container), name) if d.container else None
             b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter", "await", "enter"):
+        if k in ("index", "iter", "await", "enter", "recv"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b) if b else None
         if k == "each":
