@@ -232,6 +232,10 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         return ("member", ("self",) if head == "Self" else ("var", head), _text(name))
     if t in CALL_NODES:
         return ("call", (n.start_byte, n.end_byte))
+    if t == "conditional_expression" and n.type == "conditional_expression" and len(n.named_children) == 3 \
+            and n.child_by_field_name("condition") is None:  # Python: Form(x) if x else None
+        ends = [expr_of(c, depth + 1) for c in (n.named_children[0], n.named_children[2]) if c.type != "none"]
+        return None if not ends or None in ends else ends[0] if len(ends) == 1 else ("each", ends)
     if t in NEW_NODES:
         ty = n.child_by_field_name("constructor") or n.child_by_field_name("type")
         return ("type", _text(ty)) if ty is not None else None
@@ -330,7 +334,12 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
         if e is None:
             return
         if key in held and held[key] != e:
-            held[key] = None
+            old = held[key]
+            if lang in ("go", "python") and old is not None:  # q = Query(…); q = q.copy_set(…): known if both agree
+                every = old[1] if old[0] == "each" else [old]
+                held[key] = ("each", every if e in every else [*every, e]) if len(every) < 6 else None
+            else:
+                held[key] = None
         else:
             held.setdefault(key, e)
 
@@ -366,6 +375,11 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
         alias = n.child_by_field_name("alias")
         if alias is not None:
             names.add(_text(alias).strip())
+            if n.parent is not None and n.parent.type == "with_item" and re.fullmatch(r"\w+", _text(alias).strip()):
+                e = expr_of(n.named_children[0])
+                put(_text(alias).strip(), ("enter", e) if e else None)
+    elif t == "named_expression":
+        put(target(n.child_by_field_name("name")), expr_of(n.child_by_field_name("value")))
     elif t == "variable_declarator" and lang in ("javascript", "typescript", "tsx"):
         name = n.child_by_field_name("name")
         if name is not None and name.type == "identifier":
@@ -440,7 +454,7 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
             names.add(x)
 
 
-HELD_NODES = {"assignment", "for_statement", "for_in_clause", "as_pattern", "variable_declarator",
+HELD_NODES = {"named_expression", "assignment", "for_statement", "for_in_clause", "as_pattern", "variable_declarator",
               "assignment_expression", "for_in_statement", "let_declaration", "for_expression", "short_var_declaration",
               "assignment_statement", "var_spec", "range_clause", "foreach_statement", "enhanced_for_statement",
               "resource"} | LAMBDAS
@@ -461,6 +475,16 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
     while stack:
         n = stack.pop()
         t = n.type
+        if lang in ("go", "python") and n is not node and t in INNER_FUNCTIONS:
+            # What it declares holds only in there (see inner_scopes); its names still count as bound here.
+            fname = n.child_by_field_name("name")
+            if fname is not None:
+                names.add(_text(fname))
+            if not shallow:
+                _decls(lang, n, container, {}, {}, names)
+                ps = n.child_by_field_name("parameters")
+                names.update(p.name for p in parse_params(lang, ps, False) or [])
+            continue
         if shallow and n is not node and t in SHALLOW_STOP:
             continue
         if n is not node and t in ("function_definition", "function_declaration", "function_item"):
@@ -831,6 +855,28 @@ def class_bases(lang: str, node: ts.Node, ordered: bool = False):
                 if tn and tn not in ("extends", "implements", "object", "Object") and tn not in names:
                     names.append(tn)
     return names if ordered else set(names)
+
+
+INNER_FUNCTIONS = {"func_literal", "function_definition"}
+
+
+def inner_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
+    """Go and Python: what each function written inside `node` declares, and where that holds: (start, end,
+    name -> expression or None). In r.Get("/", func(w http.ResponseWriter, r *http.Request) { … }) the second
+    r is a request only in there."""
+    out, stack = [], list(node.children) if lang in ("go", "python") else []
+    while stack:
+        n = stack.pop()
+        if n.type in INNER_FUNCTIONS:
+            types: dict = {}
+            held: dict = {}
+            _decls(lang, n, None, types, held, set())
+            own: dict = {p.name: None for p in parse_params(lang, n.child_by_field_name("parameters"), False) or []}
+            own.update({k: v for k, v in held.items() if not k.startswith("self.")})
+            own.update({k: ("type", v) for k, v in types.items() if v and not k.startswith("self.")})
+            out.append((n.start_byte, n.end_byte, own))
+        stack.extend(n.children)
+    return out
 
 
 FUNCTION_NODES = {"arrow_function", "function_expression", "func_literal", "lambda_expression", "closure_expression",

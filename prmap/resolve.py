@@ -200,6 +200,27 @@ class Index:
                     out += self.ctor_in(star.files, cls, depth - 1)
         return out
 
+    def module_of(self, e: tuple | None, caller: Def) -> list[str]:
+        """Python: the files of a module written with dots, from the name the caller imported."""
+        parts: list[str] = []
+        while e is not None and e[0] == "member":
+            parts.insert(0, e[2])
+            e = e[1]
+        if caller.family != "python" or e is None or e[0] != "name":
+            return []
+        imp = self.imports.get(caller.path, {})
+        whole = imp.get(".".join([e[1], *parts]))
+        if whole is not None and whole.symbol is None:
+            return whole.files or []
+        i = imp.get(e[1])
+        files = (i.files or []) if i is not None and i.symbol is None else []
+        for p in parts:
+            inits = [f for f in files if posixpath.basename(f) == "__init__.py"]
+            files = [x for f in inits for x in (posixpath.join(posixpath.dirname(f), p + ".py"),
+                                                posixpath.join(posixpath.dirname(f), p, "__init__.py"))
+                     if x in self.imports]
+        return files
+
     def crate_of(self, path: str) -> str:
         return next((r for r in self.crate_roots if r == "" or path.startswith(r + "/")), "")
 
@@ -219,8 +240,11 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
     for d in defs:
         if d.container and d.bases:
             bases.setdefault((d.family, d.container), set()).update(d.bases)
+    # Python: @overload stubs never run; calls go to the function they describe.
+    real = {(d.path, d.container, d.name) for d in defs if d.family == "python" and "overload" not in d.modifiers}
     for d in defs:
-        if d.kind in ("module", "test"):
+        if d.kind in ("module", "test") or ("overload" in d.modifiers and d.family == "python"
+                                            and (d.path, d.container, d.name) in real):
             continue
         by_name[(d.family, d.name)].append(d)
         by_file[(d.path, d.name)].append(d)
@@ -382,9 +406,9 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     a method of the caller's own type wins, then the ones the arguments fit; overloads that
     still tie are only 'likely'."""
     # f() or g(f) where f is a parameter or a local: that value is called or passed, not a def elsewhere.
-    if (call.plain or (call.kind == "ref" and not call.hint)) and caller.kind != "module" and call.name in caller.locals:
+    if (call.plain or (call.kind == "ref" and not call.hint and not call.value)) and caller.kind != "module" and call.name in caller.locals:
         return []
-    found = _resolve_raw(call, caller, idx)
+    found = _resolve_raw(call, caller, idx) if not _library_type(call, caller, idx) else []
     # Only a known type lets argument checks make a pick certain; a naming habit
     # (`resiliencePipeline` holds a ResiliencePipeline) stays a guess.
     type_known = (call.kind in ("self", "ctor") or call.typed_receiver
@@ -428,6 +452,19 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     if len(found) > 1 and len({_overload_key(d) for d, _ in found}) == 1:
         found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
     return found[:3]
+
+
+def _library_type(call: Call, caller: Def, idx: Index) -> bool:
+    """Go and Python: is the receiver's type one the caller imports from outside the repo? `r httpx.Request` is
+    not the repo's own Request, nor http.Client its own Client."""
+    if caller.family not in ("go", "python") or not call.typed_receiver or not call.hint or not call.recv_type:
+        return False
+    imp = idx.imports.get(caller.path, {})
+    m = re.search(rf"(?<![\w.])((?:\w+\.)*){re.escape(call.hint)}\b", call.recv_type)
+    if not m or getattr(call, "hint_path", None):
+        return False
+    first = m.group(1).split(".")[0] or (call.hint if caller.family == "python" else "")
+    return first in imp and imp[first].files is EXTERNAL
 
 
 MAX_IMPLEMENTATIONS = 8
@@ -509,6 +546,14 @@ def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] |
     imp = idx.imports.get(caller.path)
     if not imp:
         return None
+    if caller.family in ("go", "python") and call.receiver and call.receiver in caller.locals and caller.kind != "module":
+        return None  # a local or parameter with the name of a module: auth.login() where auth is a fixture
+    if call.kind == "other" and call.recv_expr is not None and call.receiver is None:
+        files = idx.module_of(call.recv_expr, caller)  # flask.json.dumps(…), pkg.mod.run()
+        if files:
+            ds = [d for d in idx.lookup(files, call.name)] or idx.ctor_in(files, call.name)
+            if ds:
+                return [(d, "sure") for d in ds[:2]]
     if call.kind in ("bare", "ctor", "ref") and call.name in imp:
         i = imp[call.name]
         if i.files is EXTERNAL:
@@ -529,9 +574,72 @@ def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] |
     return None
 
 
+def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
+    """A name used as a value in Go or Python. Nearly every such name is a variable or a field, so only proof
+    counts: the name's own scope, an import, or a receiver whose type is known. Never the name alone."""
+    fam = caller.family
+    cands = idx.by_name.get((fam, call.name), [])
+    if fam == "python":  # reading x.size runs the property's getter, writing it the setter
+        cands = [d for d in cands if (d.accessor == "set") == (call.value == "store")
+                 and not (call.value == "store" and d.accessor is None)]
+    makes = call.value in ("arg", "applied")  # a class passed on is there to be made; one merely named is not
+    imp = idx.imports.get(caller.path, {})
+
+    def of_class(cls: str, where: str | None = None) -> list[tuple[Def, str]]:
+        for c in idx.lineage(fam, cls):
+            hit = _nearest([d for d in cands if d.container == c], caller)
+            if hit:
+                hit = [d for d in hit if where and d.path == where] or hit
+                one = len({_class_identity(d, idx) for d in hit}) == 1
+                return [(d, "sure" if one else "likely") for d in hit[:2]]
+            if call.name in idx.members.get((fam, c), {}):
+                return []  # a field of that name
+        # h.Serve where h is an interface: any type that implements it.
+        kids = idx.descendants(fam, cls)
+        impls = sorted(_nearest_twins([d for d in cands if d.container in kids], caller), key=lambda d: (d.path, d.start))
+        return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]] if (fam, cls) in idx.interfaces else []
+
+    if call.plain:
+        if call.name in imp:
+            i = imp[call.name]
+            if not i.files or not i.symbol:
+                return []
+            found = idx.lookup(i.files, i.symbol) or (idx.ctor_in(i.files, i.symbol) if makes else [])
+            return [(d, "sure") for d in found[:2]]
+        funcs = [d for d in cands if not d.container and d.kind != "module"]
+        here = [d for d in funcs if d.path == caller.path]
+        if not here and fam == "go":  # the rest of the package; its test files only from other test files
+            here = [d for d in funcs if posixpath.dirname(d.path) == posixpath.dirname(caller.path)
+                    and (is_test_path(caller.path) or not is_test_path(d.path))]
+        if not here and caller.container and caller.kind == "alias":  # in a class body: tag = to_json
+            here = [d for d in cands if d.container == caller.container and d.path == caller.path]
+        if not here and makes:
+            here = [d for d in idx.ctors.get((fam, call.name), []) if d.path == caller.path]
+        if not here and fam == "python":
+            stars = [f for k, i in imp.items() if k.startswith("*") and i.files for f in i.files]
+            here = idx.lookup(stars, call.name) if stars else []
+        return [(here[-1] if fam == "python" else here[0], "sure")] if here else []
+    if call.typed_receiver and call.hint:
+        return of_class(call.hint, getattr(call, "hint_path", None))
+    r = (call.receiver or "").strip("(*)")
+    if not r or r.split(".")[0] in caller.locals:
+        return []
+    files = idx.module_of(call.recv_expr, caller) if fam == "python" else []
+    if files or (r in imp and imp[r].symbol is None):  # a module or package: lib.target, pkg.lib.target
+        files = files or imp[r].files or []
+        found = [d for d in idx.lookup(files, call.name) if d in cands] or (idx.ctor_in(files, call.name) if makes else [])
+        return [(d, "sure") for d in found[:2]]
+    cls = r.split(".")[-1]
+    if (fam, cls) in idx.classes and (r not in imp or imp[r].files is not EXTERNAL):
+        return of_class(cls)  # Srv.stat, (*Srv).Handle, store.Repo.Save
+    return []
+
+
 def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
     fam = caller.family
+    if call.value:
+        return _resolve_value(call, caller, idx)
     by_import = _via_imports(call, caller, idx)
     if by_import is not None:
         return by_import
@@ -588,7 +696,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             one = len({_class_identity(d, idx) for d in hinted}) == 1
             return [(d, "sure" if one else "likely") for d in hinted]
         # module.function() / pkg.Func()
-        by_module = [d for d in cands if not d.container and
+        local = fam in ("go", "python") and call.receiver in caller.locals and caller.kind != "module"
+        by_module = [d for d in cands if not local and not d.container and
                      (_stem(d.path) == call.hint or posixpath.basename(posixpath.dirname(d.path)) == call.hint)]
         if by_module:
             return [(d, "sure" if len(by_module) == 1 else "likely") for d in by_module[:2]]

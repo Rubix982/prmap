@@ -70,6 +70,7 @@ class Typer:
         self.memo: dict[int, list] = {}
         self.gmemo: dict[tuple, str | None] = {}
         self.rmemo: dict[int, str | None] = {}
+        self.finding: set[int] = set()  # calls being resolved right now
         self.active: set[int] = set()  # calls being typed right now: `x = x.strip()` refers to itself
 
     def targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
@@ -77,6 +78,17 @@ class Typer:
         if key in self.memo:
             return self.memo[key]
         self.memo[key] = []  # a call chain that loops back resolves to nothing
+        self.finding.add(key)
+        try:
+            return self._targets(call, caller)
+        finally:
+            self.finding.discard(key)
+
+    def _targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
+        key = id(call)
+        if call.value and (caller.family, call.name) not in self.idx.by_name and \
+                (caller.family, call.name) not in self.idx.ctors:
+            return []  # an ordinary variable or field, as most names are
         self._prepare(call, caller)
         if self._delegate_field(call, caller) is not None:
             return []  # state.callback(...): calling a function-typed field, not a method
@@ -105,6 +117,15 @@ class Typer:
             return g
         if k == "lparam":
             return self.lambda_param(e[1], e[2], e[3], caller)
+        if k == "each":  # a variable set more than once: its type if every value has it
+            ts = set()
+            for x in e[1]:
+                if x[0] == "call" and (id(x[1]) in self.active or id(x[1]) in self.finding):
+                    continue  # q = q.copy_set(…), asked while finding q's own type
+                ts.add(self.type_of(x, caller, depth + 1))
+            return ts.pop() if len(ts) == 1 else None
+        if k == "enter":  # with Session() as s
+            return self.entered(self.type_of(e[1], caller, depth + 1), caller)
         if k == "await":
             t = self.type_of(e[1], caller, depth + 1)
             s = split(t) if t else None
@@ -138,6 +159,20 @@ class Typer:
                 return self.member_of(own, name, caller) if own else None
             bt = self.type_of(base, caller, depth + 1)
             return self.member_of(bt, name, caller) if bt else None
+        return None
+
+    def entered(self, t: str | None, caller: Def) -> str | None:
+        """What `with x as y` gives y: what the class's __enter__ returns, itself more often than not."""
+        s = split(t) if t else None
+        if s and s[0] in ("Iterator", "Generator", "AsyncIterator", "AsyncGenerator") and s[1]:
+            return s[1][0]  # a @contextmanager function
+        cls = type_name(t, caller.container, caller.lang) if t else None
+        for c in self.idx.lineage(caller.family, cls) if cls else []:
+            for n in ("__enter__", "__aenter__"):
+                for d in self.idx.by_name.get((caller.family, n), []):
+                    if d.container == c:
+                        own = re.search(r"^\s*return self\s*$", d.text, re.M)
+                        return t if own or d.ret_text in ("Self", "typing.Self") else d.ret_text
         return None
 
     def member_of(self, owner: str, name: str, caller: Def) -> str | None:
@@ -381,7 +416,7 @@ class Typer:
         return changed
 
     def _prepare(self, call: Call, caller: Def):
-        if call.kind == "other" and not call.typed_receiver and call.recv_expr is not None:
+        if (call.kind == "other" or call.value) and not call.typed_receiver and call.recv_expr is not None:
             t = self.type_of(call.recv_expr, caller)
             tn = type_name(t, caller.container, caller.lang) if t else None
             if t:

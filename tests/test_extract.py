@@ -29,7 +29,10 @@ def helper():
     assert set(found) == {"Box.size", "Box.size #2", "helper"}
     assert found["Box.size"].start == 3  # the @property line (line 1 is blank), not the def line
     assert found["Box.size"].text.lstrip().startswith("@property")
-    assert calls(found["Box.size #2"]) == {("_check", "self", None), ("make", "other", "Box"), ("v", "ref", None)}
+    # Every name used as a value is a candidate ("ref"); resolve.py links the ones that are functions.
+    made = {c for c in calls(found["Box.size #2"]) if c[1] != "ref"}
+    assert made == {("_check", "self", None), ("make", "other", "Box")}
+    assert ("v", "ref", None) in calls(found["Box.size #2"])
     assert calls(found["helper"]) == {("Box", "bare", None)}
 
 

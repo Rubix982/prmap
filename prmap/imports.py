@@ -10,6 +10,7 @@ from __future__ import annotations
 import bisect
 import posixpath
 import re
+import sys
 from dataclasses import dataclass, field
 
 EXTERNAL = None  # the import points outside the repo
@@ -78,6 +79,11 @@ def _python_files(spec: str, from_path: str, layout: RepoLayout) -> list[str] | 
         found = [p for p in (target + ".py", target + "/__init__.py") if p in layout.paths]
         return found
     found = layout.python_module(spec)
+    if found and spec.split(".")[0] in sys.stdlib_module_names:
+        # `import json` inside flask is Python's json, not flask/json: only a module at the top of the
+        # repo (or of src/) can stand in for a standard one.
+        rel = spec.replace(".", "/")
+        found = [p for p in found if re.fullmatch(rf"(src/)?{re.escape(rel)}(\.py|/__init__\.py)", p)]
     if found:
         return found
     return [] if _is_local(spec, layout, ".") else EXTERNAL
@@ -182,8 +188,6 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                     out[local] = Imported(_python_files(spec, path, layout), name)
         for names in (m.group(1) for m in _scan(text, _lines(text, ("import",)), PY_IMPORT)):
             for name, local in _split_names(names):
-                if local == name and "." in name:
-                    continue  # `import a.b` binds `a`, and a.b.f() has no simple receiver
                 out[local] = Imported(_python_files(name, path, layout), None)
     elif family == "js":
         for _type, clause, spec in (m.groups() for m in _scan(text, _at(text, "import"), JS_IMPORT, ends="'\"")):
@@ -223,7 +227,9 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
         for alias, spec in specs:
             if alias in ("_", "."):
                 continue
-            out[alias or spec.rsplit("/", 1)[-1]] = Imported(_go_files(spec, layout), None)
+            # github.com/go-chi/chi/v5 is package chi, gopkg.in/yaml.v3 is yaml
+            name = re.sub(r"\.v\d+$", "", re.sub(r"/v\d+$", "", spec).rsplit("/", 1)[-1])
+            out[alias or name] = Imported(_go_files(spec, layout), None)
     elif family == "rust":
         for body in (m.group(1) for m in _scan(text, _lines(text, ("use", "pub")), RUST_USE, ends=";")):
             body = re.sub(r"\s+", "", body)

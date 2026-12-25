@@ -73,8 +73,7 @@ def send(): pass
 @functools.cache
 def helper(): pass
 """)
-    assert py == {"login": "GET|POST /login", "create": "POST /orders", "send": "task", "helper": None,
-                  "(top level)": None}
+    assert py == {"login": "GET|POST /login", "create": "POST /orders", "send": "task", "helper": None}
 
 
 SERVICE = """

@@ -14,7 +14,7 @@ from functools import lru_cache
 import tree_sitter as ts
 
 from .model import Call, Def, Param  # noqa: F401 (re-exported)
-from .syntax import (CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
+from .syntax import (inner_scopes, CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
                      _sig, _strip_generics, _text, _unwrap, arg_compat, call_shape, call_type_args, class_bases,
                      describe_arg, expr_of, fit, js_function_arg, marks_of, modifiers_of, params_node, parse_params,
                      receiver_node, receiver_of, returns_of, declared_return, type_params_of, visibility,
@@ -178,7 +178,10 @@ class Extractor:
                 return ("type", d.container) if d.container else None
             inner = [(e0 - s0, x) for s0, e0, x in self._scoped.get(n, ()) if s0 <= at < e0]
             if inner:
-                return min(inner, key=lambda t: t[0])[1]  # the innermost lambda that has it as a parameter
+                what = min(inner, key=lambda t: t[0])[1]  # the innermost lambda that has it as a parameter
+                if what is not None and what[0] == "raw":  # declared in a function inside this one
+                    return self._bind(what[1], d, types, held, seen + (n,), at) if n not in seen else None
+                return what
             if types.get(n):
                 return ("type", types[n])
             if n in held and n not in seen:
@@ -198,9 +201,12 @@ class Extractor:
                 return ("member", ("type", d.container), name) if d.container else None
             b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter", "await"):
+        if k in ("index", "iter", "await", "enter"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b) if b else None
+        if k == "each":
+            parts = [self._bind(x, d, types, held, seen, at) for x in e[1]]
+            return ("each", parts) if None not in parts else None
         if k == "tuple":
             return ("tuple", [(n, self._bind(x, d, types, held, seen, at)) for n, x in e[1]])
         if k == "call":
@@ -252,7 +258,7 @@ class Extractor:
         for c in calls:
             pos = getattr(c, "_pos", -1)
             raw = getattr(c, "_recv_raw", None)
-            if raw is not None and c.kind == "other" and not c.typed_receiver:
+            if raw is not None and (c.kind == "other" or c.value) and not c.typed_receiver:
                 b = self._bind(raw, d, types, held, at=pos)
                 if b is not None and b[0] == "type":
                     c.recv_type = b[1]
@@ -297,6 +303,11 @@ class Extractor:
                 held.setdefault(k, v)
         d.var_types = {k: v for k, v in types.items() if not k.startswith("self.") and v}
         self._lambda_scopes(d, d.calls)
+        for s0, e0, own in inner_scopes(self.lang, node):
+            for nm, e in own.items():
+                have = self._scoped.setdefault(nm, [])
+                if not any(x[0] == s0 for x in have):  # a lambda passed to a call is already there
+                    have.append((s0, e0, ("raw", e) if e else None))
         self._bind_calls(d, d.calls, types, held)
         if d.kind == "constructor" and d.container:  # self.repo = repo, this.repo = new Repo()
             mine = {}
@@ -345,6 +356,7 @@ class Extractor:
                         if not fnames:  # an embedded struct: its methods are this struct's too
                             base = type_name(_text(fty), None, lang)
                             if base:
+                                fields["self." + base] = clean(_text(fty))  # engine.RouterGroup.Use(…)
                                 ft.bases.setdefault(name, set()).add(base)
                                 self.bases.setdefault(name, set()).add(base)
                             continue
@@ -543,6 +555,12 @@ class Extractor:
                 self._walk(child, scope + [cname], None, None)
             return
 
+        if current is None and node.type == "decorated_definition":
+            inner = node.child_by_field_name("definition")
+            if inner is not None and inner.type == "function_definition":
+                self._walk(inner, scope, None, recv)  # its decorators are walked with it, below
+                return
+
         if current is None:
             if node.type == "conversion_operator_declaration" and any(c.type == "implicit" for c in node.children):
                 ps = parse_params(self.lang, node.child_by_field_name("parameters"), False) or []
@@ -586,6 +604,12 @@ class Extractor:
                 d.bases = self.bases.setdefault(container, set()) if container else set()
                 self._generics(d, node, pnode)
                 self.defs.append(d)
+                if self.lang == "python" and span is not node and span.type == "decorated_definition":
+                    for child in span.children:  # @login_required on f: f is what changes with login_required
+                        if child.type == "decorator":
+                            self._walk(child, scope, d, recv_var)
+                if d.accessor == "get" and container and d.ret_text:  # self.stream.read(), stream a property
+                    self.field_types.setdefault(container, {}).setdefault("self." + name, d.ret_text)
                 for child in node.children:
                     self._walk(child, scope, d, recv_var)
                 self._type_receivers(d, node)
@@ -627,7 +651,7 @@ class Extractor:
                         if lam is not None and lam.type in LAMBDAS:
                             c._lambdas.append((i, lam.start_byte, lam.end_byte, _lambda_param_names(lam),
                                                _lambda_param_types(lam)))
-                else:
+                elif c.value is None:
                     c.plain = True
             target.calls.extend(found)
             if current is None:
@@ -658,6 +682,76 @@ class Extractor:
             first = next((c for c in pnode.named_children if c.type == "parameter"), None)
             if first is not None and any(_text(m) == "this" for m in first.children if m.type == "modifier"):
                 d.this_type = clean(_text(first.child_by_field_name("type")))
+
+
+# ---------------------------------------------------------------- names used as values
+
+# Where a name is not a value being used: node type -> the fields to leave out, or None for all of it.
+PY_NOT_VALUES = {
+    "call": ("function",), "attribute": ("attribute",), "keyword_argument": ("name",), "function_definition": None,
+    "class_definition": None, "parameters": None, "lambda_parameters": None, "typed_parameter": None,
+    "default_parameter": ("name",), "typed_default_parameter": ("name", "type"), "type": None,
+    "for_statement": ("left",), "for_in_clause": ("left",), "named_expression": ("name",),
+    "pattern_list": None, "tuple_pattern": None, "list_pattern": None, "list_splat_pattern": None,
+    "dictionary_splat_pattern": None, "as_pattern_target": None, "global_statement": None, "nonlocal_statement": None,
+    "delete_statement": None, "import_statement": None, "import_from_statement": None, "aliased_import": None,
+    "dotted_name": None, "type_parameter": None, "augmented_assignment": ("left",), "assignment": ("left", "type"),
+}
+GO_NOT_VALUES = {
+    "call_expression": ("function",), "selector_expression": None, "parameter_declaration": None,
+    "variadic_parameter_declaration": None, "function_declaration": None, "method_declaration": None,
+    "var_spec": None, "const_spec": None, "type_parameter_declaration": None, "literal_element": None,
+    "import_spec": None, "type_spec": None, "field_declaration": None,
+}
+PUT_IN = {"argument_list", "keyword_argument", "list", "tuple", "dictionary", "set", "pair"}  # Python
+
+
+def _value_refs(node: ts.Node, skip: dict, member: str) -> list[Call]:
+    """Go and Python: the names and `x.name`s directly under `node` that are used as values. That is how a
+    function is passed, stored, returned or applied without being called on the spot: reg(s.handle),
+    {"save": handler}, Opts{Fn: run}, return s.serve, @login_required. Most names are ordinary variables;
+    resolve.py links only those it can prove to be a function or method of the repo."""
+    fields = skip.get(node.type, ())
+    if fields is None:
+        return []
+    kids = node.named_children
+    if node.type in ("literal_value", "keyed_element"):  # Go T{a, B: c}: each value sits in a literal_element
+        kids = [x for c in (kids[-1:] if node.type == "keyed_element" else kids) if c.type == "literal_element"
+                for x in c.named_children]
+    kids = [c for c in kids if c.type in ("identifier", member)]
+    if not kids:
+        return []
+    left_out = [_field(node, f) for f in fields]
+    out = []
+    for c in kids:
+        store = False
+        if any(x is not None and x == c for x in left_out):
+            if c.type != "attribute" or node.type not in ("assignment", "augmented_assignment"):
+                continue
+            store = True  # self.debug = x runs a property's setter
+        call = Call("", "ref", None, c.end_point.row + 1)
+        call.value = ("store" if store else "applied" if node.type == "decorator"
+                      else "arg" if node.type in PUT_IN else "read")
+        call._pos = c.start_byte
+        if c.type == "identifier":
+            if _text(c) in SELF_WORDS and member == "attribute":
+                continue
+            call.name, call.plain = _text(c), True
+        else:
+            obj = c.child_by_field_name("object") or c.child_by_field_name("operand")
+            call.name = _text(c.child_by_field_name("attribute") or c.child_by_field_name("field"))
+            call.receiver = _text(obj) if obj is not None and len(obj.text) <= 200 else None
+            inner = _unwrap(obj) if obj is not None else None
+            if inner is not None and inner.type == "call" and _text(_field(inner, "function")) == "super":
+                call._super = True
+            else:
+                call._recv_raw = expr_of(obj)
+        out.append(call)
+    if node.type == "argument_list" and node.parent is not None and node.parent.type == "call" \
+            and _text(_field(node.parent, "function")) in ("isinstance", "issubclass"):
+        for c in out:
+            c.value = "read"  # names a class without making one
+    return out
 
 
 # ---------------------------------------------------------------- Python
@@ -710,10 +804,7 @@ class PythonExtractor(Extractor):
                 if otext == "super()" or otext.startswith("super("):
                     return [Call(attr, "other", None, line)]
                 return [Call(attr, "other", otext if obj is not None and obj.type == "identifier" else None, line)]
-        if node.type == "argument_list":
-            return [Call(_text(c), "ref", None, c.start_point.row + 1)
-                    for c in node.named_children if c.type == "identifier"]
-        return []
+        return _value_refs(node, PY_NOT_VALUES, "attribute")
 
 
 # ---------------------------------------------------------------- JS / TS
@@ -953,6 +1044,8 @@ class GoExtractor(Extractor):
             line = node.start_point.row + 1
             if fn is None:
                 return []
+            if fn.type == "index_expression":  # getTyped[int](c, key): one explicit type argument
+                fn = _field(fn, "operand") or fn
             if fn.type == "identifier":
                 return [Call(_text(fn), "bare", None, line)]
             if fn.type == "selector_expression":
@@ -962,10 +1055,20 @@ class GoExtractor(Extractor):
                 if recv and otext == recv:
                     return [Call(name, "self", None, line)]
                 return [Call(name, "other", otext if op is not None and op.type == "identifier" else None, line)]
-        if node.type == "argument_list":
-            return [Call(_text(c), "ref", None, c.start_point.row + 1)
-                    for c in node.named_children if c.type == "identifier"]
-        return []
+        if node.type == "type_conversion_expression":
+            # getTyped[int](c) with one argument reads as a conversion to a generic type; if the name is a
+            # function, it is a call.
+            ty = _field(node, "type")
+            g = _field(ty, "type") if ty is not None and ty.type == "generic_type" else None
+            refs = _value_refs(node, GO_NOT_VALUES, "selector_expression")
+            for r in refs:
+                r.value = "arg"
+            if g is not None and g.type == "type_identifier":
+                return [Call(_text(g), "bare", None, node.start_point.row + 1), *refs]
+            if g is not None and g.type == "qualified_type":
+                return [Call(_text(_field(g, "name")), "other", _text(_field(g, "package")), node.start_point.row + 1),
+                        *refs]
+        return _value_refs(node, GO_NOT_VALUES, "selector_expression")
 
 
 # ---------------------------------------------------------------- Java

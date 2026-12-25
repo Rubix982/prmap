@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -21,6 +22,8 @@ class Call:
     type_args: list = field(default_factory=list)  # Get<Repo>(), get::<Repo>(): explicit type arguments
     plain: bool = False  # called by its bare name, f() or Method(), with no receiver
     callee: tuple | None = None  # f() where f is a local or parameter: what f is (see Extractor._bind)
+    value: str | None = None  # Go and Python names used as values: "arg" (passed, or put in a collection),
+    #                           "applied" (a decorator), "store" (x.name = …) or "read" (anywhere else)
 
 
 @dataclass
@@ -72,6 +75,16 @@ class Def:
             text = lines[i] if 0 <= i < len(lines) else ""
         text = text.strip()
         return text if len(text) <= 160 else text[:159] + "…"
+
+    @property
+    def accessor(self) -> str | None:
+        """Python: "get" or "set" for a property, whose code runs when the attribute is read or written."""
+        for m in self.marks:
+            if re.match(r"@([\w.]*\.)?(cached_)?property\b|@[\w.]+\.getter$", m):
+                return "get"
+            if m.endswith(".setter"):
+                return "set"
+        return None
 
     @property
     def key(self) -> str:

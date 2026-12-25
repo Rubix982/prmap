@@ -610,6 +610,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 found = typer.targets(call, d)
             except RecursionError:  # a crafted chain thousands of calls long: leave that call unlinked
                 found = []
+            if call.value and found and (call.value == "applied" or found[0][0].accessor):
+                call.kind = "other"  # a decorator, or a property read or written: that code runs here
             links = [(t, c, None) for t, c in found]
             direct = {id(t) for t, _ in found}
             # A call to an interface or base method may land in any override: link those too, dashed,

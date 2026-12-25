@@ -174,7 +174,7 @@ def split(text: str | None) -> tuple[str, list[str]] | None:
         return None
     if t.startswith("[]"):  # Go slice
         return "[]", [t[2:].strip()]
-    m = re.match(r"^\[\d*\](.+)$", t)  # Go array
+    m = re.match(r"^\[\d*\](.+)$", t) or re.match(r"^\[[\w.+* -]+\]([\w*].*)$", t)  # Go array: [4]T, [last + 1]T
     if m:
         return "[]", [m.group(1).strip()]
     m = re.match(r"^map\[(.+?)\](.+)$", t)
