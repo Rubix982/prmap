@@ -119,6 +119,7 @@ class FileTypes:
     conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
     iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
     homes: set = field(default_factory=set)  # JavaScript, Rust: the classes, structs, enums and traits declared here
+    trait_gives: dict = field(default_factory=dict)  # Rust: (trait, method without a body) -> what it returns
     quals: set = field(default_factory=set)  # the classes written here, with the ones around them: Outer.Inner
     mods: set = field(default_factory=set)  # Rust: the modules written inside this file
     shapes: dict = field(default_factory=dict)  # TypeScript: interface or alias -> ([(type parameter, default)], text)
@@ -239,7 +240,10 @@ class Extractor:
                 return ("member", ("type", d.container), name) if d.container else None
             b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
+        if k == "variant":  # what an enum's variant holds: (value matched, enum named, "Json(0)")
+            of = d.container if e[2] == "Self" else e[2]
+            return ("variant", self._bind(e[1], d, types, held, seen, at) if e[1] and not of else None, of, e[3])
+        if k in ("errof", "index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b, *e[2:]) if b else None
         if k == "each":
@@ -392,7 +396,21 @@ class Extractor:
         t = node.type
         lang = self.lang
         ft = self.types
-        if t == "struct_item":  # Rust
+        if t == "enum_item":  # Rust: enum Printer { Json(JsonPrinter), Named { path: PathBuf }, Off }
+            name = _text(node.child_by_field_name("name"))
+            fields = self.field_types.setdefault(name, {})
+            for v in node.child_by_field_name("body").named_children:
+                if v.type != "enum_variant":
+                    continue
+                vn, body = _text(v.child_by_field_name("name")), v.child_by_field_name("body")
+                fields[f"self.{vn}"] = name
+                if body is not None and body.type == "ordered_field_declaration_list":
+                    for i, ty in enumerate(body.children_by_field_name("type")):
+                        fields[f"self.{vn}({i})"] = clean(_text(ty))
+                for f in body.named_children if body is not None and body.type == "field_declaration_list" else ():
+                    if f.type == "field_declaration":
+                        fields[f"self.{vn}.{_text(f.child_by_field_name('name'))}"] = clean(_text(f.child_by_field_name("type")))
+        elif t == "struct_item":  # Rust
             name = _text(node.child_by_field_name("name"))
             body = node.child_by_field_name("body")
             fields = self.field_types.setdefault(name, {})
@@ -669,6 +687,9 @@ class Extractor:
                 return
 
         if current is None:
+            if node.type == "function_signature_item" and scope and node.child_by_field_name("return_type") is not None:
+                self.types.trait_gives[(scope[-1], _text(node.child_by_field_name("name")))] = \
+                    clean(_text(node.child_by_field_name("return_type")))
             if node.type == "conversion_operator_declaration" and any(c.type == "implicit" for c in node.children):
                 ps = parse_params(self.lang, node.child_by_field_name("parameters"), False) or []
                 to = clean(_text(node.child_by_field_name("type")))
@@ -693,7 +714,7 @@ class Extractor:
                 self._declare(node)
             if node.type == "mod_item" and node.child_by_field_name("body") is not None:
                 self.types.mods.add(_text(node.child_by_field_name("name")))
-            if not inner_type and node.type in ("struct_item", "type_spec", "type_alias_declaration", "type_item",
+            if not inner_type and node.type in ("struct_item", "enum_item", "type_spec", "type_alias_declaration", "type_item",
                              "delegate_declaration") or (self.lang == "python" and node.type == "expression_statement"
                                                          and not scope):
                 self._note_types(node)

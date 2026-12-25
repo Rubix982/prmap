@@ -1103,6 +1103,27 @@ def _rust_binds(pat: ts.Node | None, e, out: dict):
         _rust_binds(kids[0] if kids else None, e, out)
     elif t == "tuple_struct_pattern" and _text(pat.child_by_field_name("type")) in ("Some", "Ok") and len(pat.named_children) == 2:
         _rust_binds(pat.named_children[1], e, out)
+    elif t in ("tuple_struct_pattern", "struct_pattern"):  # Printer::Json(ref p), Raw(x), Self { path, .. }
+        kind = pat.child_by_field_name("type")
+        whole = re.sub(r"<.*>", "", _text(kind)).split("::")
+        name, of = whole[-1], whole[-2] if len(whole) > 1 else None
+        rest = [c for c in pat.named_children if c != kind and c.type not in ("line_comment", "block_comment")]
+        if t == "tuple_struct_pattern":
+            if name == "Err" and e and len(rest) == 1:
+                return _rust_binds(rest[0], ("errof", e), out)
+            if any(c.type == "remaining_field_pattern" for c in rest[:-1]):
+                return out.update(dict.fromkeys(pattern_names(pat)))
+            for i, c in enumerate(rest):
+                _rust_binds(c, ("variant", e, of, f"{name}({i})"), out)
+        for c in rest if t == "struct_pattern" else ():
+            if c.type == "field_pattern":
+                f, inner = c.child_by_field_name("name"), c.child_by_field_name("pattern")
+                got = ("variant", e, of, f"{name}.{_text(f)}") if of and of[:1].isupper() else \
+                    ("member", ("self",) if name == "Self" else ("type", name), _text(f))
+                if inner is None:
+                    out[_text(f)] = got
+                else:
+                    _rust_binds(inner, got, out)
     elif t == "tuple_pattern":
         for i, c in enumerate(pat.named_children):
             _rust_binds(c, ("item", e, i) if e else None, out)

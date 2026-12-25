@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from .imports import EXTERNAL, MODULE, Imported, RepoLayout, rust_files
@@ -33,6 +33,7 @@ GetService GetRequiredService CreateLogger LogInformation LogWarning LogError Lo
 ConfigureAwait Result Map Run RunAsync Start Stop Execute ExecuteAsync SetResult Cancel Register
 toString equals hashCode getClass size isEmpty iterator stream forEach getName getValue
 into_inner as_str as_bytes as_mut to_owned borrow borrow_mut lock strip_prefix strip_suffix trim_start
+is_none is_some is_ok is_err take into_iter source finish
 trim_end split_at starts_with ends_with parse unwrap_or unwrap_or_else ok_or map_err and_then poll ready
 """.split())
 
@@ -67,7 +68,10 @@ class Index:
     conv_into: dict = field(default_factory=dict)  # (family, class) -> types an implicit operator turns into it
     homes: dict = field(default_factory=dict)  # (family, type name) -> the files that declare it (JavaScript, Rust)
     file_bases: dict = field(default_factory=dict)  # (file, class) -> its direct bases as named there (the same two)
+    trait_gives: dict = field(default_factory=dict)  # Rust: method name -> trait that declares it -> what it returns
     quals: dict = field(default_factory=dict)  # file -> the classes written in it: Outer.Inner
+    _declared: Counter | None = None
+    _variants: dict | None = None
     traits: dict = field(default_factory=dict)  # Rust trait -> the files that declare one
     mods: dict = field(default_factory=dict)  # Rust file -> the modules written inside it
     shapes: dict = field(default_factory=dict)  # TypeScript: (file, type name) -> (type parameters, text)
@@ -76,6 +80,25 @@ class Index:
     _anc: dict = field(default_factory=dict)
     _names: dict = field(default_factory=dict)
     _kids: dict = field(default_factory=dict)
+
+    def variants(self, key: str) -> set:
+        """Rust: what each enum with a variant like this ("Json(0)") says it holds there."""
+        if self._variants is None:
+            self._variants = {}
+            for (fam, cls), m in self.members.items():
+                home = self.homes.get((fam, cls), ())
+                for k, t in m.items() if fam == "rust" else ():
+                    if "(" in k or "." in k:
+                        self._variants.setdefault(k, set()).add((t, next(iter(home)) if len(home) == 1 else None))
+        return set(self._variants.get(key, ()))
+
+    def declared(self, name: str) -> int:
+        """TypeScript: how many types of the repo declare a member of this name."""
+        if self._declared is None:
+            self._declared = Counter(n for m in self.file_members.values() for n in m)
+            for _, text in self.shapes.values():
+                self._declared.update(set(re.findall(r"(?:^|[{;,\n])\s*(?:readonly\s+)?(\w+)\??\s*[:(<]", text or "")))
+        return self._declared[name]
 
     def descendants(self, family: str, cls: str) -> set:
         """Classes that extend or implement `cls`, directly or not."""
@@ -370,6 +393,8 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
             for c in ft.interfaces if fam == "rust" else ():
                 idx.traits.setdefault(c, set()).add(path)
         idx.quals[path] = ft.quals
+        for (trait, name), ret in ft.trait_gives.items():
+            idx.trait_gives.setdefault(name, {})[trait] = ret
         for c in ft.homes:
             idx.homes.setdefault((fam, c), set()).add(path)
         idx.interfaces |= {(fam, c) for c in ft.interfaces}
@@ -1155,6 +1180,9 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 if inherited:
                     return [(d, "sure" if len({_class_identity(x, idx) for x in inherited}) == 1 else "likely")
                             for d in inherited]
+        line = idx.lineage(fam, caller.container) if caller.container else []
+        if any(call.name in idx.members.get((fam, c), {}) for c in line):
+            return []  # self.app(scope), app a field that holds a function
         meths = [d for d in cands if d.container]
         return [(d, "likely") for d in meths] if 0 < len(meths) <= 2 else []
 
@@ -1260,6 +1288,11 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             (fam, call.hint) in idx.classes or (fam, call.hint) in idx.homes or (fam, call.hint) in idx.aliases
             or call.hint in caller.tparams or call.hint in caller.ctparams):
         return []  # a PathBuf, a Vec
+    if fam == "rust" and getattr(call, "_path", None):
+        # TimeoutLayer::new(…): a type whose own method would have been found above. Left are the methods a trait gives
+        # it, Opt::command() after #[derive(Parser)], and impls named by a longer path: impl SinkError for io::Error.
+        given = [d for d in cands if d.container in idx.traits or (d.container or "").split("::")[-1] == call.hint]
+        return [(d, "likely") for d in given] if len(given) < 3 and call.name not in COMMON else []
     if fam in ("csharp", "java") and call.hint and _is_library(call, caller, idx):
         ext = [d for d in cands if d.this_type and call.typed_receiver and call.hint != "dynamic"
                and _may_be(call.hint, type_name(d.this_type, None, d.lang) or "", d, idx)]  # at most an extension method
@@ -1268,6 +1301,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         return []
     if fam in ("rust", "java", "csharp"):
         cands = [d for d in cands if d.container]  # x.f() can only reach a method in these languages
+    if fam == "js" and idx.declared(call.name) > len({d.container for d in cands}):
+        return []  # an interface or type has a member of that name too: x.query() may well be that one
     cands = _nearest(cands, caller)
     if len(cands) == 1:
         return [(cands[0], "likely")]

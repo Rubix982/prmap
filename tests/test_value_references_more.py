@@ -432,3 +432,63 @@ public class Uses : Shape {
 @pytest.mark.parametrize("case", CS_TYPES_CASES)
 def test_csharp_types(cs_types, case):
     _check(cs_types, case, CS_TYPES_CASES[case][1])
+
+
+# ---------------------------------------------------------------- Rust enums, errors and derived traits
+
+RUST_ENUM_LIB = """pub struct Repo { pub n: i32 }
+impl Repo { pub fn save(&self, x: i32) -> i32 { x } }
+pub struct Entry;
+impl Entry { pub fn path(&self, x: i32) -> i32 { x } }
+pub struct Layer;
+impl Layer { pub fn build(x: i32) -> i32 { x } }
+pub enum Kind { Held(Repo), Named { repo: Repo }, Outside(walkdir::Entry) }
+pub enum Error { Io(i32) }
+impl Error { pub fn code(&self, x: i32) -> i32 { x } }
+pub trait Parser { fn command() -> Repo { let x = 1; todo!() } }
+pub fn attempt() -> Result<i32, Repo> { todo!() }
+"""
+RUST_ENUM_CASES = {
+    "tuple_variant": ("match k { Kind::Held(r) => { r.save(1); } _ => {} }", "Repo.save"),
+    "ref_in_a_variant": ("match k { Kind::Held(ref r) => { r.save(1); } _ => {} }", "Repo.save"),
+    "struct_variant": ("match k { Kind::Named { repo } => { repo.save(1); } _ => {} }", "Repo.save"),
+    "error_side": ("match attempt() { Ok(_) => {} Err(e) => { e.save(1); } }", "Repo.save"),
+    "made_by_a_variant": ("Error::Io(1).code(1);", "Error.code"),
+    "derived_call_gives": ("Opt::command().save(1);", ("Parser.command", "Repo.save")),
+    # not the repo's method
+    "library_type_in_a_variant": ("match k { Kind::Outside(e) => { e.path(1); } _ => {} }", None),
+    "library_type_by_path": ("OtherLayer::build(1);", None),
+}
+
+
+@pytest.fixture(scope="module")
+def rust_enums(tmp_path_factory):
+    head = "use crate::{attempt, Error, Kind, Parser, Repo};\nuse tower::OtherLayer;\n#[derive(Parser)]\nstruct Opt;\n"
+    files = {"Cargo.toml": '[package]\nname = "acme"\n', "src/lib.rs": RUST_ENUM_LIB,
+             "src/uses.rs": head + "".join(f"pub fn {k}(k: Kind) {{ {v[0]} }}\n" for k, v in RUST_ENUM_CASES.items())}
+    changed = {"src/lib.rs": RUST_ENUM_LIB.replace("{ x }", "{ x + 1 }").replace("let x = 1", "let x = 2")}
+    return _links(tmp_path_factory.mktemp("rsenum"), files, changed, "src/uses.rs")
+
+
+@pytest.mark.parametrize("case", RUST_ENUM_CASES)
+def test_rust_enums(rust_enums, case):
+    want = RUST_ENUM_CASES[case][1]
+    assert rust_enums.get(case, set()) == (set(want) if isinstance(want, tuple) else {want} if want else set())
+
+
+# ---------------------------------------------------------------- names that only look alike
+
+def test_typescript_member_other_types_declare_is_not_guessed(tmp_path):
+    lib = "export class Repo { query(x: number) { return x } }\n"
+    files = {"lib.ts": lib, "use.ts": "export function go(a: any) { a.query(1) }\n"}
+    changed = {"lib.ts": lib.replace("return x", "return x + 1")}
+    assert _links(tmp_path / "a", files, changed, "use.ts") == {"go": {"Repo.query?"}}
+    files["db.ts"] = "export interface Db { query(x: string): void }\nexport type Cache = { query(x: string): void }\n"
+    assert _links(tmp_path / "b", files, changed, "use.ts") == {}
+
+
+def test_python_field_that_holds_a_function_is_not_a_method_elsewhere(tmp_path):
+    lib = "class Site:\n    def app(self, x):\n        return x\n"
+    use = "from typing import Callable\n\nclass Wrap:\n    def __init__(self, app: Callable):\n        self.app = app\n\n    def go(self):\n        self.app(1)\n"
+    files = {"lib.py": lib, "use.py": use}
+    assert _links(tmp_path, files, {"lib.py": lib.replace("return x", "return x + 1")}, "use.py") == {}

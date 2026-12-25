@@ -1,6 +1,6 @@
 """Check every caller link in whole repositories against a type checker.
 
-    python scripts/measure_refs.py [--set dev|fresh|last|last2] [--only chi,flask] [--show missed|wrong] [-n 30]
+    python scripts/measure_refs.py [--set dev|fresh|last|last2|last3] [--only chi,flask] [--show missed|wrong] [-n 30]
 
 find_references.py asks about a few changed methods per PR. This one treats every method in a repository as
 changed, so it counts thousands of links, and splits them into calls and functions used as values (passed,
@@ -9,12 +9,12 @@ compiler (ts_uses.js). C#: Roslyn (scripts/cs_refs). Rust: rust-analyzer, which 
 scripts, so only point it at repositories you trust.
 
 "Found" is how many of the checker's links prmap has. "Agreed" is how many of prmap's own direct links the
-checker has too; for Python a link Pyright cannot resolve counts against it, so read a sample (--show wrong).
+checker has too; names the checker cannot resolve, such as a method of an untyped parameter, are left out.
 Links through an interface are left out of both: the checker names the interface method, not what runs.
 
 The rules were fixed while reading the "dev" repositories. The "fresh" ones were chosen beforehand and
-measured once before their misses were read and fixed too; the misses of the "last" and "last2"
-ones were never read.
+measured once before their misses were read and fixed too; the misses of the "last", "last2"
+and "last3" ones were never read.
 The checkers' answers are kept in ~/.cache/prmap/_measure per commit; delete that folder to ask again.
 Needs, for the languages measured: go; dotnet; rust-analyzer; and `npm i pyright typescript@5` in
 ~/.cache/prmap/_measure/tools.
@@ -191,6 +191,8 @@ def python_uses(root: Path) -> list[dict]:
         raise RuntimeError(f"{root.name}: Pyright answered {len(replies) - 1} of {len(asks)}")
     out = [{"file": p.relative_to(root).as_posix(), "kind": "file"} for p in trees]
     for i, (p, line, _, name, called) in enumerate(asks):
+        if not replies.get(i):
+            out.append({"file": p.relative_to(root).as_posix(), "line": line, "name": name, "kind": "unknown"})
         for r in replies.get(i) or []:
             f = unquote(r["uri"]).removeprefix(uri + "/")
             at = (f, r["range"]["start"]["line"] + 1)

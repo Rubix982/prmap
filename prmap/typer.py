@@ -176,6 +176,20 @@ class Typer:
             if s and s[0] in TASKS:
                 return s[1][-1] if s[1] else "void"  # await Task<Repo> -> Repo; await Task -> nothing
             return t
+        if k == "errof":  # Err(e) of a Result<T, E>
+            s = split(self.type_of(e[1], caller, depth + 1) or "")
+            return s[1][1] if s and len(s[1]) == 2 else None
+        if k == "variant":
+            of = e[2] or type_name(self.type_of(e[1], caller, depth + 1), caller.container, caller.lang)
+            t = self.idx.members.get(("rust", of), {}).get(e[3]) if of else None
+            home = self.idx.homes.get(("rust", of), ()) if t else ()
+            if len(home) == 1:
+                t = Located(t, next(iter(home)))  # Walkdir(walkdir::DirEntry) is not this repo's DirEntry
+            if t is None and not e[2]:  # `Raw(x)` after `use Inner::*`: the one enum with such a variant
+                by = self.idx.variants(e[3])
+                t, at = by.pop() if len(by) == 1 else (None, None)
+                t = Located(t, at) if t and at else t
+            return t
         if k == "tuple":
             parts = [f"{(self.type_of(x, caller, depth + 1) if x else None) or 'object'} {n}" for n, x in e[1]]
             return "(" + ", ".join(parts) + ")"
@@ -546,7 +560,7 @@ class Typer:
         if fam == "csharp" and found and all(d.kind == "property" for d, _ in found):
             t = self._delegate_text(self.member_of(found[0][0].container or "", call.name, caller), fam)  # Factory() with `static Func<Repo> Factory { get { … } }`
             return t or None
-        if fam in LEXICAL and call.kind == "other" and not call.typed_receiver and all(c == "likely" for _, c in found):
+        if fam in LEXICAL and call.kind == "other" and not call.typed_receiver and found and all(c == "likely" for _, c in found):
             return None  # found by its name alone: no ground to build on
         for d, _ in found:
             if d.returns:
@@ -563,6 +577,16 @@ class Typer:
             return types.pop()
         if found:
             return None
+        if fam == "rust" and getattr(call, "_path", None) and f"{call.name}(0)" in self.idx.members.get((fam, call.hint or ""), {}):
+            return call.hint  # Error::Io(err)
+        if fam == "rust" and call.kind == "other" and call.hint and call.name in self.idx.trait_gives:
+            # Opt::command() after #[derive(Parser)], or a method of T: Matcher: what the trait says it returns
+            by = self.idx.trait_gives[call.name]
+            own = {t for c in self.idx.lineage(fam, call.hint) if (t := by.get(c))} or \
+                (set(by.values()) if getattr(call, "_path", None) and len(by) == 1 and (fam, call.hint) in self.idx.homes else set())
+            t = own.pop() if len(own) == 1 else None
+            if t and not mentions(t, {"Self", "Item", "Error", "Output"}):
+                return t
         if (fam, call.name) in self.idx.classes and not self.foreign(("call", call), caller) and (call.kind in ("bare", "ctor")
                                                      or (fam == "python" and call.name[:1].isupper())):
             return call.name  # Repo() for a class with no constructor of its own; httpx.Client()
@@ -687,7 +711,7 @@ class Typer:
     def foreign(self, e, caller: Def, depth: int = 0) -> bool:
         """Go, Python: does this value come out of a library? `s = requests.Session()`, `srv := lib.New()`: a
         method of the repo that happens to have the right name is not what s.get() calls."""
-        if e is None or depth > 8 or caller.family not in ("go", "python"):
+        if e is None or depth > 8 or caller.family not in ("go", "python", "rust"):
             return False
         imp = self.idx.imports.get(caller.path, {})
         k = e[0]
@@ -695,6 +719,11 @@ class Typer:
             return e[1] in imp and imp[e[1]].files is EXTERNAL
         if k == "call":
             c = e[1]
+            if caller.family == "rust":  # http::Request::builder().body(…), with Request imported from http
+                path = getattr(c, "_path", None)
+                if path:  # Request, or an alias for it, has no builder() in the repo
+                    return not self.targets(c, caller)
+                return False if c.recv_expr is None or self.targets(c, caller) else self.foreign(c.recv_expr, caller, depth + 1)
             if c.kind == "bare" and c.name not in caller.locals:
                 return c.name in imp and imp[c.name].files is EXTERNAL
             if c.recv_type:
