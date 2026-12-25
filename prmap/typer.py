@@ -7,8 +7,9 @@ import re
 
 from .imports import EXTERNAL
 from .model import Call, Def
-from .resolve import LEXICAL, SINGLETONS, Index, _drop_receiver, _library_type, resolve
-from .syntax import aligned
+from .java import jdk, jdk_line, jdk_methods
+from .resolve import JAVA_BOXES, JAVA_WIDENS, LEXICAL, OVERLOADS, SINGLETONS, Index, _drop_receiver, _java_overload, _library_type, resolve
+from .syntax import aligned, fit
 from .tstypes import SAME_MEMBERS, shape
 from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
                        mentions, split, substitute, top_args, type_name, unify, unify_class)
@@ -85,6 +86,7 @@ class Typer:
         self.gmemo: dict[tuple, str | None] = {}
         self.rmemo: dict[int, str | None] = {}
         self.finding: set[int] = set()  # calls being resolved right now
+        self.wanting: set[int] = set()  # Java: calls whose place is being asked what it wants
         self.active: set[int] = set()  # calls being typed right now: `x = x.strip()` refers to itself
 
     def targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
@@ -97,6 +99,39 @@ class Typer:
             return self._targets(call, caller)
         finally:
             self.finding.discard(key)
+
+    def _java_class(self, name: str) -> bool:
+        return ("java", name) in self.idx.classes or ("java", name) in self.idx.interfaces or name in jdk()
+
+    def jdk_targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
+        """Java: the JDK method a call goes to: path.toString(), Integer.valueOf(1), list.stream(), or one a repo
+        class inherits from the JDK."""
+        if caller.lang != "java" or call.kind not in ("other", "self"):
+            return []
+        if call.kind == "self":
+            cls = (getattr(call, "_scope", None) or caller.within or [None])[-1]
+        elif call.recv_type:
+            cls = type_name(call.recv_type, caller.container, "java")
+            if (call.recv_type or "").endswith("[]"):
+                return []
+        else:
+            cls = call.hint if call.hint and call.receiver == call.hint and call.hint not in caller.locals else None
+        for c in self.idx.lineage("java", cls) if cls else []:
+            if ("java", c) in self.idx.classes or c not in jdk():
+                continue
+            found = [(d, "sure") for d in jdk_methods(c, call.name)]
+            fits = [x for x in found if len(x[0].params) == call.args or x[0].params and x[0].params[-1].kind == "var"] or found
+            if len(fits) > 1:
+                fits = [x for x in _java_overload(fits, call, caller, self.idx, True)]
+            if fits:
+                return fits
+        for n in self.idx.java_imports.get(caller.path, ()) if call.kind == "self" else ():  # import static …Collectors.toList
+            of, _, name = n.rpartition(".")
+            if name in (call.name, "*") and (c := of.rpartition(".")[2]) in jdk():
+                found = [(d, "sure") for d in jdk_methods(c, call.name) if "static" in d.modifiers]
+                if found:
+                    return _java_overload(found, call, caller, self.idx, True) if len(found) > 1 else found
+        return []
 
     def _targets(self, call: Call, caller: Def) -> list[tuple[Def, str]]:
         key = id(call)
@@ -135,7 +170,10 @@ class Typer:
             g = self.global_type(e[1], caller)
             if g is None and caller.lang == "rust" and e[1][:1].isupper() and ("rust", e[1]) in self.idx.classes:
                 return e[1]  # Hidden.update(…) on a struct without fields
-            if g is None and caller.container and caller.lang in ("csharp", "java"):
+            if g is None and caller.lang == "java":  # a field of the class, or of one around it
+                for c in reversed(caller.within):
+                    g = g or self.member_of(c, e[1], caller)
+            elif g is None and caller.container and caller.lang == "csharp":
                 g = self.member_of(caller.container, e[1], caller)  # a bare name is the class's own member there
             return g
         if k == "fparam" and caller.family == "js":  # (): MiddlewareHandler => async (c, next) => …
@@ -146,6 +184,18 @@ class Typer:
         if k == "fret" and caller.family == "js":
             t = self.type_of(e[1], caller, depth + 1)
             return self._same_class([r for _, r in self.js_functions(t, caller.path)]) if t else None
+        if k == "arith" and caller.lang == "java":
+            x, y = (self.type_of(z, caller, depth + 1) if z else None for z in e[2:])
+            if e[1] == "+" and "String" in (x, y):
+                return "String"
+            x, y = JAVA_BOXES.get(x, x), JAVA_BOXES.get(y, y)
+            if x == y == "boolean":
+                return x
+            ranks = [JAVA_WIDENS.get(z, 2 if z == "char" else None) for z in (x, y)]
+            if None in ranks:
+                return None
+            top = max(2, *ranks) if e[1] not in ("<<", ">>", ">>>") else max(2, ranks[0])
+            return next(n for n, r in JAVA_WIDENS.items() if r == top)
         if k == "arrayof":
             t = self.type_of(e[1], caller, depth + 1)
             return t + "[]" if t else None
@@ -203,7 +253,8 @@ class Typer:
         if k == "dparam":  # x.Handler = args => …
             ps = delegate_params(self.idx.alias_text(caller.family, self.type_of(e[1], caller, depth + 1)) or
                                  self.type_of(e[1], caller, depth + 1))
-            return ps[e[2]] if ps and e[2] < len(ps) and ps[e[2]] not in ("any", "object", "_") else None
+            t = ps[e[2]] if ps and e[2] < len(ps) and ps[e[2]] not in ("any", "object", "_") else None
+            return re.sub(r"^\?\s+(extends|super)\s+", "", t) if t and caller.lang == "java" else t
         if k in ("aparam", "argof"):  # Add(new(1)): the type of the parameter it goes to
             found = self.targets(e[1], caller)
             ts = {p[i].type_text for d, _ in found for i in [e[2] - (1 if _drop_receiver(e[1], d) else 0)]
@@ -218,9 +269,14 @@ class Typer:
             return ts.pop() if len(ts) == 1 else None
         if k in ("iter", "index"):
             bt = self.type_of(e[1], caller, depth + 1)
+            if bt and k == "iter" and caller.lang == "java" and not bt.endswith("[]"):
+                args = args_of(self.idx.seen_as("java", clean(bt) or "", "Iterable") or "", "java")
+                return re.sub(r"^\?\s+(extends|super)\s+", "", args[0]) if args and args[0] != "?" else None
             return element(bt, k, caller.lang) if bt else None
         if k == "member":
             base, name = e[1], e[2]
+            if self._java_owner(base, caller) and caller.lang == "java" and not self.type_of(base, caller, depth + 1):
+                base = ("name", base[2])  # Outer.Mode.FAST
             if base[0] == "name":
                 x = base[1]
                 g = self.global_type(x, caller)
@@ -234,6 +290,10 @@ class Typer:
                 lib = LIBRARY.get(caller.family, {}).get((x, name))
                 if lib:
                     return lib  # Task.CompletedTask
+                if caller.lang == "java":
+                    for c in jdk_line(x):
+                        if name in jdk()[c]["fields"]:
+                            return jdk()[c]["fields"][name]  # Long.MAX_VALUE
                 if x[:1].isupper() and name in SINGLETONS and caller.lang in ("csharp", "java", "rust"):
                     return x  # CancellationToken.None, TimeSpan.Zero, BigDecimal.ZERO
                 own = self.type_of(base, caller, depth + 1)  # Component.Options: a member of this class's member
@@ -270,6 +330,8 @@ class Typer:
                 if nm == name and ty and ty != "object":
                     return ty
             return None
+        if caller.lang == "java" and o.endswith("[]"):
+            return "int" if name == "length" else None
         if caller.lang == "csharp" and o.endswith("?") and name == "Value":
             return o[:-1]
         fam = caller.family
@@ -285,8 +347,8 @@ class Typer:
             t = self.idx.members.get((fam, c), {}).get(name)
             if t:
                 tps = self.idx.class_tparams.get((fam, c))
-                if tps and c == cls:
-                    args = args_of(owner, caller.lang)
+                if tps and (c == cls or fam == "java"):
+                    args = args_of(owner if c == cls else self.idx.seen_as(fam, clean(owner) or "", c) or "", caller.lang)
                     if len(args) == len(tps):
                         t = substitute(t, dict(zip(tps, args)))
                 return re.sub(r"\bSelf\b", c, t)
@@ -298,14 +360,14 @@ class Typer:
         """The type of parameter j of the lambda passed as argument i: read off the parameter that argument
         goes into (Func<ResilienceContext, TState, …> with TState filled in from the other arguments), or,
         for a library collection method like map or ForEach, one item of the collection."""
-        found = self.targets(call, caller)
+        found = self.targets(call, caller) or self.jdk_targets(call, caller)
         if caller.family == "js":
             t = self._agree([ps for s in self.js_slots(call, i, caller) for ps, _ in self.js_functions(s, caller.path)], j)
             if t:
                 return t
         outs = set()
         for d, _ in found:
-            slot = next((p for a, p in aligned(d.params, call, _drop_receiver(call, d), d.family == "csharp")
+            slot = next((p for a, p in aligned(d.params, call, _drop_receiver(call, d), d.family in OVERLOADS)
                          if a is not None and a is call.arg_info[i]), None) if i < len(call.arg_info) else None
             if slot is None or not slot.type_text:
                 continue
@@ -537,18 +599,20 @@ class Typer:
         return None if r is None else ("" if r in ("void", "()", "None") else r)
 
     def _delegate_field(self, call: Call, caller: Def) -> str | None:
-        if call.kind != "other" or not call.recv_type:
-            return None
+        if call.kind != "other" or not call.recv_type or caller.lang == "java":
+            return None  # Java has no way to call a field
         return self._delegate_text(self.member_of(call.recv_type, call.name, caller), caller.family, caller.path)
 
     def _returns(self, call: Call, caller: Def) -> str | None:
         fam = caller.family
-        if call.plain and caller.kind != "module" and call.name in caller.locals and (
+        if call.plain and caller.kind != "module" and call.name in caller.locals and fam != "java" and (
                 caller.family not in LEXICAL or (getattr(call, "_bound", None) or (0, False))[1]):
             # factory() or state(context) where the name is a parameter, a local or a lambda's parameter
             r = self._delegate_text(self.type_of(call.callee, caller) if call.callee is not None else None, fam, caller.path)
             return r or None
         found = self.targets(call, caller)
+        if call.kind == "ctor" and getattr(call, "_diamond", False):
+            return self._diamond(call, found)
         if fam == "js" and (not found or all(c == "likely" or d.accessor for d, c in found)):
             t = self._same_class([r for _, r in self.js_called(call, caller)])  # app.get(…).post(…)
             if t:
@@ -560,8 +624,10 @@ class Typer:
         if fam == "csharp" and found and all(d.kind == "property" for d, _ in found):
             t = self._delegate_text(self.member_of(found[0][0].container or "", call.name, caller), fam)  # Factory() with `static Func<Repo> Factory { get { … } }`
             return t or None
-        if fam in LEXICAL and call.kind == "other" and not call.typed_receiver and found and all(c == "likely" for _, c in found):
+        if (fam in LEXICAL or fam == "java") and call.kind == "other" and not call.typed_receiver and found and all(c == "likely" for _, c in found):
             return None  # found by its name alone: no ground to build on
+        if fam == "java" and found and all(c == "likely" for _, c in found) and self.jdk_targets(call, caller):
+            found = []  # it.next(): what Iterator<Repo> says, not one of the repo's iterators
         for d, _ in found:
             if d.returns:
                 t = self.instantiate(d, call)
@@ -587,6 +653,29 @@ class Typer:
             t = own.pop() if len(own) == 1 else None
             if t and not mentions(t, {"Self", "Item", "Error", "Output"}):
                 return t
+        if fam == "java":
+            ts = {self.instantiate(d, call) for d, _ in self.jdk_targets(call, caller)}
+            t = ts.pop() if len(ts) == 1 else None
+            if t:
+                return re.sub(r"^\?\s+(extends|super)\s+", "", t) if t != "?" else None
+        if fam == "java" and call.name in ("valueOf", "values") and self._java_class(call.receiver or "") and call.args == (call.name == "valueOf") \
+                and ("java", call.receiver) in self.idx.classes:  # an enum's own: Status.valueOf("NEW")
+            return call.receiver + ("[]" if call.name == "values" else "")
+        if fam == "java" and call.name in ("save", "saveAndFlush", "merge") and call.args == 1 and call.arg_info[0] \
+                and call.arg_info[0][0] == "type":  # what a Spring repository or JPA's EntityManager keeps, it gives back
+            return call.arg_info[0][1]
+        if fam == "java" and call.kind == "other" and call.args == 0 and call.recv_type:  # pair.left(), written by the record itself
+            rec = self.idx.records.get(type_name(call.recv_type, caller.container, "java") or "")
+            if rec and any(n == call.name for n, _ in rec):
+                return self.member_of(call.recv_type, call.name, caller)
+        if fam == "java" and call.arg_info and call.arg_info[0]:  # Mockito, Guava
+            a = call.arg_info[0]
+            if call.name in ("mock", "spy", "any", "isA", "eq", "same", "notNull") and a[0] == "classref":
+                return a[1]
+            if a[0] == "type" and call.name in ("verify", "spy", "checkNotNull", "same", "eq") or a[0] == "type" and call.name == "when" \
+                    and call.kind == "other" and call.recv_expr is not None and call.recv_expr[0] == "call" \
+                    and call.recv_expr[1].name.startswith(("do", "given", "will")):
+                return a[1]
         if (fam, call.name) in self.idx.classes and not self.foreign(("call", call), caller) and (call.kind in ("bare", "ctor")
                                                      or (fam == "python" and call.name[:1].isupper())):
             return call.name  # Repo() for a class with no constructor of its own; httpx.Client()
@@ -616,6 +705,21 @@ class Typer:
             return call.arg_info[0][1]
         return None
 
+    def _diamond(self, call: Call, found: list) -> str:
+        """Java: what new Box<>(repo) makes, a Box<Repo>, going by what its constructor or record takes."""
+        name = getattr(call, "_cls", call.name)
+        tps = self.idx.class_tparams.get(("java", name)) or [p.split(" ")[0] for p in jdk().get(name, {}).get("tparams", ())]
+        wants = [p.type_text for p in found[0][0].params or []] if len(found) == 1 else \
+            [t for _, t in self.idx.records.get(name, ())] if not found else []
+        m: dict[str, str] = {}
+        for info, t in zip(call.arg_info, wants):
+            if info is not None and t:
+                self._java_unify(t, info, set(tps), m)
+        if len(tps) == 1 and not m and name in jdk() and len(call.arg_info) == 1 and call.arg_info[0] and call.arg_info[0][0] == "type":
+            of = args_of(self.idx.seen_as("java", clean(call.arg_info[0][1]) or "", "Iterable") or "", "java")  # new ArrayList<>(repos)
+            m = dict(zip(tps, of))
+        return f"{name}<{', '.join(m.get(n, '?') for n in tps)}>" if m else name
+
     def _own_names(self, t: str, d: Def) -> str:
         """Rust's `use clap::Result as ClapResult`: a renamed type under the name it was declared with."""
         imp = self.idx.imports.get(d.path, {})
@@ -632,8 +736,15 @@ class Typer:
         m: dict[str, str] = {}
         if not names:
             return m
-        if d.ctparams and call.recv_type:
-            args = args_of(call.recv_type, d.lang)
+        around = getattr(call, "_scope", None) or caller.within if d.family == "java" and (caller := getattr(call, "_in", None)) else []
+        if d.ctparams and around and (call.kind == "self" or getattr(call, "_super", False)):  # get() in Shop extends Base<Repo>
+            seen = next((t for c in reversed(around) for t in [self.idx.seen_as("java", c, d.container)] if t), None)
+            args = args_of(seen or "", "java")
+            if len(args) == len(d.ctparams):
+                m.update(zip(d.ctparams, args))
+        elif d.ctparams and call.recv_type:
+            seen = self.idx.seen_as("java", clean(call.recv_type) or "", d.container) if d.family == "java" else call.recv_type
+            args = args_of(seen or "", d.lang)
             if len(args) == len(d.ctparams):
                 m.update(zip(d.ctparams, args))
         own = [n for n in d.tparams if n not in d.ctparams]
@@ -641,14 +752,102 @@ class Typer:
             m.update(zip(own, call.type_args))
         if d.this_type and call.recv_type:
             unify(d.this_type, call.recv_type, names, m)
-        for info, p in aligned(d.params, call, _drop_receiver(call, d), d.family == "csharp"):
+        for info, p in aligned(d.params, call, _drop_receiver(call, d), d.family in OVERLOADS):
             if info is None or not p.type_text:
                 continue
-            if info[0] == "type":
+            if d.family == "java":
+                self._java_unify(p.type_text, info, names, m)
+            elif info[0] == "type":
                 unify(p.type_text, info[1], names, m)
             elif info[0] == "classref":
                 unify_class(p.type_text, info[1], names, m)
+        if d.family == "java" and d.returns and any(n not in m and n not in d.ctparams and mentions(d.returns, {n}) for n in d.tparams):
+            want = self._java_wanted(call)
+            if want and want[:1].isupper() and clean(want) != "Object":
+                more: dict[str, str] = {}
+                got = re.sub(r"\?\s+(extends|super)\s+", "", want)
+                head = type_name(got, None, "java")
+                unify(self.idx.seen_as("java", d.returns, head) or d.returns if head else d.returns, got, names, more)
+                for n, t in more.items():
+                    if t != "?":
+                        m.setdefault(n, t)
         return {k: v for k, v in m.items() if v not in names}
+
+    def _java_wanted(self, call: Call) -> str | None:
+        """Java: the type the place around a call asks of it: Comparator<? super Repo> for comparing(…) in
+        repos.sort(comparing(…)), or the one written for the variable or result it becomes."""
+        caller, into = getattr(call, "_in", None), getattr(call, "_into", None)
+        if caller is None or id(call) in self.wanting:
+            return None
+        self.wanting.add(id(call))
+        try:
+            if into is None:
+                return self.type_of(call._goal, caller) if call._goal is not None else None
+            outer, k = into
+            recv = outer.recv_type or (self.type_of(outer.recv_expr, caller) if outer.recv_expr is not None else None)
+            name = type_name(recv, caller.container, "java") if recv else outer.hint if outer.kind == "other" else outer.name if outer.kind == "ctor" else None
+            wants = set()
+            for cls in [name] if name else reversed(caller.within) if outer.kind == "self" else ():
+                line = self.idx.lineage("java", cls)
+                ds = [d for d in self.idx.by_name.get(("java", outer.name), []) if d.container in line] if outer.kind != "ctor" else \
+                    self.idx.ctors.get(("java", cls), [])
+                for c in line if not ds else ():
+                    if c in jdk() and ("java", c) not in self.idx.classes:
+                        ds = list(jdk_methods(c, outer.name))
+                        break
+                for d in ds:
+                    slots = aligned(d.params, outer, False, True)
+                    if len(slots) != outer.args or fit(d.params, outer)[0] is False or k >= len(slots):
+                        continue
+                    names, m = {*d.tparams, *d.ctparams}, {}
+                    if d.ctparams and recv:
+                        args = args_of(self.idx.seen_as("java", clean(recv) or "", d.container) or "", "java")
+                        m.update(zip(d.ctparams, args) if len(args) == len(d.ctparams) else ())
+                    for j, (info, p) in enumerate(slots):
+                        if j != k and info is not None and info[0] in ("type", "classref") and p.type_text:
+                            self._java_unify(p.type_text, info, names, m)
+                    wants.add(substitute(slots[k][1].type_text or "", {n: "?" for n in names} | m))
+                if ds:
+                    break
+            return wants.pop() if len(wants) == 1 else None
+        finally:
+            self.wanting.discard(id(call))
+
+    def _java_unify(self, want: str, info: tuple, names: set, m: dict):
+        """What one argument says about a Java method's type parameters, `? super T` read as T: a List<Repo> for a
+        Collection<T>, Repo.class for a Class<T>, x -> x.name() or Repo::name for a Function<T, R>."""
+        want = re.sub(r"\?\s+(extends|super)\s+", "", want)
+        if info[0] == "type":
+            got = re.sub(r"\?\s+(extends|super)\s+", "", info[1])
+            head = type_name(want, None, "java")
+            if head and head not in names:
+                got = self.idx.seen_as("java", got, head) or got
+            box = next((b for b, p in JAVA_BOXES.items() if p == got), got)
+            unify(want, box if clean(want) in names else got, names, m)
+        elif info[0] == "classref":
+            unify_class(want, next((b for b, p in JAVA_BOXES.items() if p == info[1]), info[1]), names, m)
+        elif info[0] == "lit" and want in names and info[1] in ("text", "bool", "number"):
+            m.setdefault(want, {"text": "String", "bool": "Boolean"}.get(info[1]) or ("Double" if info[2:] == ("float",) else "Integer"))
+        elif info[0] in ("lambda", "mref"):
+            wants = delegate_return(self.idx.alias_text("java", want) or want)
+            gives = info[3].get("ret") if info[0] == "lambda" and len(info) > 3 else \
+                self._mref_gives(info[1], info[2]) if info[0] == "mref" else None
+            if wants and gives and gives != "void":
+                gives = next((b for b, p in JAVA_BOXES.items() if p == gives), gives)
+                unify(wants, gives, names, m)
+
+    def _mref_gives(self, of: str | None, name: str) -> str | None:
+        cls = type_name(of, None, "java") if of else None
+        if name == "new" or not cls:
+            return of
+        for c in self.idx.lineage("java", cls):
+            ds = [d for d in self.idx.by_name.get(("java", name), []) if d.container == c] or \
+                (list(jdk_methods(c, name)) if c in jdk() and ("java", c) not in self.idx.classes else [])
+            if ds:
+                ts = {d.ret_text for d in ds}
+                t = ts.pop() if len(ts) == 1 else None
+                return None if t is None or mentions(t, {*ds[0].tparams, *ds[0].ctparams}) else t
+        return None
 
     def instantiate(self, d: Def, call: Call) -> str | None:
         """d's return type with its type parameters filled in from this call, or None if some stay open."""
@@ -656,7 +855,13 @@ class Typer:
         names = set(d.tparams) | set(d.ctparams)
         if not names or not mentions(rt, names):
             return rt
-        out = substitute(rt, self.bindings(d, call))
+        known = self.bindings(d, call)
+        out = substitute(rt, known)
+        if d.family == "java" and rt in names and (out == rt or out.startswith("?")) and d.tparams.get(rt):
+            # MapperBuilder<?, ?>, or MapperBuilder alone: what gives back its B is at least a MapperBuilder.
+            if out.startswith("? extends "):
+                return out[10:]
+            return substitute(d.tparams[rt], {**dict.fromkeys(names, "?"), **known})
         if not mentions(out, names):
             return out
         # Hono<E, S, MergePath<BasePath, SubPath>>: the arguments stay open, but the class is known.
@@ -735,6 +940,10 @@ class Typer:
             return self.foreign(e[1], caller, depth + 1)
         return False
 
+    def _java_owner(self, e, caller: Def) -> str | None:
+        """Java: the class in Outer.Inner.make() or java.util.List.of()."""
+        return e[2] if e is not None and e[0] == "member" and e[2][:1].isupper() and self._java_class(e[2]) else None
+
     def _namespaced(self, e, caller: Def) -> bool:
         """C#: is this expression only names no variable, member or class has: NLog.Common?"""
         while e is not None and e[0] == "member":
@@ -760,11 +969,18 @@ class Typer:
                     call.hint_path = t.path
             elif not t and caller.family == "csharp" and call.recv_expr[0] == "member" and self._namespaced(call.recv_expr[1], caller):
                 call.hint = call.receiver = call.recv_expr[2]  # Common.InternalLogger.Warn(…): a class after its namespace
+            elif not t and caller.lang == "java" and self._java_owner(call.recv_expr, caller):
+                call.hint = call.receiver = call.recv_expr[2]
+                call.recv_expr = ("name", call.hint)
             elif not t and self.foreign(call.recv_expr, caller):
                 call._foreign = True
         for i, a in enumerate(call.arg_info):
             if a is not None and a[0] == "expr":
                 e = a[1]
+                if e[0] == "mref":  # Repo::getName, this::save
+                    of = e[1][1] if e[1] and e[1][0] == "name" and self._java_class(e[1][1]) else self.type_of(e[1], caller)
+                    call.arg_info[i] = ("mref", of, e[2])
+                    continue
                 if e[0] == "name" and (caller.family, e[1]) in self.idx.classes and not self.global_type(e[1], caller):
                     call.arg_info[i] = ("classref", e[1])  # get(Repo) in Python passes the class itself
                     continue

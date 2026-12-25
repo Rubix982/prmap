@@ -54,7 +54,9 @@ SETS = {
             "ripgrep": ("BurntSushi/ripgrep", 3630), "axum": ("tokio-rs/axum", 3981), "clap": ("clap-rs/clap", 6569),
             "flask": ("pallets/flask", 5928), "httpx": ("encode/httpx", 3673), "starlette": ("encode/starlette", 3736),
             # Added on 2026-12-25 to read what C# calls are missed in larger, older code.
-            "hangfire": ("HangfireIO/Hangfire", "01f457f5"), "nlog": ("NLog/NLog", "4314494f7")},
+            "hangfire": ("HangfireIO/Hangfire", "01f457f5"), "nlog": ("NLog/NLog", "4314494f7"),
+            "gson": ("google/gson", 3185), "lang": ("apache/commons-lang", 1927), "io": ("apache/commons-io", 952),
+            "jackson": ("FasterXML/jackson-databind", 6555), "petclinic": ("spring-projects/spring-petclinic", "3be767b4")},
     # Chosen on 2026-12-25 before any was run: two Go services, a Python library, a framework and a task queue.
     "fresh": {"memos": ("usememos/memos", "0146baf"), "caddy": ("caddyserver/caddy", "5d7ae8c"),
               "requests": ("psf/requests", "76dfda3"), "drf": ("encode/django-rest-framework", "48c6f99"),
@@ -337,7 +339,110 @@ def rust_uses(root: Path) -> list[dict]:
     return out
 
 
-TOOLS = {".go": go_uses, ".py": python_uses, ".ts": ts_uses, ".tsx": ts_uses, ".cs": cs_uses, ".rs": rust_uses}
+def maven(root: Path) -> Path:
+    """The jars the repository's pom.xml files name, and what those need, fetched from Maven Central. Nothing of the
+    repository is built. A version that was never released (a snapshot) becomes the newest release of its line."""
+    import urllib.error
+    import urllib.request
+    import xml.etree.ElementTree as ET
+    base, store, poms = "https://repo1.maven.org/maven2/", WORK / "tools" / "maven", {}
+
+    def fetch(rel: str) -> bytes | None:
+        at = store / rel
+        if not at.exists():
+            at.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                at.write_bytes(urllib.request.urlopen(base + rel, timeout=60).read())
+            except urllib.error.HTTPError:
+                at.write_bytes(b"")
+        return at.read_bytes() or None
+
+    def released(g: str, a: str, v: str) -> str:
+        if not v.endswith("-SNAPSHOT") and v:
+            return v
+        data = fetch(f"{g.replace('.', '/')}/{a}/maven-metadata.xml")
+        every = re.findall(r"<version>([^<]+)</version>", data.decode()) if data else []
+        final = [x for x in every if re.fullmatch(r"[\d.]+(\.Final|\.RELEASE)?", x)] or every
+        near = [x for x in final if v and x.split(".")[:1] == v.split(".")[:1]] or final
+        return max(near, key=lambda x: [int(n) for n in re.findall(r"\d+", x)], default=v)
+
+    def read(data: bytes, folder: Path | None = None) -> dict:
+        """Properties, managed versions and dependencies of a pom, its parents' first."""
+        x = ET.fromstring(re.sub(rb'\sxmlns="[^"]*"', b"", data, count=1))
+        text = lambda n, k: (n.findtext(k) or "").strip()  # noqa: E731
+        up, out = x.find("parent"), {"props": {}, "managed": {}, "deps": []}
+        if up is not None:
+            near = (folder / (text(up, "relativePath") or "../pom.xml")) if folder else None
+            near = near / "pom.xml" if near and near.is_dir() else near
+            if near and near.exists() and f"<artifactId>{text(up, 'artifactId')}</artifactId>" in near.read_text():
+                got = read(near.read_bytes(), near.parent)
+            else:
+                got = pom(text(up, "groupId"), text(up, "artifactId"), text(up, "version"))
+            out = {"props": dict(got["props"]), "managed": dict(got["managed"]), "deps": list(got["deps"])}
+        for p in x.findall("properties/*"):
+            out["props"][p.tag] = (p.text or "").strip()
+        for k in ("groupId", "version"):
+            out["props"][f"project.{k}"] = text(x, k) or (text(up, k) if up is not None else "")
+
+        def full(s: str) -> str:
+            for _ in range(5):
+                s = re.sub(r"\$\{([^}]+)\}", lambda m: out["props"].get(m[1], m[0]), s)
+            return s
+        for where, into in (("dependencyManagement/dependencies/dependency", "managed"), ("dependencies/dependency", "deps")):
+            for d in x.findall(where):
+                g, a, v, scope = (full(text(d, k)) for k in ("groupId", "artifactId", "version", "scope"))
+                if into == "managed" and scope == "import":
+                    for k, w in pom(g, a, v)["managed"].items():
+                        out["managed"].setdefault(k, w)
+                elif into == "managed":
+                    out["managed"][(g, a)] = v
+                else:
+                    out["deps"].append((g, a, v, scope, text(d, "optional") == "true", text(d, "classifier")))
+        return out
+
+    def pom(g: str, a: str, v: str) -> dict:
+        v = released(g, a, v)
+        if (g, a, v) not in poms:
+            data = fetch(f"{g.replace('.', '/')}/{a}/{v}/{a}-{v}.pom")
+            poms[(g, a, v)] = read(data) if data else {"props": {}, "managed": {}, "deps": []}
+        return poms[(g, a, v)]
+
+    own, todo, jars, managed = set(), [], {}, {}
+    for p in sorted(root.rglob("pom.xml"), key=lambda p: len(p.parts)):
+        if "src" in p.relative_to(root).parts:
+            continue
+        x = read(p.read_bytes(), p.parent)
+        own.add(re.sub(r"(?s)<parent>.*?</parent>", "", p.read_text()).split("<artifactId>")[1].split("<")[0])
+        for k, v in x["managed"].items():
+            managed.setdefault(k, v)
+        todo += [(g, a, v or x["managed"].get((g, a), "")) for g, a, v, *_ in x["deps"]]
+    while todo:
+        g, a, v = todo.pop(0)
+        if (g, a) in jars or a in own or "$" in g + a:
+            continue
+        v = released(g, a, "" if "$" in v else v)
+        rel = f"{g.replace('.', '/')}/{a}/{v}/{a}-{v}"
+        jars[(g, a)] = store / f"{rel}.jar" if fetch(f"{rel}.jar") else None
+        x = pom(g, a, v)
+        todo += [(h, b, managed.get((h, b)) or w or x["managed"].get((h, b), "")) for h, b, w, scope, opt, _ in x["deps"]
+                 if scope in ("", "compile", "runtime") and not opt]
+    print(f"  {root.name}: {sum(1 for j in jars.values() if j)} of {len(jars)} jars", file=sys.stderr)
+    libs = store / f"{root.name}.txt"
+    libs.write_text("\n".join(str(j) for j in jars.values() if j))
+    return libs
+
+
+def java_uses(root: Path) -> list[dict]:
+    r = subprocess.run(["java", "-Xmx4g", "--add-exports", "jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+                        str(ROOT / "scripts" / "java_refs" / "JavaRefs.java"), str(root), str(maven(root))],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-2000:])
+    print(f"  {root.name}: {r.stderr.strip()}", file=sys.stderr)
+    return [json.loads(line) for line in r.stdout.splitlines()]
+
+
+TOOLS = {".java": java_uses, ".go": go_uses, ".py": python_uses, ".ts": ts_uses, ".tsx": ts_uses, ".cs": cs_uses, ".rs": rust_uses}
 
 
 def measure(name: str, slug: str, at) -> dict:

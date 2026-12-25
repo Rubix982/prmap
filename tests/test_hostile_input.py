@@ -37,7 +37,7 @@ def test_reads_stay_in_step_even_if_a_strange_name_got_through(tmp_path, monkeyp
 
 
 def test_an_oversized_file_says_it_was_not_read(tmp_path):
-    big = "def backdoor():\n    return 1\n" + "x = 1\n" * 80_000  # over 400 KB
+    big = "def backdoor():\n    return 1\n" + "x = 1\n" * 180_000  # over 1 MB
     base = {"evil.py": "def ok():\n    return 0\n"}
     head = {"evil.py": big}
     m = run(make_repo(tmp_path / "r", base, head))

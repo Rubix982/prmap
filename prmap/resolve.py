@@ -8,12 +8,14 @@ import posixpath
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from .imports import EXTERNAL, MODULE, Imported, RepoLayout, rust_files
+from .java import jdk, jdk_functional, jdk_line, jdk_methods, plain
 from .langs import FAMILY, lang_for
 from .model import Call, Def, Param
 from .syntax import aligned, arg_compat, fit
-from .typetext import COLLECTIONS, Ctx, args_of, delegate_params, delegate_return, mentions, split, substitute, type_name, unify
+from .typetext import COLLECTIONS, Ctx, args_of, clean, delegate_params, delegate_return, mentions, split, substitute, type_name, unify
 
 
 # Method names too common to resolve when the receiver's type is unknown (x.get(), list.append()).
@@ -46,6 +48,7 @@ TEST_FILE = re.compile(
 )
 
 
+@lru_cache(maxsize=None)
 def is_test_path(path: str) -> bool:
     return bool(TEST_DIR.search(path) or TEST_FILE.search(path))
 
@@ -68,9 +71,15 @@ class Index:
     conv_into: dict = field(default_factory=dict)  # (family, class) -> types an implicit operator turns into it
     homes: dict = field(default_factory=dict)  # (family, type name) -> the files that declare it (JavaScript, Rust)
     file_bases: dict = field(default_factory=dict)  # (file, class) -> its direct bases as named there (the same two)
+    java_imports: dict = field(default_factory=dict)  # Java file -> what it imports: a.b.Repo, a.b.Repo.open, a.b.*
     trait_gives: dict = field(default_factory=dict)  # Rust: method name -> trait that declares it -> what it returns
+    java_packages: set = field(default_factory=set)  # the packages of the repo's Java files
+    records: dict = field(default_factory=dict)  # Java: record -> [(component, its type)]
+    base_texts: dict = field(default_factory=dict)  # Java: (family, class) -> its bases as written: Base<Repo>
     quals: dict = field(default_factory=dict)  # file -> the classes written in it: Outer.Inner
     _declared: Counter | None = None
+    _outside: set | None = None
+    _named: dict | None = None
     _variants: dict | None = None
     traits: dict = field(default_factory=dict)  # Rust trait -> the files that declare one
     mods: dict = field(default_factory=dict)  # Rust file -> the modules written inside it
@@ -124,6 +133,29 @@ class Index:
             self._anc[key] = out
         return self._anc[key]
 
+    def java_outside(self, name: str) -> bool:
+        """Java: a library's class, which can be nothing the repo declares: imported somewhere from a package the
+        repo has no file in. A class written by a generator sits in the repo's own packages."""
+        if self._outside is None:
+            self._outside = {n.rpartition(".")[2] for ns in self.java_imports.values() for n in ns
+                             if n[-1] != "*" and n.rpartition(".")[0] not in self.java_packages}
+        return name.endswith("ǂ0") or name in self._outside and ("java", name) not in self.classes and ("java", name) not in self.interfaces
+
+    def java_named(self, name: str) -> list[str]:
+        """The repo's classes of that name, as they are told apart (java.py)."""
+        if self._named is None:
+            self._named = {}
+            for f, c in self.classes | self.interfaces if self.java_packages else ():
+                if f == "java":
+                    self._named.setdefault(plain(c), []).append(c)
+        return self._named.get(name, [])
+
+    def java_text(self, name: str) -> tuple[list, list]:
+        """(type parameters, bases as written) of a class of the repo or the JDK."""
+        if ("java", name) in self.classes or name not in jdk():
+            return self.class_tparams.get(("java", name), []), self.base_texts.get(("java", name), [])
+        return [p.split(" ")[0] for p in jdk()[name]["tparams"]], jdk()[name]["bases"]
+
     def lineage(self, family: str, cls: str) -> list[str]:
         """The class, then its bases nearest first (breadth first)."""
         out, todo = [], [cls]
@@ -134,6 +166,22 @@ class Index:
             out.append(c)
             todo += sorted(self.bases.get((family, c), ()))
         return out
+
+    def seen_as(self, family: str, text: str, target: str, depth: int = 0) -> str | None:
+        """Java: a value of type `text` as its base class `target`: Builder, which extends Base<Repo, Builder>, seen
+        as Base is Base<Repo, Builder>."""
+        s = split(text)
+        if not s or depth > 6:
+            return None
+        if s[0].split(".")[-1] == target:
+            return text
+        tps, bases = self.java_text(s[0].split(".")[-1])
+        given = dict(zip(tps, s[1])) if len(tps) == len(s[1]) else {}
+        for b in bases:
+            got = self.seen_as(family, substitute(b, given), target, depth + 1)
+            if got:
+                return got
+        return None
 
     def class_names(self, family: str) -> set:
         if family not in self._names:
@@ -393,6 +441,10 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
             for c in ft.interfaces if fam == "rust" else ():
                 idx.traits.setdefault(c, set()).add(path)
         idx.quals[path] = ft.quals
+        for cls, ps in ft.records.items():
+            idx.records.setdefault(cls, ps)
+        for cls, ts in ft.base_texts.items():
+            idx.base_texts.setdefault((fam, cls), ts)
         for (trait, name), ret in ft.trait_gives.items():
             idx.trait_gives.setdefault(name, {})[trait] = ret
         for c in ft.homes:
@@ -476,7 +528,8 @@ def _nearest(cands: list[Def], caller: Def) -> list[Def]:
 
 
 def pretty(name: str) -> str:
-    """C#'s Pipe`1 (the generic Pipe<T>) as a reader writes it."""
+    """C#'s Pipe`1 (the generic Pipe<T>) as a reader writes it, and Java's Builderǂ3f9a1c as Builder."""
+    name = plain(name)
     def arity(m):
         n = int(m.group(1))
         return "<T>" if n == 1 else "<" + ", ".join(f"T{i + 1}" for i in range(n)) + ">"
@@ -537,6 +590,11 @@ def _real_type(call: Call, caller: Def, idx: Index):
     """JavaScript, Rust: the receiver's type under the name its own file gives it, and for a type parameter
     what it must extend: T::parse() with T: Parser."""
     hint = call.hint
+    if caller.family in ("java", "csharp") and hint and call.typed_receiver and (hint in caller.tparams or hint in caller.ctparams):
+        bound = type_name(caller.tparams.get(hint), None, caller.lang)  # <T extends Repo> void f(T t) { t.save(); }
+        if bound and bound != hint:
+            call.hint = bound
+        return
     if caller.family not in LEXICAL or not hint:
         return
     if hint in caller.tparams or hint in caller.ctparams:
@@ -562,7 +620,7 @@ def _takes(d: Def, call: Call, idx: Index) -> bool:
     if call.args is not None and fit(d.params, call, drop)[0] is False:
         return False
     compat = idx.compat(d, call)
-    return all(compat(i, p) is not False for i, p in aligned(d.params, call, drop, d.family == "csharp"))
+    return all(compat(i, p) is not False for i, p in aligned(d.params, call, drop, d.family in OVERLOADS))
 
 
 def _closeness(info, text: str | None, d: Def, compat) -> int | None:
@@ -653,7 +711,7 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     still tie are only 'likely'."""
     # f() or g(f) where f is a parameter or a local: that value is called or passed, not a def elsewhere.
     if (call.plain or (call.kind == "ref" and not call.hint and not call.value)) and caller.kind != "module" \
-            and call.name in caller.locals and caller.family not in LEXICAL:
+            and call.name in caller.locals and caller.family not in LEXICAL and caller.family != "java":
         return []
     library = _library_type(call, caller, idx)
     _real_type(call, caller, idx)
@@ -678,6 +736,10 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             idx.alias_text("csharp", x[0].ret_text or x[0].returns) or x[0].ret_text or x[0].returns) is not None]
     if len(found) < 2:
         return found
+    if caller.family == "java" and not call.value:
+        if any(c == "sure" for _, c in found) and call.kind in ("other", "self"):
+            return found[:3]
+        return _java_overload(found, call, caller, idx, type_known)
     if call.kind == "other" and caller.container and call.receiver and "." not in call.receiver:
         same = [x for x in found if x[0].container == caller.container]
         if same and len(same) < len(found):
@@ -733,6 +795,154 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     return found[:3]
 
 
+OVERLOADS = ("csharp", "java")  # languages with overloads, whose variable arguments are matched one by one
+JAVA_WIDENS = {"byte": 0, "short": 1, "int": 2, "long": 3, "float": 4, "double": 5}
+JAVA_BOXES = {"Byte": "byte", "Short": "short", "Integer": "int", "Long": "long", "Float": "float", "Double": "double",
+              "Character": "char", "Boolean": "boolean"}
+
+
+# JDK classes nothing can extend.
+JAVA_FINAL = {"String", "Class", "StringBuilder", "StringBuffer", "Optional", "UUID", "URI", "URL", "Locale", "Pattern", "Matcher",
+              "Instant", "Duration", "LocalDate", "LocalDateTime", "LocalTime", "ZonedDateTime", "OffsetDateTime", *JAVA_BOXES}
+
+
+def _java_is(name: str, idx: Index) -> tuple[set, bool | None]:
+    """What a Java class is besides itself, and whether that is all: not when it extends something of an unknown
+    library (False), or something nobody declares (None), which a generator may write."""
+    out, whole = {name, "Object"}, True
+    for c in idx.lineage("java", name):
+        if ("java", c) in idx.classes or ("java", c) in idx.interfaces:
+            out.add(c)
+        elif c in jdk():
+            out |= set(jdk_line(c))
+        else:
+            out.add(c)
+            whole = False if whole is not None and idx.java_outside(c) else None
+    return out, whole
+
+
+def _java_step(given: str, want: str, idx: Index) -> int | None:
+    """Java: 0 if a value of type `given` goes into `want` as it stands, 1 if it must be boxed or unboxed, None if it
+    does not go there, 9 if that cannot be told. Both without type arguments."""
+    def widens(a: str, b: str) -> bool:
+        return a == b or a == "char" and b in ("int", "long", "float", "double") or \
+            a in JAVA_WIDENS and b in JAVA_WIDENS and JAVA_WIDENS[a] <= JAVA_WIDENS[b]
+    prims = {*JAVA_WIDENS, "char", "boolean"}
+    if given in prims and want in prims:
+        return 0 if widens(given, want) else None
+    if given in prims:
+        box = next(b for b, p in JAVA_BOXES.items() if p == given)
+        return 1 if _java_step(box, want, idx) == 0 else None
+    if want in prims:
+        return (1 if widens(JAVA_BOXES[given], want) else None) if given in JAVA_BOXES else None
+    if want == "Object" or given == want:
+        return 0
+    if given.endswith("[]"):
+        if not want.endswith("[]"):
+            return 0 if want in ("Cloneable", "Serializable") else None
+        return None if given[:-2] in prims or want[:-2] in prims else _java_step(given[:-2], want[:-2], idx)
+    if want.endswith("[]"):
+        return None
+    line, whole = _java_is(given, idx)
+    if want in line:
+        return 0
+    if whole or want in JAVA_FINAL:
+        return None
+    # What a library's class extends is never the repo's.
+    return None if whole is False and (("java", want) in idx.classes or ("java", want) in idx.interfaces) else 9
+
+
+def _erased(text: str | None) -> str:
+    """Java: java.util.Map.Entry<K, V>[] as Entry[]."""
+    t = (text or "").split("&")[0]
+    while "<" in t:
+        n = re.sub(r"<[^<>]*>", "", t)
+        if n == t:
+            break
+        t = n
+    return re.sub(r"[\w.]+\.(?=[A-Z])", "", clean(t) or "").strip()
+
+
+def _java_overload(found: list, call: Call, caller: Def, idx: Index, known: bool, strict: bool = False) -> list[tuple[Def, str]]:
+    """Which overload javac picks: of those that take the arguments without boxing, else with it, else as variable
+    arguments, the one whose parameters all go into every other's. 'likely' for each that is left when unclear."""
+    if call.args is None:
+        return [(d, "likely") for d, _ in found[:3]]
+    rows, doubt = [], None in call.arg_info
+    for d, conf in found:
+        if fit(d.params, call)[0] is False:
+            continue
+        compat = idx.compat(d, call)
+        own = {n: _erased(b) or "Object" for n, b in d.tparams.items()}
+        own.update({n: own.get(n) or "Object" for n in d.ctparams})
+        steps, wants, gave, spread = [], [], [], False
+        for info, p in aligned(d.params, call, False, True):
+            want = _erased(p.type_text)
+            want = own[want] if want in own else own[want[:-2]] + "[]" if want[:-2] in own and want.endswith("[]") else want
+            wants.append(want)
+            spread = spread or p.kind == "var"
+            given = info[1] if info and info[0] == "type" else {"text": "String", "bool": "boolean", "number": "int"}.get(
+                info[1]) if info and info[0] == "lit" and info[1] != "null" else "Class" if info and info[0] == "classref" else None
+            if info and info[0] == "lit" and info[2:] == ("float",):
+                given = "double"
+            gave.append(_erased(given) if given else None)
+            if info is None:
+                steps.append(9)
+            elif info[0] == "lit" and info[1] == "null":
+                steps.append(None if want in JAVA_WIDENS or want in ("char", "boolean") else 0)
+            elif given is not None:
+                given = _erased(given)
+                if given in caller.tparams or given in caller.ctparams:
+                    given = _erased(caller.tparams.get(given)) or "Object"
+                steps.append(_java_step(given, want, idx))
+            else:
+                v = compat(info, p)
+                basic = want in jdk() and jdk_functional(want) is None or ("java", want) in idx.classes and \
+                    ("java", want) not in idx.aliases or want in JAVA_WIDENS or want in ("char", "boolean", "String", "Object") or want.endswith("[]")
+                steps.append(None if v is False or basic else 0 if v else 9)
+        if None in steps:
+            continue
+        spread = spread or any(p.kind == "var" for p in d.params or []) and call.args < len(d.params or [])
+        rows.append((d, conf, wants, 2 if spread else max([s for s in steps if s != 9], default=0), 9 in steps, steps, gave))
+    if not rows:
+        return [] if strict else [(d, "likely") for d, _ in found[:3]]
+
+    def beats(a, b) -> bool:
+        """`a` surely takes the arguments, and is chosen over `b` whether or not `b` takes them too: what `a` wants is
+        the argument's own type or one of the repo's, and `b` could only want a library's, further up."""
+        return a[3] <= b[3] and all(
+            x == y or x == g or (s == 9 and (("java", x) in idx.classes or ("java", x) in idx.interfaces)) or
+            s != 9 and _java_step(x, y, idx) == 0 for x, y, s, g in zip(a[2], b[2], b[5], a[6]))
+    if len(rows) > 1:
+        top = [a for a in rows if not a[4] and all(beats(a, b) for b in rows if b is not a)]
+        if len(top) == 1:
+            rows = top
+    for i, info in enumerate(call.arg_info) if len(rows) > 1 else ():  # submit(() -> repo.first()): a Callable before a Runnable
+        if info and info[0] == "lambda" and len(info) > 3 and info[3].get("ret") not in (None, "void"):
+            gives = [r for r in rows if i < len(r[2]) and delegate_return(idx.alias_text("java", aligned(r[0].params, call, False, True)[i][1].type_text)
+                                                                          or aligned(r[0].params, call, False, True)[i][1].type_text) not in (None, "void")]
+            rows = gives or rows
+    open_ = any(r[4] for r in rows)  # an argument whose type is not known
+    if not open_:
+        rows = [r for r in rows if r[3] == min(x[3] for x in rows)]
+    elif any(r[3] < 2 and not r[4] for r in rows):  # one surely takes them as they are: no variable arguments
+        rows = [r for r in rows if r[3] < 2]
+
+    def narrower(a, b) -> bool:
+        return all(x == y or _java_step(x, y, idx) == 0 for x, y in zip(a[2], b[2]))
+    if len(rows) > 1:
+        top = [a for a in rows if all(narrower(a, b) and not (narrower(b, a) and a[2] != b[2]) for b in rows if b is not a)]
+        if len(top) > 1 and len({(r[0].path, r[0].container) for r in top}) > 1:
+            return [(r[0], "likely") for r in top[:3]]
+        if len(top) == 1 and not open_:
+            rows = top
+        elif len(top) == 1 and doubt:
+            return [(top[0][0], "likely")] if len(rows) == len(found) else [(r[0], "likely") for r in rows[:3]]
+    if len(rows) == 1:
+        return [(rows[0][0], "sure" if known else rows[0][1])]
+    return [(r[0], "likely") for r in rows[:3]]
+
+
 SINGLETONS = {"Empty", "None", "Default", "Instance", "Shared", "Zero", "One", "MaxValue", "MinValue", "Infinite",
               "EMPTY", "NONE", "DEFAULT", "INSTANCE", "ZERO", "ONE"}
 OBJECT_METHODS = {"Equals", "ReferenceEquals", "GetHashCode", "ToString", "GetType"}
@@ -771,14 +981,14 @@ def _by_scope(call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tup
 
 
 def _nested(found: list[Def], call: Call, caller: Def) -> list[Def]:
-    """C#: of methods on same-named nested classes, those of the one meant: Scheduled.Handler, or the Handler inside
+    """C#, Java: of methods on same-named nested classes, those of the one meant: Scheduled.Handler, or the Handler inside
     the class around the caller."""
     if len({d.qual.split(" #")[0] for d in found}) < 2:
         return found
     m = re.search(r"([\w.]+)\.\w+$", re.sub(r"<.*>|\?", "", call.recv_type or ""))
     tail = m.group(1).split(".")[-1] if m else getattr(call, "_outer", None)
     named = [d for d in found if tail and tail in d.qual.split(".")[:-2]]
-    around = caller.qual.split(".")[:-1]
+    around = getattr(call, "_scope", None) or caller.qual.split(".")[:-1]
     for n in range(len(around), 0, -1) if not named else ():
         named = [d for d in found if d.qual.split(".")[:n] == around[:n]]
         if named:
@@ -788,7 +998,7 @@ def _nested(found: list[Def], call: Call, caller: Def) -> list[Def]:
 
 def _at_home(found: list[Def], call: Call, caller: Def, idx: Index) -> list[Def]:
     """JavaScript, Rust: of methods on same-named types, those of the type this file means by that name."""
-    if caller.family == "csharp":
+    if caller.family in ("csharp", "java"):
         return _nested(found, call, caller)
     if caller.family not in LEXICAL or not found or not call.hint:
         return found
@@ -1012,6 +1222,10 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
     makes = call.value in ("arg", "applied")  # a class passed on is there to be made; one merely named is not
     imp = idx.imports.get(caller.path, {})
 
+    if getattr(call, "_makes", False):  # Repo::new
+        made = _java_class(idx.ctors.get((fam, call.name), []), call, caller, idx)
+        return [(d, "sure" if len(made) == 1 else "likely") for d in made[:3]]
+
     def of_class(cls: str, where: str | None = None) -> list[tuple[Def, str]]:
         for c in idx.lineage(fam, cls):
             named = [d for d in cands if d.container == c]
@@ -1123,6 +1337,73 @@ def _is_library(call: Call, caller: Def, idx: Index) -> bool:
         call.receiver == hint and hint not in caller.locals and hint[:1].isupper()
 
 
+def _java_scope(call: Call, caller: Def) -> list[str]:
+    """The classes around a call, the innermost first."""
+    scope = getattr(call, "_scope", None)
+    if scope is None:
+        scope = caller.within
+    of = getattr(call, "_of", None)
+    scope = scope[::-1]
+    return scope[scope.index(of):][:1] if of in scope else scope
+
+
+def _java_members(cls: str, call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[Def]:
+    """Java: every method of that name a class has, its own first, then the inherited ones it does not override,
+    those of a JDK class it extends too (they have no path)."""
+    seen: list[Def] = []
+    shapes: list[list] = []
+    line = idx.lineage("java", cls)
+    if len(line) > 2:  # what a class inherits from its superclasses goes before an interface's default method
+        line = line[:1] + sorted(line[1:], key=lambda c: ("java", c) in idx.interfaces)
+    for c in line:
+        own = [d for d in cands if d.container == c]
+        if own:
+            own = [d for d in own if d.path == caller.path] or _nearest(own, caller)
+        elif c in jdk() and ("java", c) not in idx.classes:
+            own = [d for d in jdk_methods(c, call.name) if d.container != "Object"]
+        for d in own:
+            shape = [_erased(p.type_text) for p in d.params or []]
+            if shape in shapes or d.path == "" and any(len(x) == len(shape) for x in shapes) and any(
+                    len(shape) == len(x) and all(y == z or len(z) < 3 or len(y) < 3 for y, z in zip(shape, x)) for x in shapes):
+                continue
+            shapes.append(shape)
+            seen.append(d)
+    return seen
+
+
+def _java_pick(cls: str, call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tuple[Def, str]] | None:
+    """Java: which of a class's methods of that name is called. [] when it is the JDK's, None when it has none."""
+    seen = _java_members(cls, call, caller, idx, cands)
+    if not seen:
+        return None
+    found = [(d, "sure") for d in seen]
+    if len(found) > 1 or not seen[0].path:
+        fits = _java_overload(found, call, caller, idx, True, strict=True)
+        whole = _java_is(cls, idx)[1]
+        found = fits or ([] if not whole else [(d, "likely") for d in seen[:3]])
+    return [(d, c) for d, c in found if d.path]
+
+
+def _java_own(call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tuple[Def, str]]:
+    """Java: save() is a method of the innermost class around the call that has one of that name, inherited ones
+    included; else a static import. Never a method of some other class."""
+    for cls in _java_scope(call, caller):
+        hit = _java_pick(cls, call, caller, idx, cands)
+        if hit is not None:
+            return hit
+    imp = [n for n in idx.java_imports.get(caller.path, ()) if n.endswith("." + call.name) or n.endswith(".*")]
+    for c in dict.fromkeys(c for n in imp for c in idx.java_named(n.split(".")[-2])):
+        hit = _java_pick(c, call, caller, idx, cands)
+        if hit:
+            return hit
+    return []
+
+
+def _java_class(found: list[Def], call: Call, caller: Def, idx: Index) -> list[Def]:
+    """Java: the constructors of the class made here; same-named ones were told apart when the file was read (java.py)."""
+    return [d for d in found if d.path == caller.path] or _nearest(found, caller)
+
+
 def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     """Best guess at which definitions a call refers to. 'sure' or 'likely'."""
     fam = caller.family
@@ -1150,6 +1431,17 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             return [(d, "sure") for d in (own or made)[-1:]]
     if call.kind == "ctor" or (call.kind == "bare" and fam == "python" and (fam, call.name) in idx.classes):
         c = _nearest(idx.ctors.get((fam, getattr(call, "_cls", call.name)), []), caller)
+        if fam == "java":
+            c = _java_class(c, call, caller, idx)
+            rec = idx.records.get(getattr(call, "_cls", call.name))
+            if rec is not None and call.args == len(rec):  # new Size(1, 2) when only Size(String) is written: the record's own
+                shape = [_erased(t) for _, t in rec]
+                if not any([_erased(p.type_text) for p in d.params or []] == shape for d in c):
+                    own = [Def("", "java", "java", call.name, call.name, call.name, "constructor", 0, 0, "", call.name)]
+                    own[0].params = [Param(n, "req", t) for n, t in rec]
+                    same = [d for d in c if d.params is not None and len(d.params) == len(rec) or any(p.kind == "var" for p in d.params or [])]
+                    got = _java_overload([(d, "sure") for d in same + own], call, caller, idx, True) if same else []
+                    return [(d, k) for d, k in got if d.path]
         if fam == "csharp":
             c = _nested(c, call, caller)
             around = [x for x in caller.qual.split(".")[:-1]]
@@ -1162,6 +1454,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     if not cands:
         return []
 
+    if call.kind == "self" and fam == "java":
+        return _java_own(call, caller, idx, cands)
     if call.kind == "self":
         same = [d for d in cands if d.container and d.container == caller.container]
         if fam == "csharp" and same and not any(_takes(d, call, idx) for d in same):
@@ -1192,6 +1486,11 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                  not call.typed_receiver and _is_variable(call))
     if getattr(call, "_foreign", False):
         return []  # a value a library gave back
+    if fam == "java" and call.hint and ((fam, call.hint) in idx.classes or (fam, call.hint) in idx.interfaces) \
+            and (call.typed_receiver or call.receiver == call.hint and call.hint not in caller.locals):
+        hit = _java_pick(call.hint, call, caller, idx, cands)
+        if hit is not None:
+            return hit
     if call.hint:
         named = [d for d in cands if d.container == call.hint] if not local else []
         kept = _at_home(_in_package(named, call, caller, idx), call, caller, idx)

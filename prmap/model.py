@@ -66,6 +66,7 @@ class Def:
     marks: list = field(default_factory=list)  # annotations, attributes, decorators as written: @GetMapping("/x")
     class_marks: list = field(default_factory=list)  # the same on its class: @RequestMapping("/api")
     scope: int | None = None  # JavaScript, Rust: the block it is declared in (see Extractor._binding)
+    within: list = field(default_factory=list)  # Java: the classes around it, the outermost first, by their marked names
     getset: str | None = None  # JavaScript `get size()`, `set size(n)`: "get" or "set"
 
     def code_at(self, line: int) -> str:

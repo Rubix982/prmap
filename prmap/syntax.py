@@ -63,6 +63,8 @@ def call_shape(node: ts.Node) -> tuple[int | None, tuple, int | None]:
         last = (fn.child_by_field_name("property") or fn.child_by_field_name("attribute")
                 or fn.child_by_field_name("field") or fn.child_by_field_name("name") or fn)
         line = last.start_point.row + 1
+    if args is None and node.type == "enum_constant":
+        return 0, (), line
     if args is None:
         made = node.type == "object_creation_expression" and any(c.type == "initializer_expression" for c in node.children)
         return 0 if made else None, (), line  # C#: new Repo { Name = "x" }
@@ -134,7 +136,8 @@ FLOAT_LITS = {"float", "float_literal", "real_literal", "decimal_floating_point_
 
 
 NUM_LITS = {"integer", "float", "number", "int_literal", "float_literal", "integer_literal", "decimal_integer_literal",
-            "decimal_floating_point_literal", "hex_integer_literal", "real_literal", "imaginary_literal"}
+            "decimal_floating_point_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal",
+            "hex_floating_point_literal", "real_literal", "imaginary_literal"}
 
 
 BOOL_LITS = {"true", "false", "boolean_literal"}
@@ -155,6 +158,7 @@ CAST_NODES = {"cast_expression", "as_expression", "type_cast_expression", "type_
 
 
 SELF_WORDS = {"self", "this", "cls"}
+READING = [""]  # the language of the file being read: `cls` and `self` are ordinary names in Java and C#
 
 
 RETURN_FIELDS = {"python": "return_type", "javascript": "return_type", "typescript": "return_type", "tsx": "return_type",
@@ -242,6 +246,22 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
     if n is None:
         return None
     t = n.type
+    if t == "string_literal" and n.parent is not None and n.parent.type == "method_invocation":
+        return ("type", "String")  # Java "a,b".split(",")
+    if t == "class_literal" and n.named_children:
+        return ("type", f"Class<{_text(n.named_children[0])}>")
+    if t == "ternary_expression" and n.parent is not None and n.child_by_field_name("condition") is not None:
+        ends = [expr_of(n.child_by_field_name(f), depth + 1) for f in ("consequence", "alternative")
+                if n.child_by_field_name(f) is not None and n.child_by_field_name(f).type != "null_literal"]
+        return None if not ends or None in ends else ends[0] if len(ends) == 1 else ("each", ends)
+    if t == "switch_expression" and n.parent is not None and any(c.type == "switch_block" for c in n.children):
+        ends = []  # Java: switch (x) { case 1 -> new Repo(); default -> find(x); }
+        for rule in n.child_by_field_name("body").named_children:
+            if rule.type != "switch_rule" or rule.named_children[-1].type not in ("expression_statement", "throw_statement"):
+                return None
+            if rule.named_children[-1].type == "expression_statement" and rule.named_children[-1].named_children[0].type != "null_literal":
+                ends.append(expr_of(rule.named_children[-1].named_children[0], depth + 1))
+        return None if not ends or None in ends else ends[0] if len(ends) == 1 else ("each", ends)
     if t == "unary_expression":  # Go &x, *x
         op = n.child_by_field_name("operator")
         if op is not None and _text(op) == "<-":  # Go <-ready: what the channel carries
@@ -254,7 +274,8 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         return expr_of(n.child_by_field_name("value"), depth + 1)
     if t in ("identifier", "self", "this", "this_expression"):
         x = _text(n)
-        return ("self",) if x in SELF_WORDS or t != "identifier" else ("var", x)
+        own = {"this"} if READING[0] in ("java", "csharp") else SELF_WORDS
+        return ("self",) if x in own or t != "identifier" else ("var", x)
     if t in MEMBER_NODES:
         parts = _member_parts(n)
         b = owner_expr(parts[0], depth + 1) if parts else None
@@ -284,6 +305,9 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         return None if not ends or None in ends else ends[0] if len(ends) == 1 else ("each", ends)
     if t in NEW_NODES:
         ty = n.child_by_field_name("constructor") or n.child_by_field_name("type")
+        if ty is not None and n.type == "object_creation_expression" and _text(ty).endswith("<>") and \
+                n.child_by_field_name("arguments") is not None and n.child_by_field_name("arguments").named_children:
+            return ("call", (n.start_byte, n.end_byte))  # Java: new Box<>(repo) is a Box<Repo>
         return ("type", _text(ty)) if ty is not None else None
     if t == "array_creation_expression":  # Java new char[1], C# new int[] {1}: an array of that type
         ty = n.child_by_field_name("type")
@@ -708,6 +732,12 @@ def _decls(lang: str, node: ts.Node, container: str | None, out: dict[str, str],
                 typ, name = n.child_by_field_name("type"), n.child_by_field_name("name")
                 if typ is not None and _text(typ) == "var":
                     typ = None
+            elif t == "catch_formal_parameter":
+                name, typ = n.child_by_field_name("name"), next((c for c in n.named_children if c.type == "catch_type"), None)
+                if typ is not None and len(typ.named_children) != 1:  # catch (IOException | SQLException e)
+                    typ = None
+            elif t in ("instanceof_expression", "type_pattern", "record_pattern_component"):  # x instanceof Repo r
+                typ, name = _java_pattern(n)
             elif t == "resource":  # try (BoundedReader r = new BoundedReader(…)) { … }
                 typ, name = n.child_by_field_name("type"), n.child_by_field_name("name")
                 if typ is not None and _text(typ) == "var":
@@ -923,6 +953,31 @@ def _worked_out(a: ts.Node):
     return None
 
 
+JAVA_LITERALS = {"decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal",
+                 "decimal_floating_point_literal", "hex_floating_point_literal", "character_literal", "string_literal"}
+
+
+def arithmetic(a: ts.Node, depth: int = 0) -> tuple | None:
+    """Java and C#: ("arith", operator, its two sides), for the type of a sum of numbers, chars and texts."""
+    a = _unwrap(a)
+    if a is None or depth > 8:
+        return None
+    if a.type == "unary_expression" and a.child_by_field_name("operator") is not None \
+            and _text(a.child_by_field_name("operator")) in ("-", "+", "~") and a.child_by_field_name("operand") is not None:
+        e = arithmetic(a.child_by_field_name("operand"), depth + 1)
+        return ("arith", "-", e, e) if e else None
+    if a.type == "binary_expression":
+        op = _text(a.child_by_field_name("operator"))
+        if op not in ("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"):
+            return None
+        x, y = (arithmetic(a.child_by_field_name(f), depth + 1) for f in ("left", "right"))
+        return ("arith", op, x, y) if x and y or op == "+" and (x or y) else None
+    if a.type in JAVA_LITERALS:
+        d = describe_arg(a)
+        return d if d is None or d[0] == "type" else ("type", "String" if d[1] == "text" else "double" if d[2:] == ("float",) else "int")
+    return expr_of(a)
+
+
 def describe_arg(a: ts.Node):
     """What an argument is, as far as the syntax says: ("lit", text|number|bool|null), ("lambda", n parameters,
     gives a value?), ("classref", Repo) for Repo.class and typeof(Repo), ("expr", e) to be typed, or None."""
@@ -932,10 +987,18 @@ def describe_arg(a: ts.Node):
     if a is None:
         return None
     t = a.type
+    if t == "character_literal" and a.text[:1] == b"'" and a.parent is not None and a.parent.type != "arguments":
+        return ("type", "char")
     if t in TEXT_LITS:
         return ("lit", "text")
     if t in NUM_LITS:
         txt = _text(a)
+        if t in ("decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal",
+                 "decimal_floating_point_literal", "hex_floating_point_literal"):  # Java 5L, 1.5f
+            exact = "long" if txt[-1:] in "lL" else "float" if "floating" in t and txt[-1:] in "fF" else \
+                "float" if t == "decimal_integer_literal" and txt[-1:] in "fF" else None
+            if exact:
+                return ("type", exact)
         decimal = t in FLOAT_LITS or (t == "number" and "." in txt and not txt.lower().startswith("0x"))
         return ("lit", "number", "float" if decimal else "int")
     if t in BOOL_LITS:
@@ -947,6 +1010,10 @@ def describe_arg(a: ts.Node):
         worked = _worked_out(a)
         if worked:
             return worked
+        if t == "binary_expression" or t == "unary_expression":  # Java: n + 1L, -x, typed once n and x are
+            e = arithmetic(a)
+            if e:
+                return ("expr", e)
     if t == "default_expression" and a.child_by_field_name("type") is None:
         return ("lit", "default")  # C#'s bare `default`: no type of its own
     if t in LAMBDAS:
@@ -963,6 +1030,10 @@ def describe_arg(a: ts.Node):
         if a.type == "lambda_expression" and body is not None and body.type in ACTS:
             extra["acts"] = True
         return ("lambda", n, _lambda_gives_value(a), extra)
+    if t == "method_reference":  # Java Repo::getName
+        obj = a.children[0]
+        e = ("type", _text(obj)) if obj.type.endswith("type") or obj.type == "type_identifier" else owner_expr(obj)
+        return ("expr", ("mref", e, _text(a.children[-1])))
     if t == "class_literal" and a.named_children:
         return ("classref", _text(a.named_children[0]))
     if t == "typeof_expression":
@@ -1061,9 +1132,22 @@ def _lambda_gives_value(lam: ts.Node):
     return "void"
 
 
+def java_base_types(node: ts.Node) -> list[str]:
+    """The types after `extends` and `implements`, as written: AbstractBuilder<Repo, Builder>."""
+    out = []
+    for c in node.named_children:
+        if c.type in ("superclass", "super_interfaces", "extends_interfaces"):
+            for t in c.named_children:
+                out += [_text(x) for x in t.named_children] if t.type in ("type_list", "interface_type_list") else [_text(t)]
+    return out
+
+
 def class_bases(lang: str, node: ts.Node, ordered: bool = False):
     """What a class extends and implements; with ordered=True, a list as written (the parent class first)."""
     names: list[str] = []
+    if lang == "java":
+        names = [tn for t in java_base_types(node) for tn in [type_name(t, None, lang)] if tn and tn != "Object"]
+        return list(dict.fromkeys(names)) if ordered else set(names)
     for c in node.children:
         if c.type in ("argument_list", "class_heritage", "superclass", "super_interfaces", "base_list",
                       "extends_clause", "implements_clause", "extends_interfaces"):
@@ -1300,6 +1384,95 @@ def _block_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
     return out
 
 
+def _java_pattern(n: ts.Node) -> tuple[ts.Node | None, ts.Node | None]:
+    """The type and the name in Repo r of x instanceof Repo r, case Repo r and case Pair(Repo r, var s)."""
+    kids = [c for c in n.named_children if c.type != "modifiers"]
+    if n.type == "instanceof_expression":
+        kids = kids[1:]
+    if len(kids) != 2 or kids[1].type != "identifier" or _text(kids[0]) == "var":
+        return None, None
+    return kids[0], kids[1]
+
+
+def java_goal(n: ts.Node) -> tuple | None:
+    """Java: what the place a value is written in says it is: Function<Repo, String> f = …, this.handler = …,
+    return … in a method that says what it returns, (Handler) …. An expression for Extractor._bind."""
+    p, n0 = n.parent, n
+    while p is not None and p.type in ("parenthesized_expression", "ternary_expression"):
+        if p.type == "ternary_expression" and p.child_by_field_name("condition") == n0:
+            return None
+        p, n0 = p.parent, p
+    if p is None:
+        return None
+    if p.type == "variable_declarator":
+        ty = p.parent.child_by_field_name("type")
+        return ("type", _text(ty)) if ty is not None and _text(ty) != "var" else None
+    if p.type == "cast_expression":
+        return ("type", _text(p.child_by_field_name("type")))
+    if p.type == "assignment_expression":
+        return expr_of(p.child_by_field_name("left"))
+    if p.type == "return_statement":
+        while p is not None and p.type not in ("method_declaration", "lambda_expression"):
+            p = p.parent
+        if p is not None and p.type == "method_declaration":
+            return ("type", _text(p.child_by_field_name("type")))
+    return None
+
+
+JAVA_BLOCKS = {"block", "switch_block_statement_group", "switch_rule", "for_statement", "enhanced_for_statement",
+               "try_with_resources_statement", "catch_clause", "constructor_body", "lambda_expression", "method_declaration"}
+
+
+def _java_scopes(node: ts.Node) -> list[tuple[int, int, dict]]:
+    """Java: where each local holds, for the names one method gives to several: `case Repo r -> …; case Shop r -> …`."""
+    seen: dict[str, list] = {}
+    stack, out = [node], []
+    while stack:
+        n = stack.pop()
+        t = n.type
+        found = []
+        if t == "lambda_expression" and (goal := java_goal(n)) is not None:
+            types = _lambda_param_types(n)
+            out.append((n.start_byte, n.end_byte, {x: ("type", types[j]) if j < len(types) and types[j] else ("dparam", goal, j)
+                                                   for j, x in enumerate(_lambda_param_names(n))}))
+        if t == "local_variable_declaration":
+            ty = n.child_by_field_name("type")
+            for d in n.named_children:
+                if d.type == "variable_declarator":
+                    e = expr_of(d.child_by_field_name("value")) if _text(ty) == "var" else ("type", _text(ty))
+                    found.append((_text(d.child_by_field_name("name")), e))
+        elif t == "formal_parameters" and n.parent.type != "lambda_expression":  # a method of an anonymous class has its own
+            found += [(p.name, ("type", p.type_text)) for p in parse_params("java", n, True) or []]
+        elif t in ("enhanced_for_statement", "resource") and n.child_by_field_name("name") is not None:
+            ty, e = n.child_by_field_name("type"), expr_of(n.child_by_field_name("value"))
+            if ty is not None and _text(ty) != "var":
+                e = ("type", _text(ty))
+            elif t == "enhanced_for_statement":
+                e = ("iter", e) if e else None
+            found.append((_text(n.child_by_field_name("name")), e))
+        elif t == "catch_formal_parameter":
+            found.append((_text(n.child_by_field_name("name")), ("type", _text(n.named_children[-2]))))
+        elif t in ("instanceof_expression", "type_pattern", "record_pattern_component"):
+            ty, name = _java_pattern(n)
+            if name is not None:
+                found.append((_text(name), ("type", _text(ty))))
+        for name, e in found:
+            up = n if t == "enhanced_for_statement" else n.parent
+            if t == "instanceof_expression":  # if (x instanceof Repo r) { … }: r is known in there, and after if (!(…)) return;
+                while up is not None and up.type not in JAVA_BLOCKS and up.type not in ("if_statement", "while_statement") \
+                        and not up.type.endswith("_statement"):
+                    up = up.parent
+                if up is not None and up.type == "if_statement" and "!" in _text(up.child_by_field_name("condition")):
+                    up = up.parent
+            else:
+                while up is not None and up.type not in JAVA_BLOCKS:
+                    up = up.parent
+            if up is not None:
+                seen.setdefault(name, []).append((n.start_byte, max(up.end_byte, n.end_byte), e))
+        stack.extend(n.children)
+    return out + [(s, end, {name: e}) for name, ds in seen.items() if len({str(e) for _, _, e in ds}) > 1 for s, end, e in ds]
+
+
 def _cs_goal(n: ts.Node) -> ts.Node | None:
     """C#: the type written for the variable, property or result that this value becomes."""
     p = n.parent
@@ -1358,6 +1531,8 @@ def inner_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
         return _block_scopes(lang, node)
     if lang == "csharp":
         return _cs_scopes(node)
+    if lang == "java":
+        return _java_scopes(node)
     out, stack = [], list(node.children) if lang in ("go", "python") else []
     while stack:
         n = stack.pop()
@@ -1452,6 +1627,8 @@ def params_node(node: ts.Node) -> ts.Node | None:
     value = node.child_by_field_name("value")  # const f = (a) => …, class fields, pairs
     if value is not None:
         return value.child_by_field_name("parameters") or value.child_by_field_name("parameter")
+    if node.type == "compact_constructor_declaration":  # record Size(int w) { Size { check(w); } }
+        return node.parent.parent.child_by_field_name("parameters")
     if node.type == "variable_declarator":  # const x = wrap((a) => …)
         v = node.child_by_field_name("value")
         if v is not None and v.type == "call_expression":
@@ -1537,8 +1714,9 @@ def _parse_params(lang: str, node: ts.Node | None, method: bool) -> list[Param] 
                 for n in names or [c]:
                     out.append(Param(_text(n), "req"))
         elif lang == "java":
-            if t == "spread_parameter":
-                out.append(Param(name, "var"))
+            if t == "spread_parameter":  # final String... names
+                kids2 = [x for x in c.named_children if x.type not in ("modifiers", "marker_annotation", "annotation")]
+                out.append(Param(_text(kids2[-1]), "var", (clean(_text(kids2[0])) or "") + "[]" if len(kids2) > 1 else None))
             elif t == "formal_parameter":
                 out.append(Param(name, "req"))
         elif lang == "rust":

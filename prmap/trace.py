@@ -44,9 +44,10 @@ def is_test(d: Def) -> bool:
     return d.kind == "test" or is_test_path(d.path)
 
 
-def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict:
+def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]], labels: dict[int, str | None] | None = None) -> dict:
     """`first`: the changed method's callers as the map keeps them. `up`: id(method) -> id(caller) -> link,
-    for every call resolved in the repo."""
+    for every call resolved in the repo. `labels`: id(method) -> how a framework reaches it, kept between walks."""
+    labels = {} if labels is None else labels
     best = {id(start): (0, 0)}  # (guessed links, steps)
     toward: dict[int, tuple] = {}  # id(method) -> (id of the next method toward the change, link)
     defs = {id(start): start}
@@ -62,7 +63,9 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
             continue  # reached again more cheaply
         d = defs[nid]
         if nid != id(start):
-            label = entry_of(d)
+            if nid not in labels:
+                labels[nid] = entry_of(d)
+            label = labels[nid]
             if label:
                 entries[nid] = label  # the framework calls it
                 # A route's handler can also be called by another route's (DolphinScheduler #18561: batch-start
@@ -71,8 +74,12 @@ def reach(start: Def, first: list[Link], up: dict[int, dict[int, Link]]) -> dict
                 if not ROUTE.match(label):
                     continue
         links = first if nid == id(start) else list(up.get(nid, {}).values())
-        live = [ln for ln in links if ln[0] is not d and not is_test(ln[0])]
-        tests.update(id(ln[0]) for ln in links if is_test(ln[0]))
+        live = []
+        for ln in links:
+            if is_test(ln[0]):
+                tests.add(id(ln[0]))
+            elif ln[0] is not d:
+                live.append(ln)
         if not live:
             if nid != id(start) and nid not in entries:
                 roots.append(nid)

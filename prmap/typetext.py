@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .java import jdk_functional
+
 # A value of these is used as the thing inside: Box<Repo>.save(), (await task).save(), maybe?.save().
 # Per language, so a Java class called Box or a TypeScript class called Ref stays itself.
 _WRAP = {
@@ -21,7 +23,7 @@ _WRAP = {
                "Coroutine"},
     "js": {"Promise", "Readonly", "Awaited", "PromiseLike"},
     "csharp": {"Nullable", "Lazy", "Task", "ValueTask"},
-    "java": {"CompletableFuture", "Future", "AtomicReference"},
+    "java": set(),
     "go": set(),
 }
 _FAMILY = {"python": "python", "javascript": "js", "typescript": "js", "tsx": "js", "go": "go", "java": "java",
@@ -389,9 +391,15 @@ def _java_functional(t: str):
     if t.startswith("Callable["):  # Python's Callable[[A], R]
         return None
     s = split(t)
-    if not s or s[0] not in JAVA_FUNCTIONAL:
+    if not s:
         return None
     args = [re.sub(r"^\?\s+(super|extends)\s+", "", x).strip() for x in s[1]]  # Function<? super T, ? extends R>
+    if s[0] not in JAVA_FUNCTIONAL:
+        known = jdk_functional(s[0]) if re.match(r"[A-Z]\w+$", s[0]) else None
+        if known is None:
+            return None
+        given = dict(zip(known[0], args)) if len(args) == len(known[0]) else {}
+        return [substitute(p, given) for p in known[1]], substitute(known[2], given)
     params, ret = JAVA_FUNCTIONAL[s[0]]
     return params(args), ret(args)
 
