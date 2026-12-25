@@ -1,11 +1,12 @@
 """Check every caller link in whole repositories against a type checker.
 
-    python scripts/measure_refs.py [--set dev|fresh|last|last2|last3] [--only chi,flask] [--show missed|wrong] [-n 30]
+    python scripts/measure_refs.py [--set dev|fresh|last|last2|last3|last4] [--only chi,flask] [--show missed|wrong] [-n 30]
 
 find_references.py asks about a few changed methods per PR. This one treats every method in a repository as
 changed, so it counts thousands of links, and splits them into calls and functions used as values (passed,
 stored, returned, used as a decorator). Go: go/types, through scripts/go_refs. Python: Pyright. TypeScript: its
-compiler (ts_uses.js). C#: Roslyn (scripts/cs_refs). Rust: rust-analyzer, which runs the repository's build
+compiler (ts_uses.js). C#: Roslyn (scripts/cs_refs). Java: javac (scripts/java_refs), with the libraries fetched from
+Maven Central and nothing built. Rust: rust-analyzer, which runs the repository's build
 scripts, so only point it at repositories you trust.
 
 "Found" is how many of the checker's links prmap has. "Agreed" is how many of prmap's own direct links the
@@ -13,10 +14,10 @@ checker has too; names the checker cannot resolve, such as a method of an untype
 Links through an interface are left out of both: the checker names the interface method, not what runs.
 
 The rules were fixed while reading the "dev" repositories. The "fresh" ones were chosen beforehand and
-measured once before their misses were read and fixed too; the misses of the "last", "last2"
-and "last3" ones were never read.
+measured once before their misses were read and fixed too; the misses of the "last", "last2",
+"last3" and "last4" ones were never read, except h3's wrong links (see docs/accuracy.md).
 The checkers' answers are kept in ~/.cache/prmap/_measure per commit; delete that folder to ask again.
-Needs, for the languages measured: go; dotnet; rust-analyzer; and `npm i pyright typescript@5` in
+Needs, for the languages measured: go; dotnet; java (a JDK); rust-analyzer; and `npm i pyright typescript@5` in
 ~/.cache/prmap/_measure/tools.
 """
 
@@ -70,6 +71,8 @@ SETS = {
               "bat": ("sharkdp/bat", "fe0ba83"), "just": ("casey/just", "d3ddfb5")},
     # Chosen before the rules for handlers, C# calls and dashed links were done; its misses were never read.
     "last3": {"h3": ("unjs/h3", "238aa8a"), "autofac": ("autofac/Autofac", "4cb8569a")},
+    "last4": {"jsoup": ("jhy/jsoup", "d90d57521"), "mybatis": ("mybatis/mybatis-3", "b5f984469"),
+              "failsafe": ("failsafe-lib/failsafe", "ed3f92739")},
 }
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 

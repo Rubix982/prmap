@@ -336,12 +336,20 @@ were picked after their rules were written:
 
 | Repository | Calls found | Used as a value, found | Properties found | Solid links the checker has too |
 |---|---|---|---|---|
-| excalidraw (TypeScript) | 21363 → 21576 of 22363 | 139 → 622 of 633 | 0 → 325 of 393 | 96.6% → 99.8% |
-| nest (TypeScript) | 24230 → 25562 of 25862 | 185 → 501 of 516 | 10 → 507 of 651 | 97.0% → 99.9% |
-| FluentValidation (C#) | 5276 → 5420 of 5633 | 1 → 9 of 12 | 25 → 634 of 706 | 97.3% → 96.6% |
-| quartznet (C#) | 58561 → 61672 of 71659 | 306 → 448 of 460 | 277 → 6747 of 8990 | 99.0% → 99.4% |
-| bat (Rust) | 794 → 1294 of 1351 | 0 → 10 of 11 | | 99.1% → 97.9% |
-| just (Rust) | 11094 → 11382 of 11650 | 0 → 88 of 93 | | 99.2% → 99.9% |
+| excalidraw (TypeScript) | 21363 → 21541 of 22342 | 139 → 622 of 633 | 0 → 331 of 393 | 96.6% → 99.8% |
+| nest (TypeScript) | 24230 → 25676 of 25849 | 185 → 501 of 516 | 10 → 534 of 651 | 97.0% → 99.9% |
+| FluentValidation (C#) | 5276 → 5446 of 5633 | 1 → 9 of 12 | 25 → 679 of 706 | 97.3% → 98.3% |
+| quartznet (C#) | 58561 → 69829 of 71659 | 306 → 448 of 460 | 277 → 8355 of 8990 | 99.0% → 99.4% |
+| bat (Rust) | 794 → 1297 of 1351 | 0 → 10 of 11 | | 99.1% → 97.9% |
+| just (Rust) | 11094 → 11392 of 11650 | 0 → 88 of 93 | | 99.2% → 99.9% |
+
+**Java, the same way**, against javac. These three were picked after its rules were written:
+
+| Repository | Calls found | Used as a value, found | Solid links the checker has too | Dashed guesses |
+|---|---|---|---|---|
+| jsoup | 15925 → 16369 of 16380 | 24 → 42 of 42 | 99.2% → 99.98% | 2064 → 76 |
+| mybatis-3 | 13749 → 14191 of 14214 | 49 → 76 of 76 | 99.6% → 99.99% | 2240 → 34 |
+| failsafe | 3020 → 3389 of 3410 | 8 → 11 of 11 | 98.8% → 99.9% | 1547 → 65 |
 
 **All six languages**, on PRs from eighteen repositories, checked three ways:
 
@@ -362,17 +370,15 @@ were picked after their rules were written:
 
 Most of Java's gap is jdtls counting every call of an overridden library method (`equals`, `Reader.read`) on
 any type in the hierarchy, including values that cannot reach the changed one. Treat a dashed line as a lead to
-check, not a fact: the checkers confirm between a third and a half of them. The rules, the PRs and each gap:
+check, not a fact: the checkers confirm about half of them. The rules, the PRs and each gap:
 [docs/accuracy.md](docs/accuracy.md).
 
 ## Known limits
 
 - There is no full type inference. A value whose type comes from a library call prmap does not know is matched
   by name, and common names on such values (`get`, `save`, `Dispose`, …) are skipped instead of guessed.
-- In TypeScript, a callback's parameter is typed only when the function it is passed to is declared in the usual
-  way. A framework that declares its methods as interfaces with call signatures (Hono's `app.get(path, (c) => …)`)
-  leaves `c` untyped, so what is read from it (`c.req`, `c.text`) is not linked.
-- In Rust, what a macro generates is not seen, and in C# neither are source generators' files.
+- In Rust, what a macro generates is not seen, and in C# and Java neither are generators' files (protobuf, Lombok's
+  getters).
 - Routes are read from annotations, decorators and the classes a handler extends (Spring, JAX-RS, ASP.NET,
   Flask, FastAPI). A handler registered by passing a function to a router call (Express, Hono, gin, axum,
   ASP.NET minimal APIs) is not named; its chains start at the handler.

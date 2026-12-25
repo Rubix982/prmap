@@ -24,6 +24,9 @@ from:
   `cts.Token`, `Task.Delay(…)`, `client.GetAsync(…)`, static factories like
   `TimeSpan.FromSeconds(1)` and `Duration::from_secs(1)`, and generics that
   hand back their type argument (`sp.GetRequiredService<IRepo>()`)
+- in Java, the JDK's own methods (`prmap/jdk.json.gz`, made by
+  `scripts/java_refs/Jdk.java`), so `repos.stream().collect(groupingBy(Repo::name))`
+  is a map of lists of `Repo`
 - a generic return filled in from the call. That covers an explicit type
   argument (`Resolve<Repo>()`), a class argument (`get(Repo)`,
   `make(Repo.class)`), the receiver's type arguments (`Box<Repo>.get()`), and
@@ -59,7 +62,7 @@ type doesn't say which, the line stays dashed.
 Among overloads, prmap picks by the number of arguments, then by their types.
 For literals, typed values and `new X()` it compares the types, generics
 included: `new ValueTask<int>(…)` takes the generic overload. For lambdas it
-compares the parameter count, and in C# what the lambda gives back: it types
+compares the parameter count, and in C# and Java what the lambda gives back: it types
 what the lambda returns (`ct => GetMemberAsync(ct)` gives a `ValueTask<Member>`)
 and knows that an async lambda awaiting a bare Task gives nothing. A method
 passed by name (`ExecuteAsync(DoSomething)`) counts as its delegate type.
@@ -127,8 +130,8 @@ mitmproxy went away: calls in production code that had pointed at a test's mock.
 names that must not link: a built-in, a library's type of the same name, a
 closure's own parameter.
 
-Java has not been measured this way. A probe of its common callback forms
-(`Form::save`) found 3 of 3.
+The table is as measured then. After the later work on TypeScript, C#, Rust and Java
+the same four gave 14,185 of 14,706 calls.
 
 ## TypeScript, C# and Rust: whole repositories
 
@@ -140,26 +143,33 @@ read.
 
 | Repository | Calls found | Used as a value, found | Properties found | Solid links the checker has too |
 |---|---|---|---|---|
-| excalidraw (TypeScript) | 21363 → 21576 of 22363 | 139 → 622 of 633 | 0 → 325 of 393 | 96.6% → 99.8% |
-| nest (TypeScript) | 24230 → 25562 of 25862 | 185 → 501 of 516 | 10 → 507 of 651 | 97.0% → 99.9% |
-| FluentValidation (C#) | 5276 → 5420 of 5633 | 1 → 9 of 12 | 25 → 634 of 706 | 97.3% → 96.6% |
-| quartznet (C#) | 58561 → 61672 of 71659 | 306 → 448 of 460 | 277 → 6747 of 8990 | 99.0% → 99.4% |
-| bat (Rust) | 794 → 1294 of 1351 | 0 → 10 of 11 | | 99.1% → 97.9% |
-| just (Rust) | 11094 → 11382 of 11650 | 0 → 88 of 93 | | 99.2% → 99.9% |
+| excalidraw (TypeScript) | 21363 → 21541 of 22342 | 139 → 622 of 633 | 0 → 331 of 393 | 96.6% → 99.8% |
+| nest (TypeScript) | 24230 → 25676 of 25849 | 185 → 501 of 516 | 10 → 534 of 651 | 97.0% → 99.9% |
+| FluentValidation (C#) | 5276 → 5446 of 5633 | 1 → 9 of 12 | 25 → 679 of 706 | 97.3% → 98.3% |
+| quartznet (C#) | 58561 → 69829 of 71659 | 306 → 448 of 460 | 277 → 8355 of 8990 | 99.0% → 99.4% |
+| bat (Rust) | 794 → 1297 of 1351 | 0 → 10 of 11 | | 99.1% → 97.9% |
+| just (Rust) | 11094 → 11392 of 11650 | 0 → 88 of 93 | | 99.2% → 99.9% |
 
 Over the six, functions used as values went from 631 of 1,725 found to 1,678,
-calls from 121,318 of 138,518 to 126,906, properties from 312 of 10,740 to 8,213,
-and solid links the checker has too from 98.1% to 99.5%. In FluentValidation and
-bat that last figure fell by about a point while more was found. The checkers
-confirm 46% of the dashed links that are not through an interface (8,838 of
-19,274).
+calls from 121,318 of 138,484 to 135,181, properties from 312 of 10,740 to 9,899,
+and solid links the checker has too from 98.1% to 99.5%. In bat that last figure
+fell by a point while more was found. Dashed guesses by name fell from 20,293 to
+8,928, and the checkers confirm 54% of those left.
+
+The six were measured twice after the work began: once after functions used as
+values, and again at the end of December 2026, which is what the table shows.
+quartznet's 86% of calls the first time is why C# overloads were worked on, but its
+misses were not read.
+
+Two more were measured the same way: Autofac (C#) finds 10,244 of 10,380 calls, and
+h3 (TypeScript) 2,268 of 2,270. h3 agrees with the checker on only 84% of solid
+links, so its disagreements were read. h3 writes each class twice, once as a type
+and once as code; the checker names the type and prmap the code.
 
 Where it is weakest:
 
-- quartznet: 86% of calls.
-- hono, one of the eight: 16% of property reads (274 of 1,706). Nearly all the rest
-  are `c.req` and `c.text` in `app.get(path, (c) => …)`, where `get` is declared as
-  an interface with call signatures, which prmap does not follow.
+- axum, one of the eight: 93% of calls (2,273 of 2,444).
+- Properties in TypeScript: 82% to 84% in excalidraw and nest.
 - A name the checker could not resolve itself (a missing package, code for another
   platform) is left out of the count, so these figures say nothing about it.
 
@@ -168,6 +178,35 @@ three were wrong: a test's own `class Context` and another test's local `after`.
 
 `tests/test_value_references_more.py` keeps one small case per pattern for these
 languages.
+
+## Java: whole repositories
+
+The same script, against javac (`scripts/java_refs/JavaRefs.java`). The libraries come
+from Maven Central; nothing in the repository is built or run. Five repositories were
+used to write the rules (gson, commons-lang, commons-io, jackson-databind,
+spring-petclinic). The three below were picked after that and measured once, before
+and after; their misses were not read.
+
+| Repository | Calls found | Used as a value, found | Solid links the checker has too | Dashed guesses |
+|---|---|---|---|---|
+| jsoup | 15925 → 16369 of 16380 | 24 → 42 of 42 | 99.2% → 99.98% | 2064 → 76 |
+| mybatis-3 | 13749 → 14191 of 14214 | 49 → 76 of 76 | 99.6% → 99.99% | 2240 → 34 |
+| failsafe | 3020 → 3389 of 3410 | 8 → 11 of 11 | 98.8% → 99.9% | 1547 → 65 |
+
+What changed: classes that share a name (every `Builder`) are told apart by where the
+name stands; overloads are picked in the order javac tries them; a lambda's parameters
+are typed from where it is handed (`sort(comparing(i -> i.name()))`,
+`handler = (r, c) -> …`); patterns, records and inherited generics are read; and the
+JDK's methods say what they give back.
+
+- All three are Maven libraries with their tests. No large application was measured
+  apart from petclinic, which is small (all 260 of its calls are found).
+- An enum constant with a body counts as a disagreement: for `Mode.FAST.cost()` prmap
+  names FAST's own `cost`, javac the enum's.
+- Where javac cannot see a class (protobuf's generated ones), which overload is called
+  is left out of the count.
+
+`tests/test_java.py` keeps one small case per pattern.
 
 ## All six languages: the PR checks
 
