@@ -349,6 +349,8 @@ def _lambda_param_names(lam: ts.Node) -> list[str]:
             n = p
         if n is not None and n.type in ("identifier", "implicit_parameter"):
             out.append(_text(n))
+        elif n is not None and n.type in ("object_pattern", "array_pattern", "rest_pattern"):
+            out.append("")  # ({ repo }, c) => …: c is the second one
     return out
 
 
@@ -1006,6 +1008,97 @@ def _js_binds(pat: ts.Node | None, e, out: dict):
         out.update(dict.fromkeys(pattern_names(pat)))
 
 
+def _js_context(n: ts.Node, depth: int = 0):
+    """What the place a JavaScript value stands in expects there, as an expression: the declared type of the
+    variable, field or result it becomes, the parameter it is passed to. None when nothing says."""
+    p = n.parent
+    if p is None or depth > 12:
+        return None
+    t = p.type
+    if t in ("satisfies_expression", "as_expression") and len(p.named_children) == 2:
+        return ("type", _text(p.named_children[1])) if n.id == p.named_children[0].id else None
+    if t in ("parenthesized_expression", "spread_element"):
+        return _js_context(p, depth + 1) if t[0] == "p" else None
+    if t == "ternary_expression" or (t == "binary_expression" and _text(p.child_by_field_name("operator")) in ("||", "??", "&&")):
+        return _js_context(p, depth + 1)
+    if t in ("variable_declarator", "public_field_definition", "required_parameter", "optional_parameter"):
+        ty = p.child_by_field_name("type")
+        return ("type", _text(ty.named_children[0])) if ty is not None and ty.named_children else None
+    if t == "assignment_expression":
+        left = p.child_by_field_name("left")
+        return expr_of(left) if left is not None and left.id != n.id else None
+    if t == "pair":
+        key = p.child_by_field_name("key")
+        e = _js_context(p.parent, depth + 1) if key is not None and key.type in ("property_identifier", "string") else None
+        return ("member", e, _text(key).strip("'\"")) if e else None
+    if t == "arguments" and p.parent is not None and p.parent.type in ("call_expression", "new_expression"):
+        args = [a for a in p.named_children if a.type != "comment"]
+        i = next((i for i, a in enumerate(args) if a.id == n.id), None)
+        return ("argof", (p.parent.start_byte, p.parent.end_byte), i) if i is not None else None
+    if t == "return_statement" or (t == "arrow_function" and p.child_by_field_name("body") is not None
+                                   and p.child_by_field_name("body").id == n.id):
+        f = p
+        while f is not None and f.type not in JS_FUNCTIONS:
+            f = f.parent
+        if f is None:
+            return None
+        ret = f.child_by_field_name("return_type")
+        if ret is not None and ret.named_children:
+            text = _text(ret.named_children[0])
+            m = re.match(r"^Promise\s*<(.*)>$", text, re.S)
+            return ("type", m.group(1) if m else text)
+        e = _js_context(f, depth + 1) if f.type != "method_definition" else None
+        return ("fret", e) if e else None
+    return None
+
+
+JS_FUNCTIONS = ("arrow_function", "function_expression", "function_declaration", "method_definition", "generator_function")
+
+
+def js_returns(node: ts.Node) -> list[tuple]:
+    """What a function without a written return type gives back: (expression, where) for each `return x`."""
+    f, todo = None, [node]
+    while todo and f is None:
+        n = todo.pop(0)
+        if n.type in JS_FUNCTIONS:
+            f = n
+        elif n.type in ("lexical_declaration", "variable_declaration", "variable_declarator", "public_field_definition",
+                        "export_statement", "pair", "parenthesized_expression", "field_definition"):
+            todo += n.named_children
+    body = f.child_by_field_name("body") if f is not None else None
+    if body is None or f.type == "generator_function":
+        return []
+    held = (lambda e: ("wrap", e, "Promise") if e else None) if any(c.type == "async" for c in f.children) else (lambda e: e)
+    if body.type != "statement_block":
+        return [(held(expr_of(body)), body.start_byte)]
+    out, todo = [], list(body.named_children)
+    while todo:
+        n = todo.pop()
+        if n.type == "return_statement":
+            x = n.named_children[0] if n.named_children else None
+            if x is not None and _text(x) not in ("null", "undefined"):
+                out.append((held(expr_of(x)), x.start_byte))
+        elif n.type not in JS_FUNCTIONS and n.type not in ("class_declaration", "class"):
+            todo += n.named_children
+    return out
+
+
+def _js_params(n: ts.Node) -> dict:
+    """The parameters of a function handed to something that says what it will be called with:
+    (): MiddlewareHandler => async (c, next) => …, app.get('/', ({ req }) => …)."""
+    ps = n.child_by_field_name("parameters") or n.child_by_field_name("parameter")
+    pats = [ps] if ps is not None and ps.type == "identifier" else \
+        [p.child_by_field_name("pattern") if p.child_by_field_name("type") is None else None for p in
+         (ps.named_children if ps is not None else []) if p.type in ("required_parameter", "optional_parameter", "identifier")]
+    own: dict = {}
+    if any(p is not None for p in pats):
+        e = _js_context(n)
+        for j, p in enumerate(pats if e else []):
+            if p is not None and p.type in ("identifier", "object_pattern"):
+                _js_binds(p, ("fparam", e, j), own)
+    return own
+
+
 def _block_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
     """JavaScript and Rust: a `let` holds from where it stands to the end of its block, and a later one of the
     same name takes over: `let m = cmd.try_get(); let m = m.unwrap();`. Rust's patterns bind for one arm or body."""
@@ -1033,6 +1126,10 @@ def _block_scopes(lang: str, node: ts.Node) -> list[tuple[int, int, dict]]:
                             _js_binds(d.child_by_field_name("name"), e, own)
                 if own:
                     out.append((st.end_byte, n.end_byte, own))
+        elif not rust and n.type in ("arrow_function", "function_expression", "generator_function"):
+            own = _js_params(n)
+            if own:
+                out.append((n.start_byte, n.end_byte, own))
         elif rust and n.type in ("if_expression", "while_expression"):
             body = n.child_by_field_name("consequence") or n.child_by_field_name("body")
             todo = [n.child_by_field_name("condition")]

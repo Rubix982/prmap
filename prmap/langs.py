@@ -16,7 +16,7 @@ import tree_sitter as ts
 from .model import Call, Def, Param  # noqa: F401 (re-exported)
 from .syntax import (args_node, inner_scopes, pattern_names, _member_parts, CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
                      _sig, _strip_generics, _text, _unwrap, arg_compat, call_shape, call_type_args, class_bases,
-                     describe_arg, expr_of, owner_expr, fit, js_function_arg, marks_of, modifiers_of, params_node, parse_params,
+                     describe_arg, expr_of, owner_expr, fit, js_function_arg, js_returns, marks_of, modifiers_of, params_node, parse_params,
                      receiver_node, receiver_of, returns_of, declared_return, type_params_of, visibility,
                      _lambda_param_names, _lambda_param_types)
 from .typetext import args_of, clean, type_name
@@ -119,6 +119,7 @@ class FileTypes:
     iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
     homes: set = field(default_factory=set)  # JavaScript, Rust: the classes, structs, enums and traits declared here
     mods: set = field(default_factory=set)  # Rust: the modules written inside this file
+    shapes: dict = field(default_factory=dict)  # TypeScript: interface or alias -> ([(type parameter, default)], text)
     module: "Def | None" = None  # owns the calls in module-level expressions
 
 
@@ -233,7 +234,7 @@ class Extractor:
                 return ("member", ("type", d.container), name) if d.container else None
             b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter", "await", "enter", "recv", "item", "dparam", "wrap"):
+        if k in ("index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b, *e[2:]) if b else None
         if k == "each":
@@ -244,6 +245,9 @@ class Extractor:
         if k == "call":
             c = self._calls_at.get(e[1])
             return ("call", c) if c is not None else None
+        if k == "argof":  # what the called method takes there
+            c = self._calls_at.get(e[1])
+            return ("argof", c, e[2]) if c is not None else None
         return None
 
     def _outer_scope(self, node: ts.Node) -> tuple[dict, dict]:
@@ -353,6 +357,8 @@ class Extractor:
         self._lambda_scopes(d, d.calls)
         self._add_inner_scopes(node)
         self._bind_calls(d, d.calls, types, held)
+        if self.family == "js" and not d.returns and d.kind not in ("constructor", "test", "callback"):
+            d.gives = [self._bind(e, d, types, held, at=pos) if e else None for e, pos in js_returns(node)]
         if d.container and d.kind == "method" and self.lang == "python":  # self.repo = Repo() in setUp, connect, …
             late = self._late_fields.setdefault(d.container, {})
             for k in {k for k in (*types, *held) if k.startswith("self.")} - set(self.field_types.get(d.container, {})):
@@ -427,6 +433,8 @@ class Extractor:
             name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
             if name is not None and value is not None and value.type == "function_type":
                 ft.aliases[_text(name)] = (list(type_params_of(lang, node)), clean(_text(value)))
+            if name is not None and value is not None:
+                self._note_shape(_text(name), node, value)
         elif t == "type_item":  # Rust
             name, ty = node.child_by_field_name("name"), node.child_by_field_name("type")
             if name is not None and ty is not None:
@@ -456,6 +464,20 @@ class Extractor:
                             "i" if kws.get("contravariant") == "True" else "n"
                     elif re.match(r"^(typing\.|collections\.abc\.)?Callable\[", rt):
                         ft.aliases[_text(left)] = ([], clean(rt))
+
+    def _note_shape(self, name: str, node: ts.Node, value: ts.Node):
+        """TypeScript: what an interface or alias stands for, as text, read when a callback needs it."""
+        tp = node.child_by_field_name("type_parameters")
+        tps = []
+        for p in tp.named_children if tp is not None else []:
+            dflt = p.child_by_field_name("value")
+            tps.append((_text(p.child_by_field_name("name")), clean(_text(dflt.named_children[0]))
+                        if dflt is not None and dflt.named_children else None))
+        text = _text(value)
+        have = self.types.shapes.get(name)  # an interface written twice in one file is one interface
+        if have is not None and node.type == "interface_declaration" and have[1].startswith("{"):
+            text = have[1].rstrip()[:-1] + ";" + text.lstrip()[1:]
+        self.types.shapes[name] = (tps, text)
 
     def _is_global(self, node: ts.Node) -> bool:
         p = node.parent
@@ -647,6 +669,8 @@ class Extractor:
                     self.types.interfaces.add(_text(nm))
                     self.types.homes.add(_text(nm))
                     self.bases.setdefault(_text(nm), set()).update(class_bases(self.lang, node))
+                    if node.child_by_field_name("body") is not None:
+                        self._note_shape(_text(nm), node, node.child_by_field_name("body"))
             inner_type = node.type == "type_item" and bool(scope)  # an impl's `type Error = …` is not a type of the file
             if node.type in ("struct_item", "enum_item", "union_item", "type_item", "type_alias_declaration") and not inner_type:
                 self._declare(node)

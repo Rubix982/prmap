@@ -393,8 +393,9 @@ def measure(name: str, slug: str, at) -> dict:
             if c["path"] in read and b["kind"] != "alias":
                 mine[(to, (c["path"], c["name"]))] = (c["confidence"], c["line"], c.get("via"), c.get("code", ""))
     for e, wide in around_it.items():
-        if e not in mine and wide in mine and wide not in truth and e in truth:
-            truth[wide] = truth.pop(e)
+        if e not in mine and wide in mine and e in truth:  # several callbacks on one method: one link each way
+            truth.setdefault(wide, truth[e])
+            del truth[e]
     out = {"name": name, "missed": [], "wrong": [], "n": collections.Counter()}
     for e, (kind, line) in truth.items():
         out["n"][kind] += 1

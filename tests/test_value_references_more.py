@@ -34,6 +34,36 @@ export class Repo {
 export class Plain { save(x: number) { return x } }
 export const make = (): { repo: Repo } => ({ repo: new Repo(1) })
 export const shared = new Repo(2)
+export class Ctx extends Repo {
+  inner = new Repo(1)
+  get status(): (code: number) => void { return () => { return x } }
+  run: (x: number) => number = (x) => { return x }
+}
+type Handler0<E> = (c: Ctx, next: Next) => E
+type Middle<E = any> = (
+  c: Ctx,
+  next: Next
+) => Promise<E | void>
+export type Handler<E = any> = Handler0<E> | Middle<E>
+interface Get<E> {
+  <P extends string = '/'>(handler: Handler<E>): AppBase<E>
+  <P extends string = '/'>(...handlers: [Handler<E> & P, Handler<E>]): AppBase<E>
+  <P>(path: P, handler: Handler<E>): AppBase<E>
+  <P>(path: P, ...handlers: [Handler<E> & P, Handler<E>]): AppBase<E>
+}
+class AppBase<E = any> {
+  get!: Get<E>
+  failed = (handler: (err: Error, c: Ctx) => void) => this
+  other(handler: (c: Plain) => void) { return this }
+}
+export class App<E = any> extends AppBase<E> {}
+export interface Options {
+  port?: number
+  fetch: Handler
+}
+export function serve(options: Options) { return options }
+export const fresh = () => { const r = new Repo(1); return r }
+export const later = async () => new Repo(1)
 """
 TS_CASES = {  # a function body -> what it reaches
     "passed": ("reg(target)", "target"),
@@ -59,6 +89,23 @@ TS_CASES = {  # a function body -> what it reaches
     "through_a_barrel": ("reg(viaIndex)", "target"),
     "workspace_package": ("reg(fromPackage)", "target"),
     "path_alias": ("reg(fromAlias)", "target"),
+    # callbacks whose parameters are typed by what they are handed to
+    "handler": ("app.get('/', (c) => c.save(1))", "Repo.save"),
+    "handler_alone": ("app.get((c) => c.save(1))", "Repo.save"),
+    "handler_after_others": ("app.get('/', mw, (c, next) => c.save(1))", "Repo.save"),
+    "handler_in_a_chain": ("app.get('/', mw).get('/a', mw).get('/b', (c) => { c.save(1) })", "Repo.save"),
+    "handler_property": ("app.get('/', (c) => reg(c.size))", "Repo.size"),
+    "handler_taken_apart": ("app.get('/', ({ inner }) => inner.save(1))", "Repo.save"),
+    "handler_of_an_error": ("app.failed((err, c) => c.save(1))", "Repo.save"),
+    "handler_returned": ("return ((): Handler => async (c, next) => { c.save(1) })()", "Repo.save"),
+    "handler_declared": ("const h: Handler = (c) => c.save(1); return h", "Repo.save"),
+    "handler_in_options": ("serve({ port: 1, fetch: (c) => c.save(1) })", "Repo.save"),
+    "handler_satisfies": ("return { fetch: (c) => c.save(1) } satisfies Options", "Repo.save"),
+    "helper_without_a_type": ("const r = fresh(); r.save(1)", "Repo.save"),
+    "async_helper": ("const go = async () => { const r = await later(); r.save(1) }; return go", "Repo.save"),
+    "getter_of_a_function": ("const c: Ctx = get(); c.status(204)", "Ctx.status"),
+    "field_holding_a_function": ("const c: Ctx = get(); c.run(1)", "Ctx.run"),
+    "handler_of_another_type": ("app.other((c) => c.save(1))", "Plain.save"),
     # not the repo's function
     "parameter_of_that_name": ("return [1].map((target) => target)", None),
     "local_of_that_name": ("const target = 1; reg(target)", None),
@@ -71,14 +118,16 @@ TS_CASES = {  # a function body -> what it reaches
 
 @pytest.fixture(scope="module")
 def ts_links(tmp_path_factory):
-    head = """import { target, Repo, Plain, shared } from './lib'
+    head = """import { target, Repo, Plain, shared, App, Ctx, serve, fresh, later } from './lib'
+import type { Handler, Options } from './lib'
 import * as lib from './lib'
 import { target as aimed, Repo as Store } from './lib'
 import { viaIndex } from './barrel'
 import { target as fromPackage } from '@acme/lib'
 import { target as fromAlias } from '@/lib'
 import { external } from 'elsewhere'
-declare const opts: any, get: any, reg: any, use: any
+declare const opts: any, get: any, reg: any, use: any, mw: any
+const app = new App()
 """
     files = {
         "package.json": '{"name": "@acme/app"}',

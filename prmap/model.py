@@ -59,6 +59,7 @@ class Def:
     this_type: str | None = None  # C# extension methods: the type of the `this` parameter
     var_types: dict = field(default_factory=dict)  # parameters and locals with a written type
     modifiers: set = field(default_factory=set)  # static, abstract, virtual, override, ... as written
+    gives: list = field(default_factory=list)  # JavaScript, no return type written: what each `return x` gives, see Typer
     ret_text: str | None = None  # the return type exactly as declared, void and Task included
     locals: set = field(default_factory=set)  # every name bound inside it: f() then calls the local, not a def
     has_body: bool = True  # False for an interface or abstract method declared without code

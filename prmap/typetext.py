@@ -98,10 +98,29 @@ FACTORY = re.compile(r"^(From[A-Z]\w*|Create\w*|New\w*|Parse|StartNew|of\w*|from
 _MODS = re.compile(r"\b(mut|const|readonly|ref|out|in|dyn|impl|scoped|final|volatile|unsafe|params|this)\b|[&*]")
 
 
+def _members_apart(text: str) -> str:
+    """TypeScript separates the members of an object type by a new line alone: on one line they need a `;`."""
+    out, stack = [], []
+    for i, ch in enumerate(text):
+        if ch in "{([<":
+            stack.append(ch)
+        elif ch in "})]" or (ch == ">" and text[i - 1:i] != "="):
+            if stack:
+                stack.pop()
+        elif ch == "\n" and stack and stack[-1] == "{":
+            before, after = text[:i].rstrip()[-2:], text[i:].lstrip()[:1]
+            if before and before[-1] not in "{;,|&=:?(<" and before != "=>" and after and after not in "}|&,;?:=)>.":
+                out.append(";")
+        out.append(ch)
+    return "".join(out)
+
+
 def clean(text: str | None) -> str | None:
     """One line, single spaces, no quotes (Python forward references), no outer modifiers."""
     if not text:
         return None
+    if "\n" in text and "{" in text:
+        text = _members_apart(text)
     t = re.sub(r"\s+", " ", text).strip()
     if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'":
         t = t[1:-1].strip()

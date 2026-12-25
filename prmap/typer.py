@@ -8,6 +8,7 @@ import re
 from .imports import EXTERNAL
 from .model import Call, Def
 from .resolve import LEXICAL, Index, _drop_receiver, _library_type, resolve
+from .tstypes import SAME_MEMBERS, shape
 from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
                        mentions, split, substitute, top_args, type_name, unify, unify_class)
 
@@ -97,7 +98,13 @@ class Typer:
             return []  # an ordinary variable or field, as most names are
         self._prepare(call, caller)
         if self._delegate_field(call, caller) is not None:
-            return []  # state.callback(...): calling a function-typed field, not a method
+            # state.callback(...): calling a function-typed field, not a method. A getter that gives back a
+            # function still runs: c.status(204) with `get status(): (code) => void`. So does a function written as
+            # the field's value: fetch: Fetch = (request) => { … }.
+            out = [(d, c) for d, c in resolve(call, caller, self.idx) if d.accessor == "get"
+                   or call.name in self.idx.file_members.get((d.path, d.container), {})] if caller.family == "js" else []
+            self.memo[key] = out
+            return out
         out = resolve(call, caller, self.idx)
         self.memo[key] = out
         # What each lambda argument returns can only be typed once its parameters are known, and
@@ -123,6 +130,16 @@ class Typer:
             if g is None and caller.container and caller.lang in ("csharp", "java"):
                 g = self.member_of(caller.container, e[1], caller)  # a bare name is the class's own member there
             return g
+        if k == "fparam" and caller.family == "js":  # (): MiddlewareHandler => async (c, next) => …
+            if e[1][0] == "argof":
+                return self.lambda_param(e[1][1], e[1][2], e[2], caller)
+            t = self.type_of(e[1], caller, depth + 1)
+            return self._agree([ps for ps, _ in self.js_functions(t, caller.path)], e[2]) if t else None
+        if k == "fret" and caller.family == "js":
+            t = self.type_of(e[1], caller, depth + 1)
+            return self._same_class([r for _, r in self.js_functions(t, caller.path)]) if t else None
+        if k == "argof" and caller.family == "js":  # serve({ fetch: (req) => … }): what serve takes there
+            return self._same_class(self.js_slots(e[1], e[2], caller))
         if k == "lparam":
             return self.lambda_param(e[1], e[2], e[3], caller)
         if k == "each":  # a variable set more than once: its type if every value has it
@@ -218,10 +235,14 @@ class Typer:
                 if nm == name and ty and ty != "object":
                     return ty
             return None
+        fam = caller.family
+        if fam == "js":
+            t = self.js_member(owner, name, caller.path)
+            if t:
+                return t
         cls = type_name(owner, caller.container, caller.lang)
         if not cls:
             return None
-        fam = caller.family
         lib = LIBRARY.get(fam, {})
         for c in self.idx.lineage(fam, cls):
             t = self.idx.members.get((fam, c), {}).get(name)
@@ -241,6 +262,10 @@ class Typer:
         goes into (Func<ResilienceContext, TState, …> with TState filled in from the other arguments), or,
         for a library collection method like map or ForEach, one item of the collection."""
         found = self.targets(call, caller)
+        if caller.family == "js":
+            t = self._agree([ps for s in self.js_slots(call, i, caller) for ps, _ in self.js_functions(s, caller.path)], j)
+            if t:
+                return t
         outs = set()
         for d, _ in found:
             slots = [p for p in d.params or [] if p.kind in ("req", "opt")]
@@ -270,6 +295,149 @@ class Typer:
             recv = call.recv_type or (self.type_of(call.recv_expr, caller) if call.recv_expr is not None else None)
             return element(recv, "iter", caller.lang) if recv else None
         return None
+
+    # ---- TypeScript: what a declared type says about functions and members
+    def js_open(self, text: str | None, path: str, depth: int = 0, env: dict | None = None):
+        """The plain types behind `text`, written in `path`: aliases followed, unions and intersections taken apart.
+        Each is (shape, the file its names are from, what its type parameters stand for)."""
+        if not text or depth > 8:
+            return
+        path = getattr(text, "path", path)
+        env = env or {}
+        if text in env:
+            got = env[text]
+            if got:
+                yield from self.js_open(got, path, depth + 1)
+            return
+        s = shape(str(text))
+        if s[0] in ("any-of", "all-of"):
+            for x in s[1]:
+                yield from self.js_open(x, path, depth + 1, env)
+        elif s[0] == "member":
+            t = next((m for m in [self.js_member(self._fill(s[1], env, path), s[2], path, depth + 1)] if m), None)
+            yield from self.js_open(t, path, depth + 1)
+        elif s[0] == "ref" and s[1] in SAME_MEMBERS and s[2]:
+            yield from self.js_open(s[2][0], path, depth + 1, env)
+        elif s[0] == "ref":
+            at = self.idx.origin(s[1], path)
+            known = self.idx.shapes.get(at) if at else None
+            if known is None:
+                yield s, path, env
+                return
+            tps, body = known
+            args = [self._fill(a, env, path) for a in s[2]]
+            env2 = {n: args[i] if i < len(args) else Located(dflt, at[0]) if dflt and dflt != n else None
+                    for i, (n, dflt) in enumerate(tps)}
+            for b in self.idx.file_bases.get(at, ()):  # interface A extends B
+                yield from self.js_open(b, at[0], depth + 1)
+            yield from self.js_open(body, at[0], depth + 1, env2)
+        else:
+            yield s, path, env
+
+    @staticmethod
+    def _fill(text: str | None, env: dict, path: str) -> str | None:
+        """A type text with its type parameters filled in, remembering the file its names are from."""
+        if not text:
+            return None
+        if text in env:
+            return env[text] or None
+        return Located(substitute(text, {k: v for k, v in env.items() if v}), path)
+
+    def js_functions(self, text: str | None, path: str) -> list[tuple[list, str | None]]:
+        """The ways a value of this type can be called: (parameters as (name, type, is it ...rest), result)."""
+        out = []
+        for s, at, env in self.js_open(text, path):
+            for ps, ret in [s[1:]] if s[0] == "fn" else s[3] if s[0] == "object" else ():
+                out.append(([(n, self._fill(t, env, at), rest) for n, t, rest in ps], self._fill(ret, env, at)))
+        return out
+
+    def js_member(self, owner: str | None, name: str, path: str, depth: int = 0) -> str | None:
+        """The type of a member as the class, interface or object type of `owner` declares it."""
+        if depth > 6:
+            return None
+        found = []
+        for s, at, env in self.js_open(owner, path, depth):
+            if s[0] == "object":
+                t = self._fill(s[1].get(name), env, at)
+                found += [t] if t else []
+            elif s[0] == "ref":
+                todo, seen = [self.idx.origin(s[1], at)], set()
+                while todo:
+                    c = todo.pop(0)
+                    if c is None or c in seen:
+                        continue
+                    seen.add(c)
+                    t = self.idx.file_members.get(c, {}).get(name)
+                    if t:
+                        found.append(Located(t, getattr(t, "path", c[0])))
+                        break
+                    todo += [self.idx.origin(b, c[0]) for b in sorted(self.idx.file_bases.get(c, ()))]
+        return self._same_class(found)
+
+    def js_called(self, call: Call, caller: Def) -> list[tuple[list, str | None]]:
+        """The call signatures of what is called when that is a value, not a method: app.get, where `get` is a
+        field declared as an interface with one signature for each number of handlers."""
+        if call.plain:
+            t = self.type_of(call.callee, caller) if call.callee is not None else self.global_type(call.name, caller)
+        else:
+            t = self.js_member(call.recv_type, call.name, caller.path) if call.recv_type else None
+        sigs = self.js_functions(t, caller.path) if t else []
+        if not sigs and call.recv_type and not call.plain:  # a method an interface declares: store.each(cb)
+            for s, at, env in self.js_open(call.recv_type, caller.path):
+                for ps, ret in s[2].get(call.name, ()) if s[0] == "object" else ():
+                    sigs.append(([(n, self._fill(x, env, at), rest) for n, x, rest in ps], self._fill(ret, env, at)))
+        n = len(call.arg_info)
+        fit = [s for s in sigs if self._fits(s[0], n)]
+        return fit or sigs
+
+    def _fits(self, ps: list, n: int) -> bool:
+        if not ps or not ps[-1][2]:
+            return n <= len(ps)
+        s = shape(str(ps[-1][1] or ""))
+        return n == len(ps) - 1 + len(s[1]) if s[0] == "tuple" else n >= len(ps) - 1
+
+    def js_slots(self, call: Call, i: int, caller: Def) -> list[str]:
+        """The types argument i of this call may have: one for each method or signature it can go to."""
+        out = []
+        found = self.targets(call, caller)
+        sigs = [([(p.name, self._bound_of(d, p.type_text, call), p.kind == "var") for p in d.params or []], None)
+                for d, _ in found] or self.js_called(call, caller)
+        for ps, _ in sigs:
+            if i < len(ps) and not ps[i][2]:
+                t = ps[i][1]
+            elif ps and ps[-1][2] and ps[-1][1]:  # ...handlers: [H, H], ...handlers: H[]
+                t = ps[-1][1]
+                s = shape(str(t))
+                at = getattr(t, "path", caller.path)
+                t = s[1][i - len(ps) + 1] if s[0] == "tuple" and i - len(ps) + 1 < len(s[1]) else \
+                    s[1] if s[0] == "list" else s[2][0] if s[0] == "ref" and s[1] in ("Array", "ReadonlyArray") and s[2] else None
+                t = Located(t, at) if t else None
+            else:
+                t = None
+            if t:
+                out.append(t)
+        return out
+
+    def _bound_of(self, d: Def, text: str | None, call: Call) -> str | None:
+        """A parameter's type, its type parameters filled in from the call; one left open counts as its bound."""
+        if not text:
+            return None
+        t = substitute(text, self.bindings(d, call))
+        return Located(d.tparams.get(t) or t, d.path)
+
+    def _agree(self, lists: list[list], j: int) -> str | None:
+        """The type of parameter j, when all the function types that name one name the same class."""
+        ts = []
+        for ps in lists:
+            if j < len(ps) and not ps[j][2]:
+                ts.append(ps[j][1])
+        return self._same_class([t for t in ts if t])
+
+    @staticmethod
+    def _same_class(ts: list) -> str | None:
+        ts = [t for t in ts if t and t not in ("any", "unknown", "object", "never")]
+        heads = {type_name(t, None, "typescript") or str(t) for t in ts}
+        return ts[0] if len(heads) == 1 else None
 
     def global_type(self, name: str, caller: Def) -> str | None:
         """A module-level variable seen from the caller: its own file's, its Go package's, or imported."""
@@ -319,26 +487,35 @@ class Typer:
         self.rmemo[key] = out
         return out
 
-    def _delegate_text(self, t: str | None, fam: str) -> str | None:
+    def _delegate_text(self, t: str | None, fam: str, path: str = "") -> str | None:
         """What calling a value of type t gives back, if t is a function type: None when it is not one."""
         if not t:
             return None
+        if fam == "js":
+            fns = self.js_functions(t, path)
+            if fns:
+                r = self._same_class([r for _, r in fns])
+                return "" if r in (None, "void") else r
         r = delegate_return(self.idx.alias_text(fam, t) or t)
         return None if r is None else ("" if r in ("void", "()", "None") else r)
 
     def _delegate_field(self, call: Call, caller: Def) -> str | None:
         if call.kind != "other" or not call.recv_type:
             return None
-        return self._delegate_text(self.member_of(call.recv_type, call.name, caller), caller.family)
+        return self._delegate_text(self.member_of(call.recv_type, call.name, caller), caller.family, caller.path)
 
     def _returns(self, call: Call, caller: Def) -> str | None:
         fam = caller.family
         if call.plain and caller.kind != "module" and call.name in caller.locals and (
                 caller.family not in LEXICAL or (getattr(call, "_bound", None) or (0, False))[1]):
             # factory() or state(context) where the name is a parameter, a local or a lambda's parameter
-            r = self._delegate_text(self.type_of(call.callee, caller) if call.callee is not None else None, fam)
+            r = self._delegate_text(self.type_of(call.callee, caller) if call.callee is not None else None, fam, caller.path)
             return r or None
         found = self.targets(call, caller)
+        if fam == "js" and (not found or all(c == "likely" or d.accessor for d, c in found)):
+            t = self._same_class([r for _, r in self.js_called(call, caller)])  # app.get(…).post(…)
+            if t:
+                return call.recv_type if t == "this" else t
         field = self._delegate_field(call, caller)
         if field is not None:
             return field or None  # state.callback(...) on a (Func<…> callback, TState state) tuple
@@ -352,6 +529,10 @@ class Typer:
                     t = self._own_names(t, d)
                 if t:
                     types.add(Located(t, d.path) if d.kind == "constructor" or fam in ("go", "js", "rust") else t)
+            elif d.gives:  # no return type written: what its return statements give
+                t = self.type_of(("each", d.gives) if None not in d.gives else None, d)
+                if t:
+                    types.add(t if isinstance(t, Located) else Located(t, d.path))
         if len(types) == 1:
             return types.pop()
         if found:

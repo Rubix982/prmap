@@ -69,6 +69,8 @@ class Index:
     file_bases: dict = field(default_factory=dict)  # (file, class) -> its direct bases as named there (the same two)
     traits: dict = field(default_factory=dict)  # Rust trait -> the files that declare one
     mods: dict = field(default_factory=dict)  # Rust file -> the modules written inside it
+    shapes: dict = field(default_factory=dict)  # TypeScript: (file, type name) -> (type parameters, text)
+    file_members: dict = field(default_factory=dict)  # JavaScript: (file, class) -> member -> type text
     layout: RepoLayout | None = None
     _anc: dict = field(default_factory=dict)
     _names: dict = field(default_factory=dict)
@@ -361,6 +363,9 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
             for cls, bs in ft.bases.items():
                 idx.file_bases[(path, cls)] = bs
             idx.mods[path] = ft.mods
+            idx.shapes.update({(path, n): s for n, s in ft.shapes.items()})
+            if fam == "js":
+                idx.file_members.update({(path, c): m for c, m in ft.members.items() if m})
             for c in ft.interfaces if fam == "rust" else ():
                 idx.traits.setdefault(c, set()).add(path)
         for c in ft.homes:
