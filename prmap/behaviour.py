@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import textwrap
 
-from .langs import parse
+from .langs import cs_all_branches, parse
 from .model import Def
 
 RETURNS = {"return_statement", "return_expression"}
@@ -50,7 +50,7 @@ def _is_panic(node, lang: str) -> bool:
 
 def facts(d: Def) -> dict[str, list[str]]:
     """What the method can return, raise and write, as written."""
-    tree = parse(d.lang, _source(d).encode())
+    tree = parse(d.lang, cs_all_branches(d.lang, _source(d).encode()))
     out: dict[str, set] = {k: set() for k in KINDS}
     receiver = None
     if d.lang == "go":

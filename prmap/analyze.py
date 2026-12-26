@@ -14,6 +14,7 @@ from pathlib import Path
 from . import gitio
 from .highlight import highlight
 from .imports import Imported, RepoLayout, parse_imports
+from .java import JavaNames, plain, unmarked
 from .langs import FAMILY, extract, extract_full, lang_for
 from .model import Def
 from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty,
@@ -30,7 +31,7 @@ SKIP_DIRS = {
     "site-packages", "__pycache__", ".git", "target", "out", "coverage", ".next", ".nuxt",
     "bower_components", ".tox", ".mypy_cache", "generated", "__generated__",
 }
-MAX_FILE_BYTES = 400_000
+MAX_FILE_BYTES = 1_000_000
 MAX_DIFF_ROWS = 400
 CONTEXT_LINES = 30  # around a method whose file is not carried whole (see FULL_FILES_BUDGET)
 FULL_FILES_BUDGET = 1_500_000  # bytes of code: changed files carried whole, smallest first, up to this
@@ -427,12 +428,16 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             m = re.search(r"^module\s+(\S+)", gomod.decode("utf-8", "replace"), re.M)
             layout.go_module = m.group(1) if m else None
         # Packages that live in this repo: imports of them are not "outside the repo".
-        for manifest in [p for p in layout.paths if posixpath.basename(p) in ("package.json", "Cargo.toml", "go.mod",
-                                                                                "pyproject.toml", "setup.cfg")]:
+        for manifest in [p for p in sorted(layout.paths) if posixpath.basename(p) in (
+                "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "setup.cfg", "jsconfig.json")
+                or re.fullmatch(r"tsconfig[\w.-]*\.json", posixpath.basename(p))]:
             if skip_path(manifest):
                 continue
             raw = blobs.read(head_sha, manifest)
-            text = raw.decode("utf-8", "replace") if raw else ""
+            text = raw.decode("utf-8", "replace") if raw and len(raw) <= MAX_FILE_BYTES else ""
+            layout.add_manifest(manifest, text)
+            if posixpath.basename(manifest).startswith(("tsconfig", "jsconfig")):
+                continue
             if manifest.endswith("package.json"):
                 m = re.search(r'"name"\s*:\s*"([^"]+)"', text)
             elif manifest.endswith("go.mod"):
@@ -441,6 +446,11 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 m = re.search(r'^name\s*=\s*["\']([^"\']+)["\']', text, re.M)
             if m:
                 layout.local_packages.add(m.group(1).replace("-", "_") if not manifest.endswith(("package.json", "go.mod")) else m.group(1))
+        java_names = JavaNames()
+        for p in [p for p in head_paths if p.endswith(".java")]:
+            src = blobs.read(head_sha, p)
+            if src is not None and len(src) <= MAX_FILE_BYTES:
+                java_names.add(p, src)
         for p in head_paths:
             if time.time() - t0 > time_limit:
                 unread.setdefault(p, "not read: prmap ran out of time")
@@ -463,7 +473,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             except Exception as e:  # a strange import line costs that file its imports, nothing more
                 log(f"could not read imports of {p}: {e}")
             try:
-                head_defs[p], health, file_types[p] = extract_full(p, src)
+                head_defs[p], health, file_types[p] = extract_full(p, src, java_names if p.endswith(".java") else None)
                 if health == "partial":
                     partly_read.append(p)
             except Exception as e:  # a grammar hiccup should not sink the whole map
@@ -476,7 +486,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                     unread.setdefault(c.path, f"too large to read (over {MAX_FILE_BYTES // 1000} KB), so its methods are not on the map")
                 elif src is not None:
                     try:
-                        old_defs[c.old_path] = extract(c.old_path, src)
+                        old_names = java_names.but(c.new_path or c.old_path, src) if c.old_path.endswith(".java") else None
+                        old_defs[c.old_path] = extract(c.old_path, src, old_names, c.new_path)
                         lines_base[c.old_path] = file_lines(src)
                         hl_base[c.old_path] = highlight(c.old_path, src)
                     except Exception as e:
@@ -545,7 +556,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             note = f"Moved from {o.path}"
         elif o.path != n.path:
             note = f"Moved from {o.path} and renamed from {o.qual}"
-        elif o.qual != n.qual and o.container != n.container:
+        elif o.qual != n.qual and plain(o.container or "") != plain(n.container or ""):
             note = f"Moved from {o.qual}"
         else:
             note = f"Renamed from {o.qual}"
@@ -564,6 +575,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     idx = build_index(all_head, deleted, file_types)
     idx.crate_roots = layout.crate_roots
     idx.imports = imports_by_path
+    idx.java_imports = java_names.imports
+    idx.java_packages = {p for p in java_names.package.values() if p} if java_names.imports else set()
+    idx.layout = layout
     head_box = {b.d.key: b for b in boxes.values() if b.status != "deleted"}
     del_box = {id(b.d): b for b in boxes.values() if b.status == "deleted"}
 
@@ -775,6 +789,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         budget -= size
         sources[key] = {"lines": lines, "spans": [(hl or {}).get(i + 1) or [] for i in range(len(lines))]}
 
+    labels: dict[int, str | None] = {}  # how a framework reaches each method, kept between the walks
     out_boxes = []
     for b in boxes.values():
         d = b.d
@@ -847,7 +862,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "base_side": b.status == "deleted",
             "reach": (reach(d, [(c["def"], c["confidence"], c["line"], c.get("via"),
                                  None if c["confidence"] == "sure" else why_inferred(d, c.get("call"), c.get("via")))
-                                for c in callers_of.get(b.id, {}).values()], up)
+                                for c in callers_of.get(b.id, {}).values()], up, labels)
                       if b.status in ("added", "modified") and not is_test_path(d.path) and d.kind != "test" else None),
             # What it does differently: returns, raises, early exits and fields written, old code against new.
             "behaviour": (behaviour_diff(b.old, d) if b.status == "modified" and b.old is not None
@@ -976,7 +991,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     if meta.get("slug") and meta.get("pr"):
         blob_base = f"https://github.com/{meta['slug']}/blob/"
 
-    return {
+    out = {
         "meta": {**meta, "base_sha": mb, "head_sha": head_sha, "blob_base": blob_base,
                  "generated": time.strftime("%Y-%m-%d %H:%M")},
         "summary": {"added": n_add, "modified": n_mod, "deleted": n_del, "outside_callers": n_ctx,
@@ -998,3 +1013,5 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         "stopped_early": int(time_limit) if out_of_time or any(v.startswith("not read: prmap ran out")
                                                                for v in unread.values()) else 0,
     }
+    marked = java_names.mixed or any("ǂ" in (d.container or "") for d in [*all_head, *deleted])
+    return unmarked(out) if marked else out

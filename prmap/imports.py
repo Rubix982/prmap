@@ -8,11 +8,13 @@ functions share the name. A name imported from outside the repo is not linked to
 from __future__ import annotations
 
 import bisect
+import json
 import posixpath
 import re
 import sys
 from dataclasses import dataclass, field
 
+MODULE = " module"  # a key for JavaScript files that import or export: a name they do not declare is not another file's
 EXTERNAL = None  # the import points outside the repo
 
 
@@ -28,7 +30,58 @@ class RepoLayout:
     go_module: str | None = None
     crate_roots: list[str] = field(default_factory=list)  # deepest first
     local_packages: set[str] = field(default_factory=set)  # package.json names, workspace crates, go modules
+    crates: dict[str, str] = field(default_factory=dict)  # Rust crate name, as code writes it -> its folder
+    js_packages: dict[str, tuple] = field(default_factory=dict)  # package.json name -> (folder, the parsed file)
+    tsconfigs: dict[str, dict] = field(default_factory=dict)  # path -> the parsed file
     _by_suffix: dict[str, list[str]] = field(default_factory=dict)
+    _aliases: dict[str, dict] = field(default_factory=dict)
+
+    def add_manifest(self, path: str, text: str):
+        """What package.json, Cargo.toml and tsconfig.json say about names that lead to files of this repo."""
+        base, folder = posixpath.basename(path), posixpath.dirname(path)
+        if base.endswith(".json"):
+            data = _loose_json(text)
+            if base != "package.json":
+                self.tsconfigs[path] = data
+            elif isinstance(data.get("name"), str):
+                self.js_packages[data["name"]] = (folder, data)
+        elif base == "Cargo.toml":
+            m = re.search(r"^\[package\][^\[]*?^name\s*=\s*[\"']([^\"']+)", text, re.M | re.S)
+            lib = re.search(r"^\[lib\][^\[]*?^name\s*=\s*[\"']([^\"']+)", text, re.M | re.S)
+            for x in (m, lib):
+                if x:
+                    self.crates[x.group(1).replace("-", "_")] = folder
+
+    def aliases(self, folder: str) -> dict[str, list[str]]:
+        """TypeScript's `paths` for files in `folder`: "@/*" -> ["web/src/*"], from the nearest tsconfig.json."""
+        if folder not in self._aliases:
+            own = None
+            for name in ("tsconfig.json", "jsconfig.json", "tsconfig.base.json"):
+                own = own or self._paths_of(posixpath.join(folder, name))
+            self._aliases[folder] = own or (self.aliases(posixpath.dirname(folder)) if folder else {})
+        return self._aliases[folder]
+
+    def _paths_of(self, path: str, depth: int = 0) -> dict | None:
+        data = self.tsconfigs.get(path)
+        if data is None or depth > 5:
+            return None
+        folder = posixpath.dirname(path)
+        opts = data.get("compilerOptions") if isinstance(data.get("compilerOptions"), dict) else {}
+        if isinstance(opts.get("paths"), dict):
+            at = posixpath.join(folder, str(opts.get("baseUrl") or "."))
+            return {k: [posixpath.normpath(posixpath.join(at, str(x))) for x in v]
+                    for k, v in opts["paths"].items() if isinstance(v, list)}
+        more = data.get("extends") or []
+        more = more if isinstance(more, list) else [more]
+        more += [r.get("path") for r in data.get("references") or [] if isinstance(r, dict)]
+        for m in more:
+            if isinstance(m, str) and m.startswith("."):
+                to = posixpath.normpath(posixpath.join(folder, m))
+                found = next((f for f in (to, to + ".json", to + "/tsconfig.json") if f in self.tsconfigs and f != path), None)
+                got = self._paths_of(found, depth + 1) if found else None
+                if got:
+                    return got
+        return None
 
     def python_module(self, dotted: str) -> list[str]:
         """Files for a dotted module name, wherever the package lives (src/ layouts too)."""
@@ -48,24 +101,87 @@ JS_EXTS = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cts",
            "/index.ts", "/index.tsx", "/index.js", "/index.jsx")
 
 
+def _loose_json(text: str) -> dict:
+    """tsconfig.json may hold comments and trailing commas."""
+    text = re.sub(r'("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or "", text, flags=re.S)
+    text = re.sub(r'("(?:[^"\\\n]|\\.)*")|,(?=\s*[}\]])', lambda m: m.group(1) or "", text)
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _js_at(base: str, layout: RepoLayout) -> list[str]:
+    base = posixpath.normpath(base)
+    base = "" if base == "." else base
+    stem = re.sub(r"\.([mc]?js|jsx)$", "", base)  # TypeScript imports './x.js' for x.ts
+    for cand in dict.fromkeys([base, stem]):
+        for ext in JS_EXTS:
+            if (cand + ext).lstrip("/") in layout.paths:
+                return [(cand + ext).lstrip("/")]
+    return []
+
+
+def _entry(target, layout: RepoLayout, folder: str) -> list[str]:
+    """The source behind an entry of package.json: "./dist/index.mjs" is built from src/index.ts."""
+    if isinstance(target, dict):
+        for k in ("source", "types", "import", "default", "require", "module", *target):
+            got = _entry(target.get(k), layout, folder)
+            if got:
+                return got
+        return []
+    if not isinstance(target, str):
+        return []
+    t = re.sub(r"\.(d\.)?[mc]?[jt]sx?$", "", target.removeprefix("./"))
+    tries = [t] + [re.sub(r"^(dist|lib|build|out|esm|cjs)(/(esm|cjs|types|src))?/", new, t) for new in ("src/", "")]
+    for x in tries:
+        got = _js_at(posixpath.join(folder, x), layout)
+        if got:
+            return got
+    return []
+
+
+def _js_package(spec: str, from_path: str, layout: RepoLayout) -> list[str]:
+    """`@/lib/format` through tsconfig's paths, `@shop/ui/button` through the package's own package.json."""
+    for pattern, targets in layout.aliases(posixpath.dirname(from_path)).items():
+        head, star, tail = pattern.partition("*")
+        if spec == pattern or (star and spec.startswith(head) and spec.endswith(tail) and len(spec) >= len(head + tail)):
+            mid = spec[len(head):len(spec) - len(tail)] if star else ""
+            for t in targets:
+                got = _js_at(t.replace("*", mid), layout)
+                if got:
+                    return got
+    name = "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])
+    if name in layout.js_packages:
+        folder, data = layout.js_packages[name]
+        sub = spec[len(name):].strip("/")
+        exports = data.get("exports")
+        entry = exports.get("./" + sub if sub else ".") if isinstance(exports, dict) else exports if not sub else None
+        got = _entry(entry, layout, folder)
+        for k in () if sub or got else ("source", "types", "module", "main"):
+            got = got or _entry(data.get(k), layout, folder)
+        for x in () if got else (("src/" + sub, sub) if sub else ("src/index", "index", "src/main", "src/mod")):
+            got = got or _js_at(posixpath.join(folder, x), layout)
+        return got
+    return []
+
+
 def _is_local(spec: str, layout: RepoLayout, sep: str = "/") -> bool:
     return any(spec == n or spec.startswith(n + sep) for n in layout.local_packages)
 
 
 def _js_files(spec: str, from_path: str, layout: RepoLayout) -> list[str] | None:
-    if not spec.startswith("."):
-        # A package. One that lives in this repo (a monorepo: hono's adapters import 'hono'),
-        # or a path alias like @/x, says nothing for certain, so fall back to matching by name.
-        if _is_local(spec, layout) or spec.startswith(("@/", "~/", "#")):
-            return []
-        return EXTERNAL
-    base = posixpath.normpath(posixpath.join(posixpath.dirname(from_path), spec))
-    stem = re.sub(r"\.(m?js|cjs|jsx)$", "", base)  # TypeScript imports './x.js' for x.ts
-    for cand in [base, stem]:
-        for ext in JS_EXTS:
-            if cand + ext in layout.paths:
-                return [cand + ext]
-    return []
+    if spec.startswith("."):
+        return _js_at(posixpath.join(posixpath.dirname(from_path), spec), layout)
+    found = _js_package(spec, from_path, layout)
+    if found:
+        return found
+    # A package of this repo, or a path alias, that leads nowhere we can see says nothing for certain, so
+    # fall back to matching by name.
+    if _is_local(spec, layout) or spec.startswith(("@/", "~/", "#")):
+        return []
+    return EXTERNAL
 
 
 def _python_files(spec: str, from_path: str, layout: RepoLayout) -> list[str] | None:
@@ -96,25 +212,79 @@ def _go_files(spec: str, layout: RepoLayout) -> list[str] | None:
     return [p for p in layout.paths if posixpath.dirname(p) == d and p.endswith(".go")]
 
 
-def _rust_module_files(segments: list[str], from_path: str, layout: RepoLayout) -> list[str] | None:
+def rust_files(segments: list[str], from_path: str, layout: RepoLayout) -> list[str] | None:
+    """The files of a Rust module path as written in `from_path`: crate::flags, super, clap_builder::util. An
+    inline module (`mod tests { … }`) has no file, so what is around it stands in: `super` there is the file."""
     root = next((r for r in layout.crate_roots if r == "" or from_path.startswith(r + "/")), "")
-    src = posixpath.join(root, "src") if root else "src"
-    head, rest = segments[0], segments[1:]
+    head, rest = segments[0], list(segments[1:])
+    here = posixpath.dirname(from_path)
+    stem = posixpath.splitext(posixpath.basename(from_path))[0]
+    inside = here if stem in ("mod", "lib", "main") else posixpath.join(here, stem)  # a.rs is the module a/
+    extra: list[str] = []
     if head == "crate":
-        base = src
-    elif head in ("super", "self"):
-        here = posixpath.dirname(from_path)
-        stem = posixpath.splitext(posixpath.basename(from_path))[0]
-        if stem not in ("mod", "lib", "main"):
-            here = posixpath.join(here, stem)  # a.rs is the module a/
-        base = posixpath.dirname(here) if head == "super" else here
+        top = from_path[len(root):].lstrip("/").split("/")
+        if top[0] in ("tests", "benches", "examples"):  # each file there is a crate of its own
+            base = posixpath.join(root, *top[:2]) if len(top) > 2 else posixpath.join(root, top[0])
+        else:
+            base = posixpath.join(root, "src")
+    elif head == "self":
+        base, extra = inside, [from_path]
+    elif head == "super":
+        base, extra = posixpath.dirname(inside), [from_path]
+        while rest and rest[0] == "super":
+            rest.pop(0)
+            extra += _rust_module(base, layout)
+            base = posixpath.dirname(base)
+    elif head in layout.crates:
+        base = posixpath.join(layout.crates[head], "src")
     else:
+        for at in (inside, here):  # `mod common;` beside or below this file
+            found = _rust_module(posixpath.join(at, head), layout)
+            if found:
+                return _rust_down(posixpath.join(at, head), rest, layout) or found
         return [] if head.replace("-", "_") in layout.local_packages else EXTERNAL
-    if not rest:
-        return [p for p in (posixpath.join(base, "lib.rs"), posixpath.join(base, "main.rs"),
-                            base + ".rs", posixpath.join(base, "mod.rs")) if p in layout.paths]
-    target = posixpath.join(base, *rest)
-    return [p for p in (target + ".rs", posixpath.join(target, "mod.rs")) if p in layout.paths]
+    return _rust_down(base, rest, layout) or (extra + _rust_module(base, layout) if not rest else extra)
+
+
+def _rust_module(base: str, layout: RepoLayout) -> list[str]:
+    return [p for p in (posixpath.join(base, "lib.rs"), posixpath.join(base, "main.rs"), base + ".rs",
+                        posixpath.join(base, "mod.rs")) if p in layout.paths]
+
+
+def _rust_down(base: str, rest: list[str], layout: RepoLayout) -> list[str]:
+    """base::a::b: a/b.rs, or the nearest file above it, where b is a module written inside a.rs."""
+    for n in range(len(rest), 0, -1):
+        target = posixpath.join(base, *rest[:n])
+        found = [p for p in (target + ".rs", posixpath.join(target, "mod.rs")) if p in layout.paths]
+        if found:
+            return found
+    return _rust_module(base, layout) if rest else []
+
+
+def _use_tree(prefix: list[str], text: str) -> list[tuple[list[str], str]]:
+    """`a::{b, c::{self, d as e}}` -> each path, with the name it has here."""
+    out, depth, start = [], 0, 0
+    parts = []
+    for i, ch in enumerate(text):
+        depth += (ch == "{") - (ch == "}")
+        if ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    for part in [*parts, text[start:]]:
+        part = part.strip()
+        if not part or len(prefix) > 40:
+            continue
+        if part.endswith("}") and "{" in part:
+            head, _, inner = part[:-1].partition("{")
+            out += _use_tree(prefix + [x.strip() for x in head.split("::") if x.strip()], inner)
+            continue
+        path, _, local = re.sub(r"\s+", " ", part).partition(" as ")
+        segs = prefix + [x.strip() for x in path.split("::") if x.strip()]
+        if segs and segs[-1] == "self" and len(segs) > 1:
+            segs.pop()
+        if segs:
+            out.append((segs, local.strip() or segs[-1]))
+    return out
 
 
 # Import statements, matched only where their keyword starts and within a bounded window, so a hostile
@@ -125,12 +295,16 @@ WINDOW = 4000
 PY_FROM = re.compile(r"[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)")
 PY_IMPORT = re.compile(r"[ \t]*import[ \t]+([^\n#]+)")
 JS_IMPORT = re.compile(r"import\s(type\s)?([^'\";]*)['\"]([^'\"\n]{1,500})['\"]")
-JS_EXPORT_FROM = re.compile(r"export\s(\*|\{[^}]*\})\s*from\s*['\"]([^'\"\n]{1,500})['\"]")
+JS_REQUIRE = re.compile(r"(?:const|let|var)\s+(\{[^{}]*\}|[\w$]+)\s*=\s*(?:await\s+import|require)\(\s*['\"]([^'\"\n]{1,500})['\"]\s*\)")
+JS_DEFAULT = re.compile(r"export\s+default\s+(?:async\s+)?(?:function\b\s*\*?\s*|(?:abstract\s+)?class\s+)?([\w$]+)")
+JS_NAMES = r"(?:[^}/]|/(?!\*)|/\*(?:[^*]|\*(?!/))*\*/)*"  # up to the }, past a comment with `{@link x}` in it
+JS_EXPORT_LIST = re.compile(r"export\s*\{(" + JS_NAMES + r")\}(?!\s*from\b)")
+JS_EXPORT_FROM = re.compile(r"export\s(?:type\s)?(\*|\{" + JS_NAMES + r"\})\s*from\s*['\"]([^'\"\n]{1,500})['\"]")
 GO_IMPORT_BLOCK = re.compile(r"import\s*\(([^()]*)\)")  # a real import block holds no other "(" 
 GO_IMPORT_ONE = re.compile(r"import[ \t]+(\w+[ \t]+)?\"([^\"\n]+)\"")
 RUST_USE = re.compile(r"[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?use[ \t]+([^;]+);")
 LINE_START = re.compile(r"^", re.M)
-WORD = {k: re.compile(rf"\b{k}\b") for k in ("import", "export")}
+WORD = {k: re.compile(rf"\b{k}\b") for k in ("import", "export", "const", "let", "var")}
 
 
 def _scan(text: str, starts, body: re.Pattern, window: int = WINDOW, ends: str = ""):
@@ -163,13 +337,13 @@ def _lines(text: str, first: tuple[str, ...]):
 def _split_names(text: str) -> list[tuple[str, str]]:
     """'a, b as c' -> [(a, a), (b, c)] : (name in the module, name in this file)."""
     out = []
-    text = re.sub(r"#[^\n]*", "", text)  # from x import (  # noqa
+    text = re.sub(r"/\*[^*]*(?:\*(?!/)[^*]*)*\*/|//[^\n]*|#[^\n]*", "", text)  # from x import (  # noqa
     for part in text.strip("() \n").split(","):
         part = part.strip()
         if not part or part == "*":
             continue
         bits = re.split(r"\s+as\s+", part)
-        out.append((bits[0].strip(), bits[-1].strip()))
+        out.append(tuple(re.sub(r"^type\s+", "", b.strip()) for b in (bits[0], bits[-1])))
     return out
 
 
@@ -207,9 +381,26 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                 out[default] = Imported(files, "default")
             if named:
                 for name, local in _split_names(named.rstrip("} ")):
-                    name = re.sub(r"^type\s+", "", name)
-                    local = re.sub(r"^type\s+", "", local)
                     out[local] = Imported(files, name)
+        if re.search(r"^[ \t]*(import|export)\b|\brequire\(\s*['\"]|\bmodule\.exports\b", text, re.M):
+            out[MODULE] = Imported([path], None)
+        for word in ("const", "let", "var"):  # const { a, b: c } = require('./y'), = await import('./y')
+            for what, spec in (m.groups() for m in _scan(text, _at(text, word), JS_REQUIRE, window=1500, ends="'\"")):
+                files = _js_files(spec, path, layout)
+                if what[0] != "{":
+                    out.setdefault(what, Imported(files, None))
+                    continue
+                for part in what.strip("{} \n").split(","):
+                    name, _, local = (x.strip() for x in part.partition("=")[0].partition(":"))
+                    if re.fullmatch(r"[\w$]+", name) and re.fullmatch(r"[\w$]*", local):
+                        out.setdefault(local or name, Imported(files, name))
+        for m in _scan(text, _at(text, "export"), JS_DEFAULT, window=400):
+            if m.group(1) not in ("function", "class", "new", "async", "default", "await", "null", "true", "false"):
+                out.setdefault("default", Imported([path], m.group(1)))
+        for m in _scan(text, _at(text, "export"), JS_EXPORT_LIST):  # export { jsx as createElement }
+            for name, local in _split_names(m.group(1)):
+                if name != local:
+                    out.setdefault(local, Imported([path], name))
         # export { a as b } from './y' and export * from './y' pass names through this file
         for clause, spec in (m.groups() for m in _scan(text, _at(text, "export"), JS_EXPORT_FROM, ends="'\"")):
             files = _js_files(spec, path, layout)
@@ -233,19 +424,24 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
             out[alias or name] = Imported(_go_files(spec, layout), None)
     elif family == "rust":
         for body in (m.group(1) for m in _scan(text, _lines(text, ("use", "pub")), RUST_USE, ends=";")):
-            body = re.sub(r"\s+", "", body)
-            m = re.match(r"(.*)::\{(.*)\}$", body)
-            items = [(m.group(1), it) for it in m.group(2).split(",") if it] if m else [(body.rpartition("::")[0], body.rpartition("::")[2])]
-            for prefix, item in items:
-                if not prefix or item in ("self", "*"):
+            for segs, local in _use_tree([], re.sub(r"//[^\n]*", "", body)):
+                if segs[-1] == "*":
+                    files = rust_files(segs[:-1], path, layout) if len(segs) > 1 else None
+                    if files:
+                        out[f"*{len(out)}"] = Imported(files, "*")
                     continue
-                name, _, local = item.partition("as")
-                local = local or name
-                segs = prefix.split("::")
-                files = _rust_module_files(segs, path, layout)
+                if len(segs) == 1:
+                    if segs[0] in layout.crates:
+                        out[local] = Imported(rust_files(segs, path, layout), None)
+                    continue
+                files = rust_files(segs[:-1], path, layout)
                 if files is EXTERNAL:
-                    out[local] = Imported(EXTERNAL, name)
+                    out[local] = Imported(EXTERNAL, segs[-1])
                     continue
-                as_module = _rust_module_files(segs + [name], path, layout)
-                out[local] = Imported(as_module, None) if as_module else Imported(files, name)
+                name = segs[-1]
+                whole = rust_files(segs, path, layout) or []
+                is_module = name[:1].islower() and any(
+                    posixpath.splitext(posixpath.basename(f))[0] == name or
+                    posixpath.basename(posixpath.dirname(f)) == name for f in whole)
+                out.setdefault(local, Imported(whole, None) if is_module else Imported(files, name))
     return out

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tree_sitter as ts
 
-from .langs import lang_for, parse
+from .langs import cs_all_branches, lang_for, parse
 
 
 # ---------------------------------------------------------------- syntax colouring
@@ -73,7 +73,7 @@ def highlight(path: str, src: bytes) -> dict[int, list[list]]:
     lang = lang_for(path)
     if lang is None:
         return {}
-    tree = parse(lang, src)
+    tree = parse(lang, cs_all_branches(lang, src))
     raw = src.split(b"\n")
     out: dict[int, list[list]] = {}
 

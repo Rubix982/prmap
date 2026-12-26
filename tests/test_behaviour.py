@@ -5,6 +5,7 @@ import pytest
 
 from conftest import box
 from prmap.behaviour import diff, exception_name
+from prmap.highlight import highlight
 from prmap.langs import extract
 from prmap.text import as_text
 
@@ -65,3 +66,12 @@ def test_the_demo_says_what_its_changed_methods_now_do(demo_model):
     text = as_text(demo_model)
     assert "  now returns: existing when existing" in text
     assert "  returned before: amount when coupon is None" in text
+
+
+def test_csharp_else_branches_are_read():
+    old = "class S {\n int Put(int x) {\n#if NET8\n  return x;\n#else\n  return 1;\n#endif\n }\n}\n"
+    new = old.replace("return 1;", 'throw new ArgumentException("neg");')
+    a, b = (next(d for d in extract("S.cs", t.encode()) if d.name == "Put") for t in (old, new))
+    assert diff(a, b)["raises"]["now"] == ['throw new ArgumentException("neg")']
+    line = highlight("S.cs", new.encode())[6]
+    assert any(cls == "st" for _, _, cls in line)

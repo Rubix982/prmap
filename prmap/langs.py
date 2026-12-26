@@ -6,6 +6,8 @@ calls made inside it. Name resolution happens later, in analyze.py.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import re
 import time
 from dataclasses import dataclass, field
@@ -14,9 +16,10 @@ from functools import lru_cache
 import tree_sitter as ts
 
 from .model import Call, Def, Param  # noqa: F401 (re-exported)
-from .syntax import (inner_scopes, CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
+from .java import JavaNames, plain
+from .syntax import (args_node, java_goal, java_base_types, inner_scopes, pattern_names, _member_parts, CALL_NODES, FUNCTION_NODES, JS_FUNC_VALUES, LAMBDAS, SCOPE_DECLS, READING, SELF_WORDS, _ancestors, _decls, _field,  # noqa: F401
                      _sig, _strip_generics, _text, _unwrap, arg_compat, call_shape, call_type_args, class_bases,
-                     describe_arg, expr_of, fit, js_function_arg, marks_of, modifiers_of, params_node, parse_params,
+                     describe_arg, expr_of, owner_expr, fit, cs_made, cs_matched, js_function_arg, js_returns, marks_of, modifiers_of, params_node, parse_params,
                      receiver_node, receiver_of, returns_of, declared_return, type_params_of, visibility,
                      _lambda_param_names, _lambda_param_types)
 from .typetext import args_of, clean, type_name
@@ -95,7 +98,8 @@ def parse(lang: str, src: bytes, seconds: float = PARSE_SECONDS) -> ts.Tree:
     (thousands of comment lines after an indented block), so a hostile PR could stall the run."""
     start = time.monotonic()
     try:
-        return parser(lang).parse(lambda b, _pt: src[b:b + 65536],
+        # Small pieces: reading a node's text later goes through this too, and copies one each time.
+        return parser(lang).parse(lambda b, _pt: src[b:b + 1024],
                                   progress_callback=lambda *_: time.monotonic() - start > seconds)
     except ValueError:
         if time.monotonic() - start > seconds:
@@ -111,11 +115,18 @@ class FileTypes:
     globals: dict = field(default_factory=dict)  # module-level variable -> expression (see Extractor._bind)
     aliases: dict = field(default_factory=dict)  # named function types: name -> (type parameters, text)
     typevars: dict = field(default_factory=dict)  # Python: T = TypeVar("T", bound=X) -> X or None
+    records: dict = field(default_factory=dict)  # Java: record -> the types of its components
+    base_texts: dict = field(default_factory=dict)  # Java: class -> what it extends and implements, as written
     bases: dict = field(default_factory=dict)  # class -> bases found outside methods (Go embedded structs)
     interfaces: set = field(default_factory=set)  # interfaces and traits declared here
     variance: dict = field(default_factory=dict)  # class -> one letter per type parameter: o, i or n
     conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
     iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
+    homes: set = field(default_factory=set)  # JavaScript, Rust: the classes, structs, enums and traits declared here
+    trait_gives: dict = field(default_factory=dict)  # Rust: (trait, method without a body) -> what it returns
+    quals: set = field(default_factory=set)  # the classes written here, with the ones around them: Outer.Inner
+    mods: set = field(default_factory=set)  # Rust: the modules written inside this file
+    shapes: dict = field(default_factory=dict)  # TypeScript: interface or alias -> ([(type parameter, default)], text)
     module: "Def | None" = None  # owns the calls in module-level expressions
 
 
@@ -140,6 +151,8 @@ class Extractor:
         self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
         self.base_order: dict = {}  # class -> its bases as written, the parent class first
         self._block_decls: dict = {}  # block position -> declarations in it (see _outer_scope)
+        self._stack: list[tuple] = []  # JavaScript, Rust: the scopes around the node being walked, see _binding
+        self._inside = 10 ** 6  # how many of them are around the method being walked, not in it
         self.class_marks: dict[str, list[str]] = {}  # class -> its annotations / attributes / decorators
 
     # ---- per-language hooks
@@ -153,8 +166,31 @@ class Extractor:
     def call_info(self, node: ts.Node, current: Def, receiver_var: str | None) -> list[Call]:
         return []
 
+    def readable(self, src: bytes) -> bytes:
+        """The file as the grammar should see it, byte for byte in the same places."""
+        return src
+
+    def scope_names(self, node: ts.Node) -> dict[str, int] | None:
+        """If `node` opens a scope: the names declared in it -> the byte they are visible from."""
+        return None
+
+    def _binding(self, name: str, at: int) -> tuple[int, bool] | None:
+        """The innermost scope around the current node that declares `name`: (its id, is it inside the current
+        method?). None when the name comes from an import, or from nowhere in this file."""
+        for i in range(len(self._stack) - 1, -1, -1):
+            sid, names = self._stack[i]
+            if names.get(name, 1 << 60) <= at:
+                return sid, i >= self._inside
+        return None
+
     def repair(self, lines: list[str]) -> list[str] | None:
         """A same-length copy of the lines that a grammar bug will not trip on, or None."""
+        return None
+
+    def other_reading(self):
+        """C#: add what only the unread branch of an #if holds."""
+
+    def getset(self, node: ts.Node) -> str | None:
         return None
 
     # ---- types
@@ -175,13 +211,19 @@ class Extractor:
             return ("type", d.container) if d.container else None
         if k == "var":
             n = e[1]
-            if n in SELF_WORDS and self.lang != "go":
+            if n in SELF_WORDS and (n == "this" or self.lang not in ("java", "csharp")) and self.lang != "go":
                 return ("type", d.container) if d.container else None
             inner = [(e0 - s0, x) for s0, e0, x in self._scoped.get(n, ()) if s0 <= at < e0]
             if inner:
                 what = min(inner, key=lambda t: t[0])[1]  # the innermost lambda that has it as a parameter
                 if what is not None and what[0] == "raw":  # declared in a function inside this one
-                    return self._bind(what[1], d, types, held, seen + (n,), at) if n not in seen else None
+                    here = (n, min(inner, key=lambda t: t[0])[0])
+                    if self.family not in ("js", "rust", "csharp"):
+                        here = n
+                    start = min((s0 for s0, e0, x in self._scoped[n] if s0 <= at < e0 and x is what), default=at)
+                    # `let m = m.unwrap()`: the m on the right is the one before it
+                    return self._bind(what[1], d, types, held, seen + (here,), start - 1 if here != n else at) \
+                        if here not in seen else None
                 return what
             if types.get(n):
                 return ("type", types[n])
@@ -193,6 +235,7 @@ class Extractor:
         if k == "member":
             base, name = e[1], e[2]
             if base is not None and (base[0] == "self" or (base[0] == "var" and base[1] in SELF_WORDS
+                                                            and (base[1] == "this" or self.lang not in ("java", "csharp"))
                                                             and self.lang != "go")):
                 key = "self." + name
                 if types.get(key):
@@ -202,9 +245,16 @@ class Extractor:
                 return ("member", ("type", d.container), name) if d.container else None
             b = self._bind(base, d, types, held, seen, at)
             return ("member", b, name) if b else None
-        if k in ("index", "iter", "await", "enter", "recv"):
+        if k == "arith":
+            return ("arith", e[1], *[self._bind(x, d, types, held, seen, at) if x else None for x in e[2:]])
+        if k == "mref":
+            return ("mref", self._bind(e[1], d, types, held, seen, at) if e[1] else None, e[2])
+        if k == "variant":  # what an enum's variant holds: (value matched, enum named, "Json(0)")
+            of = d.container if e[2] == "Self" else e[2]
+            return ("variant", self._bind(e[1], d, types, held, seen, at) if e[1] and not of else None, of, e[3])
+        if k in ("errof", "index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
             b = self._bind(e[1], d, types, held, seen, at)
-            return (k, b) if b else None
+            return (k, b, *e[2:]) if b else None
         if k == "each":
             parts = [self._bind(x, d, types, held, seen, at) for x in e[1]]
             return ("each", parts) if None not in parts else None
@@ -213,6 +263,9 @@ class Extractor:
         if k == "call":
             c = self._calls_at.get(e[1])
             return ("call", c) if c is not None else None
+        if k == "argof":  # what the called method takes there
+            c = self._calls_at.get(e[1])
+            return ("argof", c, e[2]) if c is not None else None
         return None
 
     def _outer_scope(self, node: ts.Node) -> tuple[dict, dict]:
@@ -261,10 +314,16 @@ class Extractor:
         if d.container:
             parents = self.base_order.get(d.container, [])
             for c in calls:
-                if getattr(c, "_super", False) and parents:
-                    c.hint, c.typed_receiver, c.recv_type = parents[0], True, parents[0]
+                if getattr(c, "_super", False) and (parents or getattr(c, "_super_of", None)):
+                    up = getattr(c, "_super_of", None) or parents[0]
+                    c.hint, c.typed_receiver, c.recv_type = up, True, up
         for c in calls:
             pos = getattr(c, "_pos", -1)
+            new = getattr(c, "_new_raw", None)
+            if new is not None:
+                whole = self._calls_at.get(new[1]) if new[0] == "aparam" else None
+                c._new_of = ("aparam", whole, new[2]) if whole is not None else \
+                    self._bind(new, d, types, held, at=pos) if new[0] != "aparam" else None
             raw = getattr(c, "_recv_raw", None)
             if raw is not None and (c.kind == "other" or c.value) and not c.typed_receiver:
                 b = self._bind(raw, d, types, held, at=pos)
@@ -275,14 +334,19 @@ class Extractor:
                         c.hint, c.typed_receiver = tn, True
                 elif b is not None:
                     c.recv_expr = b  # typed in analyze.py, with what other files say
-            if c.plain and c.name in d.locals:  # f() where f is a local or parameter: what it gives back
+            if c.plain and c.name in d.locals and self.lang != "java":  # f() where f is a local or parameter: what it gives back
                 c.callee = self._bind(("var", c.name), d, types, held, at=pos)
+            if self.lang == "java":
+                goal = getattr(c, "_goal_raw", None)
+                c._in, c._goal = d, self._bind(goal, d, types, held, at=pos) if goal is not None else None
             info = []
             for k, a in enumerate(getattr(c, "_arg_desc", [])):
                 apos = c._arg_pos[k] if k < len(getattr(c, "_arg_pos", [])) else pos
                 if a is not None and a[0] == "expr":
                     b = self._bind(a[1], d, types, held, at=apos)
                     info.append(("type", b[1]) if b is not None and b[0] == "type" else ("expr", b) if b else None)
+                    if b is not None and b[0] == "call" and self.lang == "java":
+                        b[1]._into = (c, k)  # sorted(comparing(r -> r.name())): what sorted takes says what r is
                 elif a is not None and a[0] == "lambda" and a[3].get("rets"):
                     extra = dict(a[3])
                     extra["rets"] = [self._bind(r, d, types, held, at=apos + 1) for r in extra["rets"]]
@@ -299,7 +363,18 @@ class Extractor:
         held: dict = {}
         names: set = set()
         _decls(self.lang, node, d.container, types, held, names)
+        for p in d.params or [] if self.lang == "java" else ():  # String... names is a String[] inside
+            if p.kind == "var" and p.type_text:
+                types[p.name] = p.type_text
+        for p in d.params or [] if self.lang == "csharp" else ():  # params object[] args: no node of its own
+            if p.kind == "var" and p.type_text:
+                types.setdefault(p.name, p.type_text)
+                names.add(p.name)
         d.locals = names | {p.name for p in d.params or []}
+        if self.lang == "csharp":  # params object[] values: the grammar has no parameter node for it
+            for p in d.params or []:
+                if p.kind == "var" and p.type_text:
+                    types.setdefault(p.name, clean(p.type_text) or "")
         # A nested function (a test's `it` callback) also sees what the functions around it declare:
         # `let one: Hono` in the describe block types `one.route()` inside each test. Its own win.
         outer_types, outer_held = self._outer_scope(node)
@@ -313,6 +388,8 @@ class Extractor:
         self._lambda_scopes(d, d.calls)
         self._add_inner_scopes(node)
         self._bind_calls(d, d.calls, types, held)
+        if self.family == "js" and not d.returns and d.kind not in ("constructor", "test", "callback"):
+            d.gives = [self._bind(e, d, types, held, at=pos) if e else None for e, pos in js_returns(node)]
         if d.container and d.kind == "method" and self.lang == "python":  # self.repo = Repo() in setUp, connect, …
             late = self._late_fields.setdefault(d.container, {})
             for k in {k for k in (*types, *held) if k.startswith("self.")} - set(self.field_types.get(d.container, {})):
@@ -337,7 +414,21 @@ class Extractor:
         t = node.type
         lang = self.lang
         ft = self.types
-        if t == "struct_item":  # Rust
+        if t == "enum_item":  # Rust: enum Printer { Json(JsonPrinter), Named { path: PathBuf }, Off }
+            name = _text(node.child_by_field_name("name"))
+            fields = self.field_types.setdefault(name, {})
+            for v in node.child_by_field_name("body").named_children:
+                if v.type != "enum_variant":
+                    continue
+                vn, body = _text(v.child_by_field_name("name")), v.child_by_field_name("body")
+                fields[f"self.{vn}"] = name
+                if body is not None and body.type == "ordered_field_declaration_list":
+                    for i, ty in enumerate(body.children_by_field_name("type")):
+                        fields[f"self.{vn}({i})"] = clean(_text(ty))
+                for f in body.named_children if body is not None and body.type == "field_declaration_list" else ():
+                    if f.type == "field_declaration":
+                        fields[f"self.{vn}.{_text(f.child_by_field_name('name'))}"] = clean(_text(f.child_by_field_name("type")))
+        elif t == "struct_item":  # Rust
             name = _text(node.child_by_field_name("name"))
             body = node.child_by_field_name("body")
             fields = self.field_types.setdefault(name, {})
@@ -387,6 +478,8 @@ class Extractor:
             name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
             if name is not None and value is not None and value.type == "function_type":
                 ft.aliases[_text(name)] = (list(type_params_of(lang, node)), clean(_text(value)))
+            if name is not None and value is not None:
+                self._note_shape(_text(name), node, value)
         elif t == "type_item":  # Rust
             name, ty = node.child_by_field_name("name"), node.child_by_field_name("type")
             if name is not None and ty is not None:
@@ -416,6 +509,20 @@ class Extractor:
                             "i" if kws.get("contravariant") == "True" else "n"
                     elif re.match(r"^(typing\.|collections\.abc\.)?Callable\[", rt):
                         ft.aliases[_text(left)] = ([], clean(rt))
+
+    def _note_shape(self, name: str, node: ts.Node, value: ts.Node):
+        """TypeScript: what an interface or alias stands for, as text, read when a callback needs it."""
+        tp = node.child_by_field_name("type_parameters")
+        tps = []
+        for p in tp.named_children if tp is not None else []:
+            dflt = p.child_by_field_name("value")
+            tps.append((_text(p.child_by_field_name("name")), clean(_text(dflt.named_children[0]))
+                        if dflt is not None and dflt.named_children else None))
+        text = _text(value)
+        have = self.types.shapes.get(name)  # an interface written twice in one file is one interface
+        if have is not None and node.type == "interface_declaration" and have[1].startswith("{"):
+            text = have[1].rstrip()[:-1] + ";" + text.lstrip()[1:]
+        self.types.shapes[name] = (tps, text)
 
     def _is_global(self, node: ts.Node) -> bool:
         p = node.parent
@@ -455,8 +562,9 @@ class Extractor:
 
     # ---- walk
     def run(self) -> list[Def]:
-        tree = parse(self.lang, self.src)
-        self.parsed = self.src  # the bytes the tree being walked was read from
+        READING[0] = self.lang
+        self.parsed = self.readable(self.src)
+        tree = parse(self.lang, self.parsed)  # parsed: the bytes the tree being walked was read from
         self.health = "ok"
         fixed = self.repair(self.lines) if tree.root_node.has_error else None
         if fixed is not None:
@@ -472,7 +580,7 @@ class Extractor:
             # at a time instead, so the damage stays inside that block. Each block is padded with
             # blank lines so line numbers stay true.
             self.health = "recovered"
-            source = fixed or self.lines
+            source = fixed or (self.parsed.decode("utf-8", "replace").split("\n") if self.lang == "java" else self.lines)
             for start, end in top_level_blocks(source):
                 chunk = ("\n" * start + "\n".join(source[start:end])).encode()
                 t = parse(self.lang, chunk)
@@ -480,6 +588,7 @@ class Extractor:
                 if t.root_node.has_error:
                     self.health = "partial"
                 self._walk(t.root_node, [], None, None)
+        self.other_reading()
         # Overloads, property setters etc. share a name: keep each one addressable.
         seen: dict[str, int] = {}
         for d in self.defs:
@@ -500,10 +609,12 @@ class Extractor:
         m.locals = set()  # module-level names are globals, typed through the index, not unknown locals
         groups: dict = {}
         for c in m.calls:
-            o = getattr(c, "_outer", ({}, {}))
-            groups.setdefault(id(o[0]), (o, []))[1].append(c)
-        for (ot, oh), calls in groups.values():
-            self._bind_calls(m, calls, {**self._gtypes, **ot}, {**self._gheld, **oh})
+            o = getattr(c, "_around", ({}, {}))
+            inside = tuple(c._scope) if self.lang == "java" else ()  # a field's value sees the fields of the classes around it
+            groups.setdefault((id(o[0]), inside), (o, inside, []))[2].append(c)
+        for (ot, oh), inside, calls in groups.values():
+            fields = {k: v for cls in inside for k, v in self.field_types.get(cls, {}).items()}
+            self._bind_calls(m, calls, {**self._gtypes, **fields, **ot}, {**self._gheld, **oh})
         for name in set(self._gtypes) | {k for k, v in self._gheld.items() if v is not None}:
             b = self._bind(("var", name), m, self._gtypes, self._gheld)
             if b is not None and b[0] != "name":
@@ -523,18 +634,31 @@ class Extractor:
         return self.defs + ([self.module] if self.module.calls else [])
 
     def _walk(self, node: ts.Node, scope: list[str], current: Def | None, recv: str | None):
+        names = self.scope_names(node)
+        if names is None:
+            return self._visit(node, scope, current, recv)
+        self._stack.append((-1 if node.parent is None else node.start_byte, names))
+        self._visit(node, scope, current, recv)
+        self._stack.pop()
+
+    def _visit(self, node: ts.Node, scope: list[str], current: Def | None, recv: str | None):
         cname = self.container_name(node) if current is None else None
         if cname is not None:
             fields: dict[str, str] = {}
             body = node.child_by_field_name("body")
             if body is not None and self.lang in ("java", "csharp", "typescript", "tsx", "javascript", "python", "rust"):
-                for member in body.named_children:
+                for member in [m for c in body.named_children
+                               for m in (c.named_children if c.type == "enum_body_declarations" else [c])]:
                     if member.type == "enum_constant":
                         # Java: ToNumberPolicy.LONG_OR_DOUBLE is the constant; with a body, its own class.
                         nm = member.child_by_field_name("name")
                         if nm is not None:
                             has_body = any(c.type == "class_body" for c in member.children)
-                            fields[_text(nm)] = _text(nm) if has_body else cname
+                            fields[_text(nm)] = self.container_name(member) if has_body else cname
+                    if self.lang == "rust" and member.type == "type_item":  # type Output = Response;
+                        ty = member.child_by_field_name("type")
+                        if ty is not None:
+                            fields["self.type " + _text(member.child_by_field_name("name"))] = clean(_text(ty))
                     if member.type in ("field_declaration", "public_field_definition", "property_declaration",
                                        "const_item", "event_field_declaration") or (
                             self.lang == "python" and member.type == "expression_statement"):
@@ -546,13 +670,16 @@ class Extractor:
                                 pn, pt = p.child_by_field_name("pattern"), p.child_by_field_name("type")
                                 if pn is not None and pt is not None and pt.named_children:
                                     fields["self." + _text(pn)] = clean(_text(pt.named_children[0]))
+            self.types.quals.add(".".join([*scope, cname]))
             ft = self.field_types.setdefault(cname, {})
             for k, v in fields.items():
                 if v:
                     ft.setdefault(k, v)
                     if not k.startswith("self."):
                         ft.setdefault("self." + k, v)
-            self.class_marks.setdefault(cname, marks_of(self.lang, node))
+            self.class_marks.setdefault(cname, [plain(m) for m in marks_of(self.lang, node)])
+            if node.type in ("trait_item", "class_declaration", "abstract_class_declaration"):
+                self.types.homes.add(cname)
             self.bases.setdefault(cname, set()).update(class_bases(self.lang, node))
             self.base_order.setdefault(cname, class_bases(self.lang, node, ordered=True))
             # A Java enum constant with a body overrides its enum's methods; an anonymous class extends
@@ -571,6 +698,19 @@ class Extractor:
                 self.types.variance.setdefault(cname, self._variance(node, tps))
                 self._cbounds = getattr(self, "_cbounds", {})
                 self._cbounds.setdefault(cname, {}).update(type_params_of(self.lang, node))
+            if self.lang == "java":
+                if node.type == "record_declaration":
+                    ps = parse_params("java", params_node(node), False) or []
+                    self.types.records.setdefault(cname, [(p.name, p.type_text) for p in ps])
+                    for p in ps:
+                        ft.setdefault(p.name, p.type_text)
+                        ft.setdefault("self." + p.name, p.type_text)
+                if node.type == "interface_declaration" and body is not None:
+                    self._functional(cname, node, body)
+                for t in java_base_types(node) if node.type != "object_creation_expression" else [_text(_field(node, "type"))]:
+                    self.types.base_texts.setdefault(cname, []).append(clean(t))
+                if node.type in ("object_creation_expression", "enum_constant"):
+                    self._note_calls(self.call_info(node, self.module, None), node, None, scope)
             for child in node.children:
                 self._walk(child, scope + [cname], None, None)
             return
@@ -582,17 +722,34 @@ class Extractor:
                 return
 
         if current is None:
+            if node.type == "function_signature_item" and scope and node.child_by_field_name("return_type") is not None:
+                self.types.trait_gives[(scope[-1], _text(node.child_by_field_name("name")))] = \
+                    clean(_text(node.child_by_field_name("return_type")))
             if node.type == "conversion_operator_declaration" and any(c.type == "implicit" for c in node.children):
                 ps = parse_params(self.lang, node.child_by_field_name("parameters"), False) or []
                 to = clean(_text(node.child_by_field_name("type")))
                 if ps and ps[0].type_text and to:
                     self.types.conversions.append((ps[0].type_text, to))
+            if node.type == "enum_declaration" and self.lang == "csharp":  # Color.Red is a Color
+                en = _text(node.child_by_field_name("name"))
+                body = node.child_by_field_name("body")
+                self.types.members.setdefault(en, {}).update(
+                    {_text(m.child_by_field_name("name")): en for m in (body.named_children if body is not None else [])
+                     if m.type == "enum_member_declaration"})
             if node.type == "interface_declaration" and self.lang in ("typescript", "tsx"):
                 nm = node.child_by_field_name("name")
                 if nm is not None:
                     self.types.interfaces.add(_text(nm))
+                    self.types.homes.add(_text(nm))
                     self.bases.setdefault(_text(nm), set()).update(class_bases(self.lang, node))
-            if node.type in ("struct_item", "type_spec", "type_alias_declaration", "type_item",
+                    if node.child_by_field_name("body") is not None:
+                        self._note_shape(_text(nm), node, node.child_by_field_name("body"))
+            inner_type = node.type == "type_item" and bool(scope)  # an impl's `type Error = …` is not a type of the file
+            if node.type in ("struct_item", "enum_item", "union_item", "type_item", "type_alias_declaration") and not inner_type:
+                self._declare(node)
+            if node.type == "mod_item" and node.child_by_field_name("body") is not None:
+                self.types.mods.add(_text(node.child_by_field_name("name")))
+            if not inner_type and node.type in ("struct_item", "enum_item", "type_spec", "type_alias_declaration", "type_item",
                              "delegate_declaration") or (self.lang == "python" and node.type == "expression_statement"
                                                          and not scope):
                 self._note_types(node)
@@ -610,12 +767,18 @@ class Extractor:
                     span.start_point.row + 1, span.end_point.row + 1,
                     "\n".join(self.lines[span.start_point.row: span.end_point.row + 1]), sig,
                 )
+                if self._stack:  # a function or class body is a scope of its own: declared in the one around it
+                    own = self._stack[-1][0] == node.start_byte and len(self._stack) > 1
+                    d.scope = self._stack[-2 if own else -1][0]
+                if self.lang == "java":
+                    d.name, d.qual, d.signature, d.within = plain(name), plain(qual), plain(sig), list(scope)
+                d.getset = self.getset(node)
                 pnode = params_node(node)
                 d.params = parse_params(self.lang, pnode, bool(container) or kind == "constructor")
                 d.typed = self.lang != "javascript"
                 d.private, d.crate_only = visibility(self.lang, node)
                 d.modifiers = modifiers_of(self.lang, node)
-                d.marks = marks_of(self.lang, node)
+                d.marks = [plain(m) for m in marks_of(self.lang, node)]
                 d.has_body = node.child_by_field_name("body") is not None or any(
                     c.type in ("block", "arrow_expression_clause", "statement_block") for c in node.children)
                 d.class_marks = self.class_marks.get(container, []) if container else []
@@ -630,13 +793,20 @@ class Extractor:
                             self._walk(child, scope, d, recv_var)
                 if d.accessor == "get" and container and d.ret_text:  # self.stream.read(), stream a property
                     self.field_types.setdefault(container, {}).setdefault("self." + name, d.ret_text)
+                inside, self._inside = self._inside, len(self._stack) - bool(self._stack and own)
                 if kind == "alias":
-                    d.calls.extend(self.call_info(node, d, None))  # _freeze = freeze
+                    refs = self.call_info(node, d, None)  # _freeze = freeze
+                    for c in refs:
+                        c._bound = self._binding(c.name, c._pos) if c.plain and self._stack else None
+                    d.calls.extend(refs)
                 for child in node.children:
                     self._walk(child, scope, d, recv_var)
+                self._inside = inside
                 self._type_receivers(d, node)
                 return
 
+        if current is not None and node.type in ("struct_item", "enum_item"):  # Rust: a type made inside a test
+            self._declare(node)
         if current is not None and self.lang == "python" and node.type == "class_definition":
             # A class made inside a function (common in tests) has no boxes, but what it inherits is known. Its
             # own methods count as function-typed fields, so a call to one does not land on the base's.
@@ -648,14 +818,56 @@ class Extractor:
                 m = _field(m, "definition") if m.type == "decorated_definition" else m
                 if m is not None and m.type == "function_definition":
                     fields.setdefault("self." + _text(_field(m, "name")), "Callable[..., object]")
+        self._note_calls(self.call_info(node, current or self.module, recv), node, current, scope)
+        for child in node.children:
+            self._walk(child, scope, current, recv)
+
+    def _functional(self, name: str, node: ts.Node, body: ts.Node):
+        """Java: an interface with one method to write is what a lambda can be: name -> Func<what it takes, gives>."""
+        todo = [m for m in body.named_children if m.type == "method_declaration" and m.child_by_field_name("body") is None]
+        if len(todo) == 1:
+            ps = [p.type_text or "Object" for p in parse_params("java", params_node(todo[0]), True) or []]
+            ret = clean(_text(todo[0].child_by_field_name("type"))) or "void"
+            self.types.aliases[name] = (list(type_params_of("java", node)), (f"Action<{', '.join(ps)}>" if ps else "Action")
+                                        if ret == "void" else f"Func<{', '.join([*ps, ret])}>")
+
+    def _in_anonymous(self, found: list[Call], node: ts.Node, current: Def) -> list[Call]:
+        """Java: calls inside `new Base() { … }` written in a method. save() there is that class's own method, which has
+        no box, or Base's, before it is one of the classes around."""
+        made, own = [], False
+        for up in _ancestors(node):
+            if up.end_byte - up.start_byte > len(current.text) * 4 + 4 or up.type in ("method_declaration", "constructor_declaration") and \
+                    up.start_point.row + 1 == current.start and plain(_text(_field(up, "name"))) == current.name:
+                break
+            if up.type == "class_body" and up.parent is not None and up.parent.type == "object_creation_expression":
+                made.append(_strip_generics(_text(_field(up.parent, "type"))).split(".")[-1])
+                own = own or any(m.type == "method_declaration" and _text(_field(m, "name")) == found[0].name for m in up.named_children)
+        if not made:
+            return found
+        out = []
+        for c in found:
+            if node.type == "method_invocation" and _field(node, "object") is not None and _field(node, "object").type == "super":
+                c._super_of = made[0]
+            elif c.kind == "self" and not getattr(c, "_of", None):
+                if own:
+                    continue
+                c._scope = [*current.within, *reversed(made)]
+            out.append(c)
+        return out
+
+    def _note_calls(self, found: list[Call], node: ts.Node, current: Def | None, scope: list[str]):
+        """Keep the calls at `node`, with what the syntax says about each one's receiver and arguments."""
         target = current or self.module
-        found = self.call_info(node, target, recv)
+        if found and self.lang == "java" and current is not None:
+            found = self._in_anonymous(found, node, current)
         if found:
             for c in found:
-                if c.kind != "ref":
+                if getattr(c, "_loose", False):
+                    pass
+                elif c.kind != "ref":
                     c.args, c.kwargs, line = call_shape(node)
                     c.line = line or c.line
-                    c.receiver = receiver_of(node)
+                    c.receiver = receiver_of(node) if not getattr(c, "_path", None) else c.receiver
                     self._calls_at[(node.start_byte, node.end_byte)] = c
                     obj = receiver_node(node)
                     c.plain = obj is None and node.type in CALL_NODES and c.kind in ("bare", "self")
@@ -665,12 +877,14 @@ class Extractor:
                             uo.type == "call" and _text(uo.child_by_field_name("function")) == "super")):
                         c._super = True  # super.f(), base.F(), super().f(): the parent class's method
                     elif obj is not None and _unwrap(obj) is not None and _unwrap(obj).type not in ("this", "self"):
-                        c._recv_raw = expr_of(obj)
+                        c._recv_raw = owner_expr(obj)
                         if c._recv_raw is not None and c._recv_raw[0] == "type" and not c.hint:
                             c.recv_type = clean(c._recv_raw[1])  # new Hono().route(), Repo{}.Save()
                             c.hint = type_name(c.recv_type, None, self.lang)
                             c.typed_receiver = bool(c.hint)
-                    args = node.child_by_field_name("arguments")
+                    if self.lang == "java":
+                        c._goal_raw = java_goal(node)
+                    args = args_node(node)
                     positional = [a for a in (args.named_children if args is not None else [])
                                   if a.type not in ("comment", "keyword_argument", "line_comment", "block_comment")
                                   and not (a.type == "argument" and any(x.type == "name_colon" for x in a.children))]
@@ -686,15 +900,29 @@ class Extractor:
                                                _lambda_param_types(lam)))
                 elif c.value is None:
                     c.plain = True
+                if self._stack:
+                    if c.receiver is None and c.kind != "self":
+                        c._bound = self._binding(c.name, getattr(c, "_pos", node.start_byte))
+                    elif c.receiver and "." not in c.receiver:
+                        c._recv_bound = self._binding(c.receiver, node.start_byte)
             target.calls.extend(found)
             if current is None:
                 for c in found:
                     c._in_class = scope[-1] if scope else None
-                    c._outer = self._outer_scope(node)
+                    c._scope = list(scope)
+                    c._around = self._outer_scope(node)
                 for c in found:
                     self.module.call_code.setdefault(c.line, self.lines[c.line - 1] if c.line <= len(self.lines) else "")
-        for child in node.children:
-            self._walk(child, scope, current, recv)
+
+    def _declare(self, node: ts.Node):
+        """A type this file declares. #[derive(Parser)] gives it Parser's methods."""
+        name, at = _text(node.child_by_field_name("name")), node.prev_named_sibling
+        self.types.homes.add(name)
+        while at is not None and at.type in ("attribute_item", "line_comment", "block_comment"):
+            m = re.match(r"#\[derive\(([^)]*)\)", _text(at))
+            if m:
+                self.bases.setdefault(name, set()).update(x.split("::")[-1].strip() for x in m.group(1).split(",") if x.strip())
+            at = at.prev_named_sibling
 
     def _generics(self, d: Def, node: ts.Node, pnode: ts.Node | None):
         """Type parameters of the def and of its class, so a returned T can be filled in at each call."""
@@ -707,6 +935,9 @@ class Extractor:
             d.ctparams = list(self.types.class_tparams.get(d.container, []))
             for k, v in getattr(self, "_cbounds", {}).get(d.container, {}).items():
                 d.tparams.setdefault(k, v)  # a class parameter's bound counts inside its methods too
+        if self.lang == "java" and "static" in d.modifiers and d.ctparams:  # a static method has none of its class's
+            own = type_params_of(self.lang, node)
+            d.ctparams, d.tparams = [], own
         if self.lang == "go" and d.container:  # func (b *Box[T]) Get() T
             recv = node.child_by_field_name("receiver")
             m = re.search(r"\[([^\]]+)\]", _text(recv) if recv is not None else "")
@@ -737,14 +968,82 @@ GO_NOT_VALUES = {
     "var_spec": None, "const_spec": None, "type_parameter_declaration": None, "literal_element": None,
     "import_spec": None, "type_spec": None, "field_declaration": None,
 }
-PUT_IN = {"argument_list", "keyword_argument", "list", "tuple", "dictionary", "set", "pair"}  # Python
+JS_NOT_VALUES = {
+    "call_expression": ("function",), "new_expression": ("constructor",), "member_expression": ("property",),
+    "variable_declarator": ("name",), "required_parameter": ("pattern", "type"), "optional_parameter": ("pattern", "type"),
+    "function_declaration": None, "generator_function_declaration": None, "method_definition": None,
+    "function_signature": None, "method_signature": None, "abstract_method_signature": None,
+    "function_expression": ("name",), "generator_function": ("name",), "arrow_function": ("parameter",),
+    "formal_parameters": None, "object_pattern": None, "array_pattern": None, "rest_pattern": None,
+    "pair_pattern": None, "assignment_pattern": ("left",), "object_assignment_pattern": ("left",),
+    "import_specifier": None, "import_clause": None, "namespace_import": None, "export_specifier": None,
+    "namespace_export": None, "catch_clause": ("parameter",), "labeled_statement": None, "break_statement": None,
+    "continue_statement": None, "class_declaration": None, "class": None, "class_heritage": None, "extends_clause": None,
+    "for_in_statement": ("left",), "assignment_expression": ("left",), "augmented_assignment_expression": ("left",),
+    "jsx_opening_element": None, "jsx_closing_element": None, "jsx_self_closing_element": None,
+    "jsx_namespace_name": None, "type_query": None, "type_predicate": None, "asserts": None, "nested_identifier": None,
+    "internal_module": None, "module": None, "enum_declaration": None, "type_annotation": None, "index_signature": None,
+    "type_arguments": None, "import_require_clause": None, "nested_type_identifier": None, "update_expression": None,
+}
+RUST_NOT_VALUES = {
+    "call_expression": ("function",), "field_expression": ("field",), "scoped_identifier": None, "generic_function": None,
+    "let_declaration": ("pattern", "type"), "parameter": None, "closure_parameters": None, "tuple_struct_pattern": None,
+    "tuple_pattern": None, "struct_pattern": None, "field_pattern": None, "slice_pattern": None, "or_pattern": None,
+    "captured_pattern": None, "ref_pattern": None, "mut_pattern": None, "reference_pattern": None, "match_pattern": None,
+    "for_expression": ("pattern",), "function_item": None, "function_signature_item": None, "const_item": ("name", "type"),
+    "static_item": ("name", "type"), "use_declaration": None, "use_list": None, "scoped_use_list": None,
+    "use_as_clause": None, "use_wildcard": None, "macro_invocation": None, "macro_definition": None, "token_tree": None,
+    "attribute": None, "attribute_item": None, "mod_item": None, "lifetime": None, "label": None, "enum_variant": None,
+    "let_condition": ("pattern",), "extern_crate_declaration": None, "visibility_modifier": None, "generic_type": None,
+    "scoped_type_identifier": None, "type_arguments": None, "field_initializer": ("field",), "const_parameter": None,
+    "field_declaration": None, "crate": None, "assignment_expression": ("left",), "compound_assignment_expr": ("left",),
+    "range_pattern": None, "macro_rule": None,
+}
+CS_NOT_VALUES = {
+    "invocation_expression": ("function",), "member_access_expression": ("name",), "object_creation_expression": ("type",),
+    "variable_declaration": None, "variable_declarator": ("name",), "parameter": ("type", "name"), "argument": ("name",),
+    "method_declaration": None, "constructor_declaration": None, "property_declaration": ("type", "name"),
+    "local_function_statement": None, "class_declaration": None, "struct_declaration": None, "record_declaration": None,
+    "interface_declaration": None, "enum_declaration": None, "enum_member_declaration": None, "delegate_declaration": None,
+    "destructor_declaration": None, "operator_declaration": None, "conversion_operator_declaration": None,
+    "indexer_declaration": None, "event_declaration": None, "event_field_declaration": None, "base_list": None,
+    "type_argument_list": None, "type_parameter": None, "type_parameter_list": None, "generic_name": None,
+    "type_parameter_constraints_clause": None, "type_constraint": None, "qualified_name": None, "alias_qualified_name": None,
+    "using_directive": None, "namespace_declaration": None, "file_scoped_namespace_declaration": None, "attribute": None,
+    "attribute_argument": None, "cast_expression": ("type",), "as_expression": ("right",), "is_expression": ("right",),
+    "declaration_pattern": None, "type_pattern": None, "recursive_pattern": None, "constant_pattern": None,
+    "var_pattern": None, "typeof_expression": None, "sizeof_expression": None,
+    "default_expression": None, "catch_declaration": None, "foreach_statement": ("type", "left"),
+    "declaration_expression": None, "array_type": None, "nullable_type": None, "tuple_element": None, "ref_type": None,
+    "pointer_type": None, "name_colon": None, "name_equals": None, "labeled_statement": None, "goto_statement": None,
+    "implicit_parameter": None, "lambda_expression": ("parameters", "type"), "parenthesized_variable_designation": None,
+    "member_binding_expression": None, "explicit_interface_specifier": None, "array_creation_expression": ("type",),
+    "stackalloc_expression": None, "function_pointer_type": None, "from_clause": ("type", "name"),
+    "conditional_access_expression": (), "explicit_object_type": None, "declaration_list": None, "compilation_unit": None, "tuple_type": None,
+    "extern_alias_directive": None, "query_continuation": None, "join_clause": None, "let_clause": None,
+}
+# What to leave out, how the language writes x.name, and what puts a value somewhere: an argument, a list.
+VALUES = {
+    "python": (PY_NOT_VALUES, {"attribute"},
+               {"argument_list", "keyword_argument", "list", "tuple", "dictionary", "set", "pair"}),
+    "go": (GO_NOT_VALUES, {"selector_expression"}, set()),
+    "js": (JS_NOT_VALUES, {"member_expression", "shorthand_property_identifier"},
+           {"arguments", "pair", "array", "object", "jsx_expression", "spread_element"}),
+    "rust": (RUST_NOT_VALUES, {"scoped_identifier", "generic_function", "shorthand_field_identifier"},
+             {"arguments", "array_expression", "tuple_expression", "field_initializer", "shorthand_field_initializer"}),
+    "csharp": (CS_NOT_VALUES, {"member_access_expression", "conditional_access_expression", "member_binding_expression",
+                               "generic_name"},
+               {"argument", "initializer_expression", "collection_expression"}),
+}
+ASSIGNS = {"assignment", "augmented_assignment", "assignment_expression", "augmented_assignment_expression"}
 
 
-def _value_refs(node: ts.Node, skip: dict, member: str, src: bytes) -> list[Call]:
-    """Go and Python: the names and `x.name`s directly under `node` that are used as values. That is how a
-    function is passed, stored, returned or applied without being called on the spot: reg(s.handle),
-    {"save": handler}, Opts{Fn: run}, return s.serve, @login_required. Most names are ordinary variables;
-    resolve.py links only those it can prove to be a function or method of the repo."""
+def _value_refs(node: ts.Node, family: str, src: bytes) -> list[Call]:
+    """The names and `x.name`s directly under `node` that are used as values. That is how a function is passed,
+    stored, returned or applied without being called on the spot: reg(s.handle), {"save": handler}, Opts{Fn: run},
+    return s.serve, @login_required, .map(Repo::open). It is also how a property's code runs. Most names are
+    ordinary variables; resolve.py links only those it can prove to be a function or method of the repo."""
+    skip, members, put_in = VALUES[family]
     fields = skip.get(node.type, ())
     if fields is None:
         return []
@@ -752,7 +1051,9 @@ def _value_refs(node: ts.Node, skip: dict, member: str, src: bytes) -> list[Call
     if node.type in ("literal_value", "keyed_element"):  # Go T{a, B: c}: each value sits in a literal_element
         kids = [x for c in (kids[-1:] if node.type == "keyed_element" else kids) if c.type == "literal_element"
                 for x in c.named_children]
-    kids = [c for c in kids if c.type in ("identifier", member)]
+    kids = [c for c in kids if c.type == "identifier" or c.type in members]
+    if node.type == "conditional_access_expression":  # x?.Size is read where the whole of it stands
+        kids = [c for c in kids if c == _field(node, "condition")]
     if not kids:
         return []
     left_out = [_field(node, f) for f in fields]
@@ -763,37 +1064,87 @@ def _value_refs(node: ts.Node, skip: dict, member: str, src: bytes) -> list[Call
     for c in kids:
         store = False
         if any(x is not None and x == c for x in left_out):
-            if c.type != "attribute" or node.type not in ("assignment", "augmented_assignment"):
+            if node.type not in ASSIGNS or (c.type == "identifier" and family != "csharp"):
                 continue
             store = True  # self.debug = x runs a property's setter
+        elif family == "csharp" and node.type in ASSIGNS and c == _field(node, "left"):
+            store = True
+        elif node.type in ("subpattern", "with_initializer") and c != node.named_children[0]:
+            pass
         call = Call("", "ref", None, c.end_point.row + 1)
         call.value = ("store" if store else "applied" if node.type == "decorator"
-                      else "arg" if node.type in PUT_IN else "read")
+                      else "arg" if node.type in put_in else "read")
         call._pos = c.start_byte
-        if c.type == "identifier":
-            if text(c) in SELF_WORDS and member == "attribute":
+        if c.type == "generic_name":  # Handle(…, EmptyHandler<T>)
+            c = c.named_children[0]
+        if c.type == "generic_function":  # .map_err(format_error::<Self>)
+            c = _field(c, "function") or c
+            if c.type not in ("identifier", "scoped_identifier"):
+                continue
+        if c.type in ("identifier", "shorthand_property_identifier", "shorthand_field_identifier"):
+            if family == "python" and text(c) in SELF_WORDS:
                 continue
             call.name, call.plain = text(c), True
+            call._base = text(_field(node, "name")) or "?" if node.type == "member_access_expression" else \
+                "?" if node.type == "conditional_access_expression" else None  # LogLevel.Trace: what is read from it
+            of = cs_made(node.parent) if store and node.parent is not None and node.parent.type == "initializer_expression" else \
+                cs_made(node) if node.type == "with_initializer" and c == node.named_children[0] else \
+                cs_matched(node.parent.parent) if node.type == "subpattern" and c == node.named_children[0] else False
+            if of is None:
+                continue
+            if of:  # C# new Options { Level = x } sets Options.Level, x is Repo { Size: 1 } reads Repo.Size
+                call.plain, call._recv_raw = False, of
+        elif c.type == "scoped_identifier":
+            call.name = text(_field(c, "name"))
+            _rust_path(call, text(_field(c, "path")))
         else:
-            obj = c.child_by_field_name("object") or c.child_by_field_name("operand")
-            call.name = text(c.child_by_field_name("attribute") or c.child_by_field_name("field"))
+            if c.type in ("conditional_access_expression", "member_binding_expression"):
+                parts = _member_parts(c)
+                if parts is None:
+                    continue
+                obj, call.name = parts
+            else:
+                obj = (c.child_by_field_name("object") or c.child_by_field_name("operand")
+                       or c.child_by_field_name("expression"))
+                last = (c.child_by_field_name("attribute") or c.child_by_field_name("field")
+                        or c.child_by_field_name("property") or c.child_by_field_name("name"))
+                if last is not None and last.type == "generic_name":
+                    last = last.named_children[0]
+                call.name = text(last)
             call.receiver = text(obj) if obj is not None and obj.end_byte - obj.start_byte <= 200 else None
             inner = _unwrap(obj) if obj is not None else None
-            if inner is not None and inner.type == "identifier":
+            if inner is not None and inner.type in ("identifier", "this"):
                 x = text(inner)
-                call._recv_raw = ("self",) if x in SELF_WORDS else ("var", x)
+                call._recv_raw = ("self",) if x in SELF_WORDS and (x == "this" or family != "csharp") else ("var", x)
                 out.append(call)
                 continue
-            if inner is not None and inner.type == "call" and _text(_field(inner, "function")) == "super":
+            if inner is not None and (inner.type in ("super", "base", "base_expression") or (
+                    inner.type == "call" and _text(_field(inner, "function")) == "super")):
                 call._super = True
             else:
-                call._recv_raw = expr_of(obj)
+                call._recv_raw = owner_expr(obj)
         out.append(call)
     if node.type == "argument_list" and node.parent is not None and node.parent.type == "call" \
             and _text(_field(node.parent, "function")) in ("isinstance", "issubclass"):
         for c in out:
             c.value = "read"  # names a class without making one
     return out
+
+
+def _rust_path(call: Call, path: str):
+    """Type::f, module::f, crate::a::Type::<T>::f, <T as Trait>::f: what stands before the last `::`."""
+    m = re.match(r"<\s*(?:&\s*)?(?:mut\s+)?(.+?)(?:\s+as\s+(.+))?>$", path, re.S)
+    if m:
+        path, call._as = m.group(1), m.group(2)
+    path = re.sub(r"\s+", "", path)
+    while re.search(r"(::)?<[^<>]*>", path):
+        path = re.sub(r"(::)?<[^<>]*>", "", path)
+    segs = [x for x in path.split("::") if x]
+    call._path = segs
+    if segs == ["Self"]:
+        call._recv_raw = ("self",)
+    elif segs:
+        call.receiver = segs[-1]
 
 
 # ---------------------------------------------------------------- Python
@@ -846,7 +1197,7 @@ class PythonExtractor(Extractor):
                 if otext == "super()" or otext.startswith("super("):
                     return [Call(attr, "other", None, line)]
                 return [Call(attr, "other", otext if obj is not None and obj.type == "identifier" else None, line)]
-        return _value_refs(node, PY_NOT_VALUES, "attribute", self.parsed)
+        return _value_refs(node, "python", self.parsed)
 
 
 # ---------------------------------------------------------------- JS / TS
@@ -894,6 +1245,10 @@ def _object_owner(node: ts.Node) -> str | None:
 
 
 class JSExtractor(Extractor):
+    def _walk(self, node, scope, current, recv):
+        if node.type != "type_query":  # typeof f<T> in a type uses f's type, not f
+            super()._walk(node, scope, current, recv)
+
     def container_name(self, node):
         if node.type in ("class_declaration", "class", "abstract_class_declaration"):
             n = _field(node, "name")
@@ -1039,18 +1394,49 @@ class JSExtractor(Extractor):
                     return [Call(_text(n), "bare", None, line)]
                 if n.type == "member_expression":
                     return [Call(_text(_field(n, "property")), "other", None, line)]
-        if t == "arguments":
-            return [Call(_text(c), "ref", None, c.start_point.row + 1)
-                    for c in node.named_children if c.type == "identifier"]
-        if t == "jsx_expression" and node.parent is not None and node.parent.type == "jsx_attribute":
-            out = []
-            for c in node.named_children:
-                if c.type == "identifier":
-                    out.append(Call(_text(c), "ref", None, line))
-                elif c.type == "member_expression" and _field(c, "object") is not None and _field(c, "object").type == "this":
-                    out.append(Call(_text(_field(c, "property")), "self", None, line))
-            return out
-        return []
+        return _value_refs(node, "js", self.parsed)
+
+    def getset(self, node):
+        if node.type != "method_definition":
+            return None
+        return next((c.type for c in node.children if c.type in ("get", "set")), None)
+
+    SCOPES = {"program", "statement_block", "arrow_function", "function_expression", "function_declaration",
+              "generator_function_declaration", "generator_function", "method_definition", "for_statement",
+              "for_in_statement", "catch_clause", "switch_body", "class_static_block"}
+
+    def scope_names(self, node):
+        t = node.type
+        if t not in self.SCOPES:
+            return None
+        names: list[str] = []
+        if t == "for_in_statement":
+            names = pattern_names(_field(node, "left"))
+        elif t == "catch_clause":
+            names = pattern_names(_field(node, "parameter"))
+        elif t in ("program", "statement_block", "switch_body", "for_statement", "class_static_block"):
+            todo = list(node.named_children)
+            while todo:
+                st = todo.pop()
+                if st.type in ("export_statement", "switch_case", "switch_default", "ambient_declaration"):
+                    todo += st.named_children
+                elif st.type in ("lexical_declaration", "variable_declaration"):
+                    for d in st.named_children:
+                        v = _field(d, "value") if d.type == "variable_declarator" else None
+                        v = _unwrap(v) if v is not None else None
+                        if v is not None and v.type == "call_expression" and \
+                                _text(_field(v, "function")) in ("require", "import"):
+                            continue  # an import, see imports.py
+                        if d.type == "variable_declarator":
+                            names += pattern_names(_field(d, "name"))
+                elif st.type in ("function_declaration", "generator_function_declaration", "class_declaration",
+                                 "abstract_class_declaration", "enum_declaration"):
+                    names.append(_text(_field(st, "name")))
+        else:
+            if t in ("function_expression", "generator_function"):
+                names.append(_text(_field(node, "name")))
+            names += pattern_names(_field(node, "parameters") or _field(node, "parameter"))
+        return dict.fromkeys(names, 0)
 
 
 # ---------------------------------------------------------------- Go
@@ -1102,7 +1488,7 @@ class GoExtractor(Extractor):
             # function, it is a call.
             ty = _field(node, "type")
             g = _field(ty, "type") if ty is not None and ty.type == "generic_type" else None
-            refs = _value_refs(node, GO_NOT_VALUES, "selector_expression", self.parsed)
+            refs = _value_refs(node, "go", self.parsed)
             for r in refs:
                 r.value = "arg"
             if g is not None and g.type == "type_identifier":
@@ -1110,19 +1496,30 @@ class GoExtractor(Extractor):
             if g is not None and g.type == "qualified_type":
                 return [Call(_text(_field(g, "name")), "other", _text(_field(g, "package")), node.start_point.row + 1),
                         *refs]
-        return _value_refs(node, GO_NOT_VALUES, "selector_expression", self.parsed)
+        return _value_refs(node, "go", self.parsed)
 
 
 # ---------------------------------------------------------------- Java
 
 
 class JavaExtractor(Extractor):
+    java_names: JavaNames | None = None
+
+    def readable(self, src):
+        if self.java_names is None:
+            return src
+        return self.java_names.rewrite(self.named_as, src, parse(self.lang, src).root_node)
+
     def container_name(self, node):
         if node.type in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration"):
             return _text(_field(node, "name"))
         has_body = any(c.type == "class_body" for c in node.children)
         if node.type == "enum_constant" and has_body:
-            return _text(_field(node, "name"))  # LONG_OR_DOUBLE { Number readNumber(...) {...} }
+            # LONG_OR_DOUBLE { Number readNumber(…) {…} }: a class of its own, marked like same-named ones (java.py)
+            name, enum = _text(_field(node, "name")), _text(_field(node.parent.parent, "name"))
+            if self.java_names is None:
+                return name
+            return name + "ǂ" + hashlib.sha1(f"{self.named_as}:{enum}.{name}".encode()).hexdigest()[:6]
         if node.type == "object_creation_expression" and has_body:
             # static final TypeAdapter<Number> LONG = new TypeAdapter<Number>() { ... }
             parent = node.parent
@@ -1140,6 +1537,9 @@ class JavaExtractor(Extractor):
         if node.type == "constructor_declaration":
             name = _text(_field(node, "name"))
             return name, container, "constructor", node, name + _sig(_field(node, "parameters")), None
+        if node.type == "compact_constructor_declaration":  # record Size(int w) { Size { check(w); } }
+            name = _text(_field(node, "name"))
+            return name, container, "constructor", node, name + _sig(params_node(node)), None
         return None
 
     def call_info(self, node, current, recv):
@@ -1149,14 +1549,57 @@ class JavaExtractor(Extractor):
             obj = _field(node, "object")
             if obj is None or obj.type == "this":
                 return [Call(name, "self", None, line)]
+            made = _unwrap(obj)
+            if made is not None and made.type == "object_creation_expression":  # new Base() { void run() {…} }.run()
+                body = next((c for c in made.children if c.type == "class_body"), None)
+                if body is not None and any(m.type == "method_declaration" and _text(_field(m, "name")) == name
+                                            for m in body.named_children):
+                    return []
+            if obj.type == "field_access" and _text(_field(obj, "field")) == "this":  # Outer.this.save()
+                call = Call(name, "self", None, line)
+                call._of = _text(_field(obj, "object")).split(".")[-1]
+                return [call]
             return [Call(name, "other", _text(obj) if obj.type == "identifier" else None, line)]
         if node.type == "object_creation_expression":
             t = _field(node, "type")
-            return [Call(_strip_generics(_text(t)).split(".")[-1], "ctor", None, line)]
-        if node.type == "method_reference":
-            parts = [c for c in node.named_children]
-            if len(parts) >= 2:
-                return [Call(_text(parts[-1]), "ref", _text(parts[0]), line)]
+            names = _strip_generics(_text(t)).split(".")
+            call = Call(names[-1], "ctor", None, line)
+            call._outer = names[-2] if len(names) > 1 else None  # new Two.Handler(1)
+            call._diamond = _text(t).endswith("<>")
+            return [call]
+        if node.type == "enum_constant":  # RED("r") runs the enum's constructor
+            up = node.parent.parent
+            return [Call(_text(_field(up, "name")), "ctor", None, line)] if up is not None else []
+        if node.type == "explicit_constructor_invocation" and current is not None and current.container:
+            own = _text(_field(node, "constructor")) == "this"  # this(1), super(1)
+            parents = [t for t in self.types.base_texts.get(current.container, [])][:1]
+            names = [current.container] if own else _strip_generics(parents[0]).split(".") if parents else []
+            if not names:
+                return []
+            call = Call(names[-1], "ctor", None, line)
+            call._outer = names[-2] if len(names) > 1 else None
+            call._own = own
+            return [call]
+        if node.type == "method_reference":  # this::save, Repo::open, Repo::new, repo.get()::save
+            obj, last = node.children[0], node.children[-1]
+            call = Call(_text(last), "ref", None, line)
+            call.value = "arg"
+            call._pos = node.start_byte
+            call.receiver = _text(obj) if obj.end_byte - obj.start_byte <= 200 else None
+            if call.name == "new":
+                call.name = _strip_generics(_text(obj)).split(".")[-1]
+                call._makes = True
+            elif obj.type == "this":
+                call._recv_raw = ("self",)
+            elif obj.type == "super":
+                call._super = True
+            elif obj.type == "identifier":
+                call._recv_raw = ("var", _text(obj))
+            elif obj.type.endswith("_type") or obj.type == "type_identifier":
+                call._recv_raw = ("type", _text(obj))
+            else:
+                call._recv_raw = owner_expr(obj)
+            return [call]
         return []
 
 
@@ -1172,7 +1615,11 @@ class RustExtractor(Extractor):
                 self.bases.setdefault(name, set()).add(type_name(_text(tr), None, "rust") or _text(tr))
             return name
         if node.type == "trait_item":
-            return _text(_field(node, "name"))
+            name, sup = _text(_field(node, "name")), _field(node, "bounds")
+            if sup is not None:  # trait Parser: FromArgMatches + CommandFactory
+                self.bases.setdefault(name, set()).update(
+                    x for x in (type_name(_text(c), None, "rust") for c in sup.named_children) if x)
+            return name
         return None
 
     def def_info(self, node, container):
@@ -1183,14 +1630,101 @@ class RustExtractor(Extractor):
             return name, container, "method" if container else "function", node, sig, None
         return None
 
+    # Macros whose arguments are not code that runs here, and ones that take a pattern after the first argument.
+    NOT_CODE = {"quote", "quote_spanned", "parse_quote", "parse_quote_spanned", "stringify", "concat", "include_str",
+                "include_bytes", "include", "env", "option_env", "compile_error", "macro_rules", "cfg", "concat_idents"}
+    TAKE_PATTERN = {"matches", "assert_matches", "debug_assert_matches", "let_assert"}
+
+    def readable(self, src):
+        """The grammar leaves what is inside a macro as loose words. `assert_eq!(repo.len(), 2)` reads like the
+        call it looks like once its `!` is a space, and `vec![a.b()]` like a list; nothing moves. A macro whose
+        arguments are not expressions is put back."""
+        self._macros: set[int] = set()  # where the names of the macros turned into calls start
+        # snapbox's str![…]: the grammar takes `str` for the type and loses its way
+        src = re.sub(rb"\bstr!(?=\s*[\[(])", b"    ", src)
+        if b"!" not in src:
+            return src
+        spots = []  # (start of the name, the !, the bracket, the end, blank from here)
+        todo = [parse(self.lang, src).root_node]
+        while todo:
+            n = todo.pop()
+            if n.type in ("macro_definition", "attribute_item", "inner_attribute_item"):
+                continue
+            kids = n.children
+            for i in range(len(kids) - 2):
+                if kids[i + 1].type != "!" or kids[i].type not in ("identifier", "scoped_identifier") \
+                        or kids[i + 2].type != "token_tree":
+                    continue
+                tt, name = kids[i + 2], _text(kids[i]).rsplit("::", 1)[-1]
+                if name in self.NOT_CODE or src[tt.start_byte:tt.start_byte + 1] not in b"([":
+                    continue
+                cut = tt.end_byte
+                if name in self.TAKE_PATTERN:
+                    cut = next((c.start_byte for c in tt.children if c.type == ","), cut)
+                spots.append((kids[i].start_byte, kids[i + 1].start_byte, tt.start_byte, tt.end_byte, cut))
+            todo += [c for c in kids if not (c.type == "token_tree" and i_before(kids, c) in self.NOT_CODE)]
+        for _ in range(6):
+            out = bytearray(src)
+            for start, bang, opened, end, cut in spots:
+                out[bang] = 32
+                if src[opened:opened + 1] == b"[":
+                    out[start:bang] = b" " * (bang - start)
+                for k in range(cut, end - 1):
+                    if out[k] not in b"\r\n":
+                        out[k] = 32
+            root = parse(self.lang, bytes(out)).root_node
+            bad = set()
+            todo = [root] if root.has_error else []
+            while todo:
+                n = todo.pop()
+                if n.type == "ERROR" or n.is_missing:
+                    around = [s for s in spots if s[0] <= n.start_byte and n.end_byte <= s[3]]
+                    bad |= {max(around)} if around else {s for s in spots if s[0] < n.end_byte and n.start_byte < s[3]}
+                todo += [c for c in n.children if c.has_error or c.is_missing]
+            if not bad:
+                self._macros = {s[0] for s in spots}
+                return bytes(out)
+            spots = [s for s in spots if s not in bad]
+        return src
+
+    def scope_names(self, node):
+        t = node.type
+        names: dict[str, int] = {}
+        if t == "declaration_list" and node.parent.type != "mod_item":
+            return None  # an impl's methods are not in scope by their bare names
+        if t in ("source_file", "block", "declaration_list"):
+            for st in node.named_children:
+                if st.type in ("function_item", "const_item", "static_item"):
+                    names[_text(_field(st, "name"))] = 0
+                elif st.type == "let_declaration":  # let ov = ov(…): the name holds from here on
+                    for x in pattern_names(_field(st, "pattern")):
+                        names.setdefault(x, st.end_byte)
+        elif t in ("function_item", "closure_expression"):
+            names = dict.fromkeys(pattern_names(_field(node, "parameters")), 0)
+        elif t in ("match_arm", "for_expression"):
+            names = dict.fromkeys(pattern_names(_field(node, "pattern")), 0)
+        elif t in ("if_expression", "while_expression"):
+            todo = [_field(node, "condition")]
+            while todo:
+                c = todo.pop()
+                if c is not None and c.type in ("let_condition", "let_chain", "binary_expression"):
+                    if c.type == "let_condition":
+                        names.update(dict.fromkeys(pattern_names(c), c.end_byte))
+                    todo += c.named_children
+        else:
+            return None
+        return names
+
     def call_info(self, node, current, recv):
+        if node.type == "token_tree":
+            return self._loose_calls(node)
         if node.type != "call_expression":
-            return []
+            return _value_refs(node, "rust", self.parsed)
         fn = _field(node, "function")
         line = node.start_point.row + 1
         if fn is not None and fn.type == "generic_function":
             fn = _field(fn, "function")
-        if fn is None:
+        if fn is None or fn.start_byte in self._macros:
             return []
         if fn.type == "identifier":
             return [Call(_text(fn), "bare", None, line)]
@@ -1201,14 +1735,54 @@ class RustExtractor(Extractor):
                 return [Call(name, "self", None, line)]
             return [Call(name, "other", None, line)]
         if fn.type == "scoped_identifier":
-            path = _text(_field(fn, "path"))
-            name = _text(_field(fn, "name"))
-            if path == "Self":
-                return [Call(name, "self", None, line)]
-            # Router::<()>::new(): drop the turbofish before taking the last segment
-            head = re.sub(r"::<.*>$|<.*>$", "", path).split("::")[-1]
-            return [Call(name, "other", head or None, line)]
+            call = Call(_text(_field(fn, "name")), "other", None, line)
+            _rust_path(call, _text(_field(fn, "path")))
+            if call._path == ["Self"]:
+                call.kind = "self"
+            call.hint = call._path[-1] if call._path and call.kind == "other" else None
+            return [call]
         return []
+
+    def _loose_calls(self, tree: ts.Node) -> list[Call]:
+        """Calls in a macro whose arguments did not read as expressions: `run(…)`, `Repo::open(…)`, `self.save(…)`."""
+        up = tree.parent
+        while up is not None and up.type == "token_tree":
+            up = up.parent
+        if up is None or up.type != "macro_invocation" or \
+                _text(_field(up, "macro")).rsplit("::", 1)[-1] in self.NOT_CODE:
+            return []
+        out, kids = [], tree.children
+        for i, c in enumerate(kids[:-1]):
+            if c.start_byte in self._macros or c.type != "identifier" or kids[i + 1].type != "token_tree" or not _text(kids[i + 1]).startswith("("):
+                continue
+            call = Call(_text(c), "bare", None, c.start_point.row + 1)
+            call._pos = c.start_byte
+            before = [_text(x) for x in kids[max(0, i - 12):i]]
+            if before and before[-1] == ".":
+                if before[-2:] != ["self", "."] or before[-3:-2] == ["."]:
+                    continue
+                call.kind = "self"
+            elif before and before[-1] == "::":
+                segs = []
+                while len(before) > 1 and before[-1] == "::" and re.fullmatch(r"\w+", before[-2]):
+                    segs.insert(0, before[-2])
+                    before = before[:-2]
+                call.kind = "other"
+                _rust_path(call, "::".join(segs))
+                call.hint = segs[-1] if segs else None
+                if segs == ["Self"]:
+                    call.kind, call.hint = "self", None
+            elif before and before[-1] in ("fn", "!"):
+                continue
+            call._loose = True
+            out.append(call)
+        return out
+
+
+def i_before(kids: list, tree: ts.Node) -> str:
+    """The name of the macro a token tree belongs to, or ""."""
+    i = next((k for k, c in enumerate(kids) if c == tree), 0)
+    return _text(kids[i - 2]).rsplit("::", 1)[-1] if i >= 2 and kids[i - 1].type == "!" else ""
 
 
 BLOCK_START = re.compile(
@@ -1228,7 +1802,93 @@ def top_level_blocks(lines: list[str]) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------- C#
 
 
+def _cs_defined(expr: str) -> bool:
+    """Is this #if true for a current .NET build? Unknown switches count as off, FEATURE_… as on."""
+    words = re.findall(r"\w+|&&|\|\||!=|==|[!()]", re.sub(r"//.*", "", expr))[:200]
+
+    def name() -> bool:
+        w = words.pop(0) if words else "false"
+        if w == "!":
+            return not name()
+        if w == "(":
+            v = either()
+            if words and words[0] == ")":
+                words.pop(0)
+            return v
+        return w in ("true", "NET", "NETCOREAPP", "TRACE", "DEBUG") or w.startswith("FEATURE_") \
+            or bool(re.fullmatch(r"NET(COREAPP)?\d+(_\d+)?_OR_GREATER", w))
+
+    def both() -> bool:
+        v = name()
+        while words and words[0] in ("&&", "==", "!="):
+            op, w = words.pop(0), name()
+            v = v and w if op == "&&" else (v == w) == (op == "==")
+        return v
+
+    def either() -> bool:
+        v = both()
+        while words and words[0] == "||":
+            words.pop(0)
+            w = both()
+            v = v or w
+        return v
+    return either()
+
+
+def cs_all_branches(lang: str, src: bytes) -> bytes:
+    """C# with the #if lines themselves blanked and every branch kept, each byte where it was. From version 0.25
+    the grammar skips what an #else holds."""
+    if lang != "csharp" or b"#" not in src:
+        return src
+    return re.sub(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else|endif)\b[^\r\n]*", lambda m: b" " * len(m.group()), src)
+
+
+def cs_branches(lines: list[str], other: bool = False) -> tuple[list[str], set[int]]:
+    """The file with one branch of each #if kept and the rest blank, and which lines were blanked. The grammar
+    cannot follow an #if that splits a declaration. `other` keeps the branch the first reading leaves out."""
+    out, gone = list(lines), set()
+    stack: list[list] = []  # [is this branch read, was one read before it, is the block around it read]
+    for i, line in enumerate(lines):
+        m = re.match(r"^\s*#\s*(if|elif|else|endif)\b(.*)$", line)
+        if m is None:
+            if stack and not (stack[-1][0] and stack[-1][2]):
+                out[i] = ""
+                gone.add(i)
+            continue
+        out[i] = ""
+        word = m.group(1)
+        if word == "if":
+            here = _cs_defined(m.group(2))
+            stack.append([here != other, here != other, not stack or (stack[-1][0] and stack[-1][2])])
+        elif word == "endif" and stack:
+            stack.pop()
+        elif stack and word in ("elif", "else"):
+            top = stack[-1]
+            top[0] = not top[1] and (word == "else" or other or _cs_defined(m.group(2)))
+            top[1] = top[1] or top[0]
+    return out, gone
+
+
 class CSharpExtractor(Extractor):
+    second = False  # reading the branches the first reading left out
+
+    def repair(self, lines):
+        if not any(re.match(r"\s*#\s*if\b", x) for x in lines):
+            return None
+        out, self._gone = cs_branches(lines, self.second)
+        return out
+
+    def other_reading(self):
+        gone = getattr(self, "_gone", None)
+        if not gone or self.second:
+            return
+        ex = type(self)(self.path, self.lang, self.src)
+        ex.second = True
+        with contextlib.suppress(ParseTimeout):
+            have = {(d.start, d.name) for d in self.defs}
+            self.defs += [d for d in ex.run() if d.kind != "module" and d.start - 1 in gone and (d.start, d.name) not in have]
+            self.defs.sort(key=lambda d: d.start)
+
     CONTAINERS = ("class_declaration", "struct_declaration", "interface_declaration", "record_declaration",
                   "record_struct_declaration")
 
@@ -1275,23 +1935,82 @@ class CSharpExtractor(Extractor):
                 return []
             if fn.type in ("identifier", "generic_name"):
                 # A bare call in C# is this.Method() or a static method of the same class.
-                return [Call(self._plain(fn), "self", None, line)]
-            if fn.type == "member_access_expression":
-                obj = _field(fn, "expression")
-                name = self._plain(_field(fn, "name"))
-                if obj is not None and obj.type == "this":
+                name = self._plain(fn)
+                return [Call(name, "self", None, line)] if name != "nameof" else []
+            if fn.type in ("member_access_expression", "conditional_access_expression", "member_binding_expression"):
+                parts = _member_parts(fn)
+                if parts is None:
+                    return []
+                obj, name = parts
+                if obj.type == "this":
                     return [Call(name, "self", None, line)]
-                hint = _text(obj) if obj is not None and obj.type == "identifier" else None
-                return [Call(name, "other", hint, line)]
+                return [Call(name, "other", _text(obj) if obj.type in ("identifier", "predefined_type") else None, line)]
         if t == "object_creation_expression":
-            typ = _field(node, "type")
-            name = _strip_generics(self._plain(typ) if typ is not None and typ.type == "generic_name" else _text(typ))
-            return [Call(name.split(".")[-1], "ctor", None, line)]
-        if t == "argument" and node.named_children and node.named_children[0].type == "identifier" \
-                and len(node.named_children) == 1:
-            c = node.named_children[0]
-            return [Call(_text(c), "ref", None, line)]
-        return []
+            return [self._made(_field(node, "type"), line)]
+        if t == "implicit_object_creation_expression":  # Repo r = new(db); => new(db); static Repo Shared { get; } = new();
+            typ = self._target_type(node)
+            if typ is not None:
+                return [self._made(typ, line)]
+            up = node.parent  # Add(new(1)), x.Limiter = new(2): the parameter's type, or what is on the left
+            call = Call("new", "ctor", None, line)
+            if up is not None and up.type == "argument" and up.parent.type == "argument_list":
+                whole = up.parent.parent
+                k = [c for c in up.parent.named_children if c.type == "argument"].index(up)
+                call._new_raw = ("aparam", (whole.start_byte, whole.end_byte), k)
+            elif up is not None and up.type == "assignment_expression":
+                left, holder = _field(up, "left"), up.parent.parent if up.parent.type == "initializer_expression" else None
+                ty = _field(holder, "type") if holder is not None else None
+                call._new_raw = expr_of(left) if holder is None else ("member", ("type", _text(ty)), _text(left)) if ty is not None else None
+            return [call] if getattr(call, "_new_raw", None) else []
+        if t == "constructor_initializer" and current is not None and current.container:
+            parents = self.base_order.get(current.container) or []
+            own = any(c.type == "this" for c in node.children)
+            cls = current.container if own else parents[0] if parents else None
+            if cls is None:
+                return []
+            call = Call(cls.split("`")[0], "ctor", None, line)
+            call._cls = cls
+            return [call]
+        if t == "argument" and self._in_nameof(node):
+            return []
+        return _value_refs(node, "csharp", self.parsed)
+
+    @staticmethod
+    def _in_nameof(node: ts.Node) -> bool:
+        call = node.parent.parent if node.parent is not None else None
+        return call is not None and call.type == "invocation_expression" and _text(_field(call, "function")) == "nameof"
+
+    def _made(self, typ: ts.Node | None, line: int) -> Call:
+        outer = None
+        while typ is not None and typ.type in ("qualified_name", "alias_qualified_name", "nullable_type") and typ.named_children:
+            outer = typ.named_children[0] if typ.type == "qualified_name" else outer
+            typ = typ.named_children[-1] if typ.type != "nullable_type" else typ.named_children[0]
+        call = Call(_strip_generics(self._plain(typ)).split(".")[-1], "ctor", None, line)
+        call._outer = _strip_generics(_text(outer)).split(".")[-1] if outer is not None else None  # new Two.Handler(1)
+        args = next((c for c in typ.named_children if c.type == "type_argument_list"), None) if typ is not None else None
+        call._cls = f"{call.name}`{len(args.named_children)}" if args is not None else call.name
+        return call
+
+    @staticmethod
+    def _target_type(node: ts.Node) -> ts.Node | None:
+        """The type `new(…)` makes, where the code says it right there."""
+        n, p = node, node.parent
+        while p is not None and p.type in ("parenthesized_expression", "conditional_expression", "binary_expression"):
+            n, p = p, p.parent
+        if p is None:
+            return None
+        if p.type == "variable_declarator" and p.parent is not None:
+            return _field(p.parent, "type")
+        if p.type == "property_declaration":
+            return _field(p, "type")
+        if p.type in ("return_statement", "arrow_expression_clause"):
+            while p is not None and p.type not in ("method_declaration", "property_declaration", "local_function_statement",
+                                                   "lambda_expression", "anonymous_method_expression",
+                                                   "operator_declaration", "conversion_operator_declaration"):
+                p = p.parent
+            if p is not None and p.type not in ("lambda_expression", "anonymous_method_expression"):
+                return _field(p, "returns") or _field(p, "type")
+        return None
 
 
 EXTRACTORS = {
@@ -1306,8 +2025,8 @@ EXTRACTORS = {
 }
 
 
-def extract(path: str, src: bytes) -> list[Def]:
-    return extract_with_health(path, src)[0]
+def extract(path: str, src: bytes, names: JavaNames | None = None, named_as: str | None = None) -> list[Def]:
+    return extract_full(path, src, names, named_as)[0]
 
 
 def extract_with_health(path: str, src: bytes) -> tuple[list[Def], str]:
@@ -1317,11 +2036,14 @@ def extract_with_health(path: str, src: bytes) -> tuple[list[Def], str]:
     return defs, health
 
 
-def extract_full(path: str, src: bytes) -> tuple[list[Def], str, FileTypes]:
-    """Defs, how well the file was read, and what the file says about types (fields, module variables)."""
+def extract_full(path: str, src: bytes, names: JavaNames | None = None,
+                 named_as: str | None = None) -> tuple[list[Def], str, FileTypes]:
+    """Defs, how well the file was read, and what the file says about types (fields, module variables). `names`: what
+    the repo's Java classes are called, `named_as` the path they know this file by."""
     lang = lang_for(path)
     if lang is None:
         return [], "ok", FileTypes()
     ex = EXTRACTORS[lang](path, lang, src)
+    ex.java_names, ex.named_as = names, named_as or path
     defs = ex.run()
     return defs, ex.health, ex.types
