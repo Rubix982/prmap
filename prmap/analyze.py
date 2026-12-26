@@ -573,6 +573,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     # ---- call graph (only edges that start or end at a touched method)
     all_head = [d for ds in head_defs.values() for d in ds]
     idx = build_index(all_head, deleted, file_types)
+    idx.changed = {id(b.d) for b in boxes.values() if b.status != "deleted"}
     idx.crate_roots = layout.crate_roots
     idx.imports = imports_by_path
     idx.java_imports = java_names.imports
@@ -828,6 +829,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             verdict, why = (None, "")
             if check_fit and c["kind"] != "ref":
                 verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d), idx.compat(d, c["call"]))
+                if verdict is False and b.old.params is not None and fit(b.old.params, c["call"], _drop_receiver(c["call"], b.old),
+                                                                         idx.compat(b.old, c["call"])) == (False, why):
+                    verdict, why = None, ""  # it did not fit before either (a test's stand-in, say): not this PR's doing
             callers.append({
                 "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",

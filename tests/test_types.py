@@ -128,7 +128,7 @@ def _verdicts(m, qual):
 
 
 def test_signature_check_reads_union_types(tmp_path):
-    base = {"pay.py": "def charge(amount: int | None) -> int:\n    return amount or 0\n",
+    base = {"pay.py": "def charge(amount) -> int:\n    return amount or 0\n",
             "api.py": "from pay import charge\n\n\ndef a():\n    return charge(5)\n\n\ndef b():\n    return charge(None)\n\n\n"
                       "def c():\n    return charge(\"5\")\n"}
     head = dict(base, **{"pay.py": "def charge(amount: int | None, note: str = \"\") -> int:\n    return amount or 0\n"})
@@ -146,6 +146,7 @@ def test_signature_check_fills_in_generics(tmp_path):
                           "    void C(Box<Store> b) { b.Keep(new Store()); }\n"
                           "    void D(Box<Store> b) { b.Keep(new Memo()); }\n}\n"}
     head = dict(base, **{"src/Lib.cs": lib.replace("(T x)", "(T x, int n = 0)").replace("(R r)", "(R r, int n = 0)")})
+    base["src/Lib.cs"] = lib.replace("(T x)", "(object x)").replace("<R>(R r) where R : Store", "(object r)")  # all four fitted
     m = run(make_repo(tmp_path / "r", base, head))
     put, keep = _verdicts(m, "Box<T>.Put"), _verdicts(m, "Box<T>.Keep")
     assert put["Use.A"] == ("ok", "")

@@ -355,6 +355,24 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
             name = _text(nm) if nm is not None else (_text(val) if val.type == "identifier" else f"Item{k + 1}")
             items.append((name, expr_of(val, depth + 1)))
         return ("tuple", items)
+    if t == "boolean_operator" and any(c.type == "or" for c in n.children):  # Python: repo or Repo()
+        ends = [expr_of(c, depth + 1) for c in n.named_children]
+        return ("or", ends) if len(ends) == 2 and None not in ends else None
+    if t in ("list", "set", "list_comprehension", "set_comprehension", "generator_expression", "dictionary",
+             "dictionary_comprehension") and READING[0] == "python":
+        values = n.named_children
+        if t.endswith(("comprehension", "expression")):  # [Repo(x) for x in xs]: a call is typed where it stands
+            values = values[:1]
+        if t.startswith("dictionary"):
+            if any(c.type != "pair" for c in values):
+                return None
+            values = [c.child_by_field_name("value") for c in values]
+        if t.endswith(("comprehension", "expression")) and values and values[0].type != "call":
+            return None
+        ends = [expr_of(c, depth + 1) for c in values] if len(values) <= 6 else [None]
+        if not ends or None in ends:
+            return None
+        return ("wrap", ends[0] if len(ends) == 1 else ("each", ends), "dict[str, " if t.startswith("dictionary") else "list[")
     if t == "typeof_expression":
         return ("type", "Type")
     if t == "implicit_array_creation_expression":  # C# new[] { a, b }
@@ -510,23 +528,34 @@ def _note_held(lang: str, n: ts.Node, held: dict, names: set):
                 return "self." + parts[1]
         return None
 
+    def unpack(node: ts.Node | None, e):  # Python: for i, (name, repo) in enumerate(repos.items())
+        if node is None:
+            return
+        if node.type in ("pattern_list", "tuple_pattern", "list_pattern"):
+            star = next((i for i, c in enumerate(node.named_children) if c.type == "list_splat_pattern"), 99)
+            for i, c in enumerate(node.named_children):
+                unpack(c, ("item", e, i) if e and i < star else None)
+        elif node.type == "list_splat_pattern":
+            names.update(_text(c) for c in node.named_children if c.type == "identifier")
+        elif target(node) is not None:
+            put(target(node), e)
+
     if t == "assignment" and lang == "python":
         left = n.child_by_field_name("left")
         if left is not None and left.type in ("pattern_list", "tuple_pattern"):
-            for c in left.named_children:
-                if c.type == "identifier":
-                    names.add(_text(c))
+            right = n.child_by_field_name("right")
+            each = right.named_children if right is not None and right.type == "expression_list" else []
+            if len(each) == len(left.named_children) and not any(c.type == "list_splat" for c in each):  # a, b = b, a
+                for c, x in zip(left.named_children, each):
+                    unpack(c, expr_of(x))
+            else:
+                unpack(left, expr_of(right))
             return
         put(target(left), expr_of(n.child_by_field_name("right")))
     elif t in ("for_statement", "for_in_clause") and lang == "python":
         left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
         e = expr_of(right)
-        if left is not None and left.type == "identifier":
-            put(_text(left), ("iter", e) if e else None)
-        elif left is not None:
-            for c in left.named_children:
-                if c.type == "identifier":
-                    names.add(_text(c))
+        unpack(left, ("iter", e) if e else None)
     elif t == "as_pattern" and lang == "python":
         alias = n.child_by_field_name("alias")
         if alias is not None:

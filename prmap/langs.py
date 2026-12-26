@@ -111,6 +111,7 @@ def parse(lang: str, src: bytes, seconds: float = PARSE_SECONDS) -> ts.Tree:
 class FileTypes:
     """What one file says about types, beyond its methods: read by analyze.py into a repo-wide index."""
     members: dict = field(default_factory=dict)  # class -> member -> type text (fields, properties, constants)
+    field_exprs: dict = field(default_factory=dict)  # Python: class -> field -> [(what it is given, the method)]
     class_tparams: dict = field(default_factory=dict)  # class -> its type parameters, in order
     globals: dict = field(default_factory=dict)  # module-level variable -> expression (see Extractor._bind)
     aliases: dict = field(default_factory=dict)  # named function types: name -> (type parameters, text)
@@ -147,6 +148,7 @@ class Extractor:
         self._gtypes: dict[str, str] = {}
         self._gheld: dict = {}
         self._scoped: dict = {}
+        self._made_fields: dict = {}  # Python (class, self.field) -> what __init__ gives it, where no type is written
         self._late_fields: dict = {}  # Python class -> self.field set outside __init__ -> the types it is given
         self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
         self.base_order: dict = {}  # class -> its bases as written, the parent class first
@@ -255,9 +257,9 @@ class Extractor:
         if k in ("errof", "index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b, *e[2:]) if b else None
-        if k == "each":
+        if k in ("each", "or"):
             parts = [self._bind(x, d, types, held, seen, at) for x in e[1]]
-            return ("each", parts) if None not in parts else None
+            return (k, parts) if None not in parts else None
         if k == "tuple":
             return ("tuple", [(n, self._bind(x, d, types, held, seen, at)) for n, x in e[1]])
         if k == "call":
@@ -392,21 +394,32 @@ class Extractor:
             d.gives = [self._bind(e, d, types, held, at=pos) if e else None for e, pos in js_returns(node)]
         if d.container and d.kind == "method" and self.lang == "python":  # self.repo = Repo() in setUp, connect, …
             late = self._late_fields.setdefault(d.container, {})
-            for k in {k for k in (*types, *held) if k.startswith("self.")} - set(self.field_types.get(d.container, {})):
+            for k in {k for k in (*types, *held) if k.startswith("self.")}:
+                if k in self.field_types.get(d.container, {}) and (d.container, k) not in self._made_fields:
+                    continue  # its type is written down
                 b = ("type", types[k]) if types.get(k) else self._bind(held[k], d, types, held) if held.get(k) else None
                 late.setdefault(k, set()).add(b[1] if b is not None and b[0] == "type" else None)
+                self._note_field(d, k, b)
         if d.kind == "constructor" and d.container:  # self.repo = repo, this.repo = new Repo()
             mine = {}
             for k in [k for k in held if k.startswith("self.")]:
                 b = self._bind(held[k], d, types, held)
                 if b is not None and b[0] == "type":
                     mine[k] = b[1]
+                elif self.lang == "python":
+                    self._note_field(d, k, b)
             mine.update({k: v for k, v in types.items() if k.startswith("self.") and v})
             ft = self.field_types.setdefault(d.container, {})
             for k, v in mine.items():
+                if self.lang == "python" and k not in ft and not re.search(rf"\bself\.{k[5:]}\s*:", _text(node)):
+                    self._made_fields[(d.container, k)] = (("type", v), d)
                 ft.setdefault(k, v)
                 if self.lang in ("java", "csharp"):  # a field is in scope by its bare name there
                     ft.setdefault(k[5:], v)
+
+    def _note_field(self, d: Def, key: str, b):
+        """Python: self.repos = list(reversed(repos)), typed once every file has been read."""
+        self.types.field_exprs.setdefault(d.container, {}).setdefault(key[5:], []).append((b, d))
 
     def _note_types(self, node: ts.Node):
         """Declarations that are not methods but say something about types: struct fields, named
@@ -619,8 +632,14 @@ class Extractor:
             b = self._bind(("var", name), m, self._gtypes, self._gheld)
             if b is not None and b[0] != "name":
                 self.types.globals[name] = b
+        for (cls, k), made in self._made_fields.items():
+            if self._late_fields.get(cls, {}).get(k, set()) - {None, made[0][1]}:  # another method gives it another type
+                self.field_types[cls].pop(k, None)
+                self.types.field_exprs.setdefault(cls, {}).setdefault(k[5:], []).append(made)
         for cls, late in self._late_fields.items():
             for k, ts in late.items():
+                if (cls, k) in self._made_fields:
+                    continue
                 if len(ts) == 1 and None not in ts:
                     self.field_types.setdefault(cls, {}).setdefault(k, next(iter(ts)))
         for cls, fields in self.field_types.items():
@@ -1645,6 +1664,7 @@ class RustExtractor(Extractor):
         if b"!" not in src:
             return src
         spots = []  # (start of the name, the !, the bracket, the end, blank from here)
+        arrows: dict[int, list[tuple[int, int]]] = {}  # per name's start: before `this =>`, and its =
         todo = [parse(self.lang, src).root_node]
         while todo:
             n = todo.pop()
@@ -1662,6 +1682,7 @@ class RustExtractor(Extractor):
                 if name in self.TAKE_PATTERN:
                     cut = next((c.start_byte for c in tt.children if c.type == ","), cut)
                 spots.append((kids[i].start_byte, kids[i + 1].start_byte, tt.start_byte, tt.end_byte, cut))
+                arrows[kids[i].start_byte] = _arrows(tt, src)
             todo += [c for c in kids if not (c.type == "token_tree" and i_before(kids, c) in self.NOT_CODE)]
         for _ in range(6):
             out = bytearray(src)
@@ -1669,6 +1690,8 @@ class RustExtractor(Extractor):
                 out[bang] = 32
                 if src[opened:opened + 1] == b"[":
                     out[start:bang] = b" " * (bang - start)
+                for before, eq in arrows[start]:
+                    out[before:before + 1], out[eq:eq + 2] = b"|", b"| "
                 for k in range(cut, end - 1):
                     if out[k] not in b"\r\n":
                         out[k] = 32
@@ -1724,7 +1747,7 @@ class RustExtractor(Extractor):
         line = node.start_point.row + 1
         if fn is not None and fn.type == "generic_function":
             fn = _field(fn, "function")
-        if fn is None or fn.start_byte in self._macros:
+        if fn is None or (fn.start_byte in self._macros and fn.type != "field_expression"):  # not wrap!(x).save()
             return []
         if fn.type == "identifier":
             return [Call(_text(fn), "bare", None, line)]
@@ -1777,6 +1800,20 @@ class RustExtractor(Extractor):
             call._loose = True
             out.append(call)
         return out
+
+
+def _arrows(tree: ts.Node, src: bytes) -> list[tuple[int, int]]:
+    """A macro's own `with!(self, mut this => { … })`, which reads like the closure `|mut this| { … }`: where each
+    first bar and each => goes. The bars take the place of a space and of the =>, so nothing moves."""
+    out, kids = [], tree.children
+    for i, c in enumerate(kids):
+        if c.type != "=>" or i < 2 or kids[i - 1].type != "identifier":
+            continue
+        k = i - 2 if kids[i - 2].type == "mutable_specifier" else i - 1
+        at = kids[k].start_byte - 1
+        if kids[k - 1].type == "," and src[at:at + 1] == b" ":
+            out.append((at, c.start_byte))
+    return out
 
 
 def i_before(kids: list, tree: ts.Node) -> str:

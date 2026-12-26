@@ -181,6 +181,7 @@ def test_signature_check_knows_implicit_conversions_and_decimal_literals(tmp_pat
            "    void C(Pay p) { p.Count(1.5); }\n    void D(Pay p) { p.Count(2); }\n}\n")
     base = {"src/Lib.cs": lib, "src/Use.cs": use}
     head = dict(base, **{"src/Lib.cs": lib.replace("(Money m)", "(Money m, int n = 0)").replace("(int n)", "(int n, int k = 0)")})
+    base["src/Lib.cs"] = lib.replace("(Money m)", "(object m)").replace("(int n)", "(double n)")  # every call fitted
     m = run(make_repo(tmp_path / "r", base, head))
     charge = _verdicts(m, "Pay.Charge")
     assert charge["Use.A"] == ("ok", "")  # implicit operator Money(decimal d)
@@ -206,6 +207,8 @@ def test_signature_check_knows_variance(tmp_path):
                          "cs/Lib.cs": cs.replace("xs) { }", "xs, int n = 0) { }"),
                          "py/lib.py": py.replace("(xs: Sequence[PBase])", "(xs: Sequence[PBase], n: int = 0)")
                          .replace("(xs: list[PBase])", "(xs: list[PBase], n: int = 0)")})
+    base["cs/Lib.cs"] = cs.replace("List<CBase> xs", "object xs")  # every call fitted before
+    base["py/lib.py"] = py.replace("(xs: list[PBase])", "(xs)")
     m = run(make_repo(tmp_path / "r", base, head))
     assert _verdicts(m, "CLib.Each")["CUse.A"] == ("ok", "")  # IEnumerable<out T>: a List<CDerived> is one
     assert _verdicts(m, "CLib.Fill")["CUse.B"] == ("breaks", "passes a List<CDerived> as xs, which takes List<CBase>")

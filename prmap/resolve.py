@@ -63,6 +63,8 @@ class Index:
     bases: dict[tuple[str, str], set] = field(default_factory=dict)  # (family, class) -> direct bases
     by_file: dict[tuple[str, str], list[Def]] = field(default_factory=dict)  # (file, name) -> defs
     members: dict[tuple[str, str], dict] = field(default_factory=dict)  # (family, class) -> member -> type text
+    changed: set = field(default_factory=set)  # id() of each method the PR adds or changes
+    field_exprs: dict = field(default_factory=dict)  # Python: (class, field) -> [(what it is given, the method)]
     class_tparams: dict[tuple[str, str], list] = field(default_factory=dict)  # (family, class) -> [T, ...]
     globals: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (file, name) -> (expression, module def)
     aliases: dict[tuple[str, str], tuple] = field(default_factory=dict)  # (family, name) -> (type params, text)
@@ -418,6 +420,9 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
         if lang is None:
             continue
         fam = FAMILY[lang]
+        for cls, fields in ft.field_exprs.items():
+            for k, got in fields.items():
+                idx.field_exprs.setdefault((cls, k), []).extend(got)
         for cls, mem in ft.members.items():
             classes.add((fam, cls))  # a class with fields only (a dataclass, a Go struct) is still a class
             if mem:
@@ -558,8 +563,12 @@ def _drop_receiver(call: Call, d: Def) -> bool:
     # when an extension method is called as what it is, a static one: Ext.Often(repo, x), Often(repo, x).
     if d.this_type and d.family == "csharp":
         return call.kind == "self" and call.plain or call.hint == d.container and not call.typed_receiver
-    return (call.kind == "other" and bool(call.hint) and call.hint == d.container and not call.typed_receiver
-            and call.receiver == call.hint and d.family in ("python", "rust"))
+    if not (call.kind == "other" and call.hint and call.hint == d.container and not call.typed_receiver
+            and call.receiver == call.hint):
+        return False
+    if d.family == "rust":  # Repo::open(path) takes no self, so its first argument is path
+        return bool(re.search(r"\(\s*(&\s*('\w+\s+)?)?(mut\s+)?self\b", d.signature))
+    return d.family == "python" and not d.modifiers & {"staticmethod", "classmethod"}
 
 
 STRING_METHODS = set("StartsWith EndsWith Contains Replace Split Trim TrimStart TrimEnd IndexOf LastIndexOf Substring "
@@ -952,6 +961,9 @@ LEXICAL = {"js", "rust"}  # languages where Extractor._binding says which declar
 def _by_scope(call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tuple[Def, str]] | None:
     """JavaScript, Rust: a bare name is what the innermost block around it declares, else an import. None when
     neither says, which leaves only names whose import leads nowhere prmap can see."""
+    def latest(hit: list[Def]) -> list[tuple[Def, str]]:
+        # Rust has no second declaration of a name, only versions for other builds: #[cfg(unix)], #[cfg(test)].
+        return [(d, "sure") for d in (hit[:4] if caller.family == "rust" else hit[-1:])]
     makes = call.kind == "ctor" or call.value in ("arg", "applied")
     bound = getattr(call, "_bound", None)
     here = [d for d in cands if d.path == caller.path]
@@ -960,11 +972,11 @@ def _by_scope(call: Call, caller: Def, idx: Index, cands: list[Def]) -> list[tup
     if bound is not None:
         sid, inside = bound
         hit = [d for d in here if d.scope == sid or (d.kind == "constructor" and sid == -1)] if not inside else []
-        return [(hit[-1], "sure")] if hit else []
+        return latest(hit)
     imp = idx.imports.get(caller.path, {})
     hit = [d for d in here if d.scope == -1 and not d.container]
     if hit and call.name not in imp:  # a file read block by block: the scope around it was not seen
-        return [(hit[-1], "sure")]
+        return latest(hit)
     i = imp.get(call.name)
     if i is not None:
         if i.files is EXTERNAL:
@@ -1103,6 +1115,15 @@ def _library_type(call: Call, caller: Def, idx: Index) -> bool:
 
 
 MAX_IMPLEMENTATIONS = 8
+MAX_CHANGED_IMPLEMENTATIONS = 40
+
+
+def _capped(impls: list[Def], idx: Index) -> list[Def]:
+    """At most eight implementations, plus the ones the PR changes: a changed method must not lose its callers
+    for coming late in the alphabet."""
+    impls = sorted(impls, key=lambda d: (d.path, d.start))
+    ours = [d for d in impls if id(d) in idx.changed][:MAX_CHANGED_IMPLEMENTATIONS]
+    return ours + [d for d in impls if id(d) not in idx.changed][:max(0, MAX_IMPLEMENTATIONS - len(ours))]
 
 
 def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
@@ -1127,7 +1148,7 @@ def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
     if call is not None:
         out = [d for d in out if fit(d.params, call, False)[0] is not False]
     out = [d for d in out if _same_parameters(d, target)]
-    return sorted(_nearest_twins(out, target), key=lambda d: (d.path, d.start))[:MAX_IMPLEMENTATIONS]
+    return _capped(_nearest_twins(out, target), idx)
 
 
 def sole_implementation(target: Def, impls: list[Def], idx: Index) -> Def | None:
@@ -1245,8 +1266,8 @@ def _resolve_value(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]
                 return []  # a field of that name
         # h.Serve where h is an interface: any type that implements it.
         kids = idx.descendants(fam, cls)
-        impls = sorted(_nearest_twins([d for d in cands if d.container in kids], caller), key=lambda d: (d.path, d.start))
-        return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]] if (fam, cls) in idx.interfaces else []
+        impls = _nearest_twins([d for d in cands if d.container in kids], caller)
+        return [(d, "likely") for d in _capped(impls, idx)] if (fam, cls) in idx.interfaces else []
 
     if call.plain and fam in LEXICAL:
         return _by_scope(call, caller, idx, cands) or []
@@ -1517,19 +1538,18 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             if not hinted and fam == "go" and (fam, call.hint) in idx.interfaces:
                 # conf.Adapter, an interface, may hold any type with its methods, file.Adapter among them.
                 kids = idx.descendants(fam, call.hint) | {call.hint}
-                impls = sorted([d for d in cands if d.container in kids], key=lambda d: (d.path, d.start))
+                impls = [d for d in cands if d.container in kids]
                 if impls:
-                    return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]]
+                    return [(d, "likely") for d in _capped(impls, idx)]
             if not hinted and getattr(call, "_super", False):
                 return []  # super.read() in a class extending a library class: the library's method
             if not hinted:
                 # An interface or trait that declares the method without a body (TypeScript, Rust, Go
                 # embedding aside): any class implementing it may be the one called.
                 kids = idx.descendants(fam, call.hint)
-                impls = sorted(_nearest_twins([d for d in cands if d.container in kids], caller),
-                               key=lambda d: (d.path, d.start))
+                impls = _nearest_twins([d for d in cands if d.container in kids], caller)
                 if impls:
-                    return [(d, "likely") for d in impls[:MAX_IMPLEMENTATIONS]]
+                    return [(d, "likely") for d in _capped(impls, idx)]
         where = getattr(call, "hint_path", None)
         if hinted and where and fam in ("python", "js", "java"):
             # The value came from a constructor in a known file (httpx.HTTPParser(...)): that file's class.
