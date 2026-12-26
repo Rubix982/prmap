@@ -462,3 +462,25 @@ def test_the_server_runs_over_standard_input_and_output(users, reviews):
     assert "<- nightly app/jobs.py:8" in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["error"]["code"] == -32700
     assert "prmap:" in done.stderr  # progress goes to the log, never to the client
+
+
+THREE = "".join(f"class H{i}:\n    def retire(self, x): pass\n    def used(self): pass\n" for i in (1, 2, 3, 4))
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_call_that_cannot_be_placed_leaves_a_claim_open(tmp_path, changed):
+    """"Nothing calls H1.retire" is not confirmed while some call to a `retire` could be it, whether or not the PR
+    changed the method."""
+    code = THREE + "def stop(c):\n    c.retire(1)\ndef idle(c): pass\n"
+    before = {"r.md": "x"} if changed else {"r.md": "x", "a.py": code}
+    raw = {}
+    model = run(make_repo(tmp_path / "r", before, {"r.md": "y", "a.py": code, "b.py": "def new(): pass\n"}), graph=raw)
+    g = Graph(model, raw)
+    for kind in ("never_called", "called"):
+        got = referee.check(g, kind, "H1.retire")
+        assert got["verdict"] == "not_checkable" and "a.py:14" in got["evidence"]
+    assert referee.check(g, "calls", "stop", "H1.retire")["verdict"] == "not_checkable"
+    assert referee.check(g, "calls", "idle", "H1.retire")["verdict"] == "not_found"
+    assert referee.check(g, "never_called", "H1.used")["verdict"] == "supported"
+    assert "could not tell where 1 call(s)" in callers_text(g, g.find("H1.retire")[0])
+    assert callers_text(g, g.find("H1.used")[0]).endswith("No callers in this repository.")

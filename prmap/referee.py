@@ -74,6 +74,11 @@ def check(g: Graph, kind: str, a: str, b: str | None = None) -> dict:
         if entry:
             ev = f"nothing in the repository calls {ha[0].qual}, but it is an entry point: {entry}"
             return done("supported" if kind == "called" else "contradicted", ev, box)
+        h, u = next(((h, u) for h in ha for u in [g.unclear(h)] if u), (None, None))
+        if u:
+            at = ", ".join(f"{x['path']}:{x['line']}" for x in u["at"]) + (", ..." if u["count"] > len(u["at"]) else "")
+            return done("not_checkable", f"prmap found no call to {h.qual}, but could not tell where {u['count']} call(s) "
+                                         f"to a method of this name go: {at}", box)
         ev = (f"prmap found no call to {ha[0].qual} in the files it reads (it cannot see calls from XML, SQL, "
               "templates or reflection)")
         if any(h.d is not None and is_public(h.d) for h in ha):
@@ -137,6 +142,10 @@ def check(g: Graph, kind: str, a: str, b: str | None = None) -> dict:
                        for h in ha):
                     sure = "" if c["confidence"] == "sure" else f" (inferred: {c.get('why') or 'by name only'})"
                     return done("supported", f"{c['name']} calls {h2.qual} at {_where(c)}{sure}", _box(h2))
+        for h, h2, line in ((h, h2, g.unclear_in(h, h2)) for h in ha for h2 in hb):
+            if line:
+                return done("not_checkable", f"{h.qual} calls a method named {h2.qual.rsplit('.', 1)[-1]} at {h.path}:{line}, "
+                                             f"but prmap could not tell whether it is {h2.qual}", _box(h2))
         n = sum(len(g.callees(h)) for h in ha)
         return done("not_found", f"prmap found no call from {ha[0].qual} to {norm(b)} ({ha[0].qual} makes {n} "
                                  "calls prmap resolved; a call made through a value, such as a callback or "

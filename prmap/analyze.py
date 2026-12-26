@@ -404,10 +404,10 @@ def untold(call, caller: Def, idx) -> bool:
     return not (first and (first in idx.imports.get(caller.path, {}) or first[:1].isupper() and caller.family != "go"))
 
 
-def unclear_calls(b: Box, calls: list, idx) -> dict | None:
+def unclear_calls(m: Def, calls: list) -> dict | None:
     """For a method no call was linked to: the calls by its name whose target prmap could not tell."""
-    at = [(d.path, c.line) for c, d in calls if d.key != b.d.key and not (c.args is not None and b.d.params is not None and
-                                                                        fit(b.d.params, c, _drop_receiver(c, b.d))[0] is False)]
+    at = [(d.path, c.line) for c, d in calls if d.key != m.key and not (c.args is not None and m.params is not None and
+                                                                        fit(m.params, c, _drop_receiver(c, m))[0] is False)]
     at = sorted(set(at), key=lambda x: (is_test_path(x[0]), x))
     return {"count": len(at), "at": [{"path": p, "line": n} for p, n in at[:3]]} if at else None
 
@@ -647,6 +647,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         return "matched by name only"
     out_of_time = False
     ours = {(b.d.family, b.d.name) for b in boxes.values() if b.status != "deleted" and b.d.container}
+    if graph is not None:  # the graph is asked about any method, not only the changed ones
+        ours |= {(d.family, d.name) for d in all_head if d.container}
     unclear: dict[tuple[str, str], list] = defaultdict(list)  # calls by a changed method's name, on who knows what
     for d in all_head:
         src_box = box_for(d)
@@ -900,7 +902,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "sig_changed": sig_changed, "note": b.note, "plus": plus, "minus": minus,
             "test": is_test_path(d.path), "component": b.component, "diff": rows,
             "before": around[0], "after": around[1], "around": around[2],
-            "unclear": (unclear_calls(b, unclear.get((d.family, d.name), []), idx)
+            "unclear": (unclear_calls(b.d, unclear.get((d.family, d.name), []))
                         if b.status in ("added", "modified") and not callers_of.get(b.id) else None),
             "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
             "lost_calls": b.lost,
@@ -1031,7 +1033,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     by_lang = Counter(FAMILY[lang_for(p)] for p in head_defs)
 
     if graph is not None:
-        graph.update(defs=all_head, deleted=deleted, up=up, line_counts=line_counts, paths=set(tree_paths))
+        graph.update(defs=all_head, deleted=deleted, up=up, unclear=dict(unclear), line_counts=line_counts, paths=set(tree_paths))
     blob_base = None
     if meta.get("slug") and meta.get("pr"):
         blob_base = f"https://github.com/{meta['slug']}/blob/"

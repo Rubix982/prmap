@@ -146,6 +146,9 @@ said to be unused), no such link found (weaker: prmap may have missed it), or
 not checkable. The verdict comes from the graph, never from the reviewer or a
 model.
 
+"Nothing calls X" is also not checkable while some call to a method of that name
+could not be told apart; the evidence lists those calls.
+
 It was tried on 20 merged PRs reviewed by AI, four each for Codex, Claude,
 CodeRabbit, Copilot and Gemini, picked by a rule fixed before any comment was
 read: the most discussed merged PRs since September 2026 in public repos with

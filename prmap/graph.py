@@ -12,6 +12,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .analyze import unclear_calls
 from .model import Def
 from .resolve import is_test_path, pretty
 from .text import _behaviour_lines, _diff_lines, _trees
@@ -65,6 +66,7 @@ class Graph:
         self.up: dict = raw.get("up", {})
         self.line_counts: dict[str, int] = raw.get("line_counts", {})
         self.paths: set[str] = set(raw.get("paths") or ()) | {b["path"] for b in self.boxes}
+        self._unclear: dict = raw.get("unclear", {})  # (family, name) -> the calls prmap could not place
         self._down: dict | None = None
         self.by_path: dict[str, list[Def]] = defaultdict(list)
         for d in self.defs:
@@ -75,6 +77,20 @@ class Graph:
         self._starts = {p: [d.start for d in ds] for p, ds in self.by_path.items()}
         self.box_at = {(b["path"], b["line"]): b for b in self.boxes if b["status"] != "deleted"}
         self.box_by_id = {b["id"]: b for b in self.boxes}
+
+    def unclear(self, h: Hit) -> dict | None:
+        """For a method without callers: how many calls by its name prmap could not place, and the first few."""
+        if h.box and h.box["status"] != "context":
+            return h.box.get("unclear")
+        return unclear_calls(h.d, self._unclear.get((h.d.family, h.d.name), [])) if h.d is not None and h.d.container else None
+
+    def unclear_in(self, caller: Hit, target: Hit) -> int | None:
+        """The line in `caller` of a call that may be to `target`, if prmap could not place it."""
+        t = target.d
+        if caller.d is None or t is None or not t.container:
+            return None
+        found = unclear_calls(t, [(c, d) for c, d in self._unclear.get((t.family, t.name), []) if d is caller.d])
+        return found["at"][0]["line"] if found else None
 
     # ---- finding methods
 
@@ -295,7 +311,7 @@ def callers_text(g: Graph, h: Hit) -> str:
     if h.box and h.box.get("sig_changed"):
         head += f"\nSignature changed: was {h.box['old_sig']}, now {h.box['sig']}"
     if not cs:
-        u = (h.box or {}).get("unclear")
+        u = g.unclear(h)
         return head + ("\nNo callers in this repository." if not u else
                        f"\nNo callers found, but prmap could not tell where {u['count']} call(s) to a method of this name go: "
                        + ", ".join(f"{a['path']}:{a['line']}" for a in u["at"]) + (", ..." if u["count"] > len(u["at"]) else ""))
