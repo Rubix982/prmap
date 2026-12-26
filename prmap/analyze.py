@@ -595,6 +595,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
 
     def why_inferred(target: Def, call, via: str | None) -> str:
         """Why a link is inferred rather than proven, in a few words a reviewer can check."""
+        if call is not None and getattr(call, "_written", None):
+            return "called in code a macro writes, matched by name"
+        via = via or getattr(call, "_below", None)
         if via:
             iface, _, name = via.rpartition(".") if "." in via else (via, "", target.name)
             kids = idx.descendants(target.family, iface) if iface else set()

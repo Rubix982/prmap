@@ -156,6 +156,7 @@ class Extractor:
         self._stack: list[tuple] = []  # JavaScript, Rust: the scopes around the node being walked, see _binding
         self._inside = 10 ** 6  # how many of them are around the method being walked, not in it
         self.class_marks: dict[str, list[str]] = {}  # class -> its annotations / attributes / decorators
+        self._cbounds: dict[str, dict] = {}  # class -> its type parameters and their bounds
 
     # ---- per-language hooks
     def container_name(self, node: ts.Node) -> str | None:
@@ -257,6 +258,8 @@ class Extractor:
         if k in ("errof", "index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b, *e[2:]) if b else None
+        if k == "at":  # read where it stands, among the names a match arm gives
+            return self._bind(e[2], d, types, held, seen, e[1])
         if k in ("each", "or"):
             parts = [self._bind(x, d, types, held, seen, at) for x in e[1]]
             return (k, parts) if None not in parts else None
@@ -570,6 +573,8 @@ class Extractor:
         if self.lang == "rust" and node.type == "impl_item":
             own = type_params_of(self.lang, node)
             ty = node.child_by_field_name("type")
+            if _text(ty) in own:
+                return [_text(ty)]  # impl<T> Expected for T where T: Visitor
             return [a for a in args_of(_text(ty), self.lang) if a in own] if ty is not None else []
         return list(type_params_of(self.lang, node))
 
@@ -715,8 +720,9 @@ class Extractor:
             if tps:
                 self.types.class_tparams.setdefault(cname, tps)
                 self.types.variance.setdefault(cname, self._variance(node, tps))
-                self._cbounds = getattr(self, "_cbounds", {})
                 self._cbounds.setdefault(cname, {}).update(type_params_of(self.lang, node))
+            if node.type == "impl_item":  # each impl has its own: impl<T> Load for Option<T> where T: Load
+                self._cbounds[cname] = type_params_of(self.lang, node)
             if self.lang == "java":
                 if node.type == "record_declaration":
                     ps = parse_params("java", params_node(node), False) or []
@@ -952,7 +958,7 @@ class Extractor:
                     d.tparams.setdefault(n, self.types.typevars[n])
         if d.container:
             d.ctparams = list(self.types.class_tparams.get(d.container, []))
-            for k, v in getattr(self, "_cbounds", {}).get(d.container, {}).items():
+            for k, v in self._cbounds.get(d.container, {}).items():
                 d.tparams.setdefault(k, v)  # a class parameter's bound counts inside its methods too
         if self.lang == "java" and "static" in d.modifiers and d.ctparams:  # a static method has none of its class's
             own = type_params_of(self.lang, node)
@@ -1652,6 +1658,7 @@ class RustExtractor(Extractor):
     # Macros whose arguments are not code that runs here, and ones that take a pattern after the first argument.
     NOT_CODE = {"quote", "quote_spanned", "parse_quote", "parse_quote_spanned", "stringify", "concat", "include_str",
                 "include_bytes", "include", "env", "option_env", "compile_error", "macro_rules", "cfg", "concat_idents"}
+    WRITES_CODE = {"quote", "quote_spanned", "parse_quote", "parse_quote_spanned"}
     TAKE_PATTERN = {"matches", "assert_matches", "debug_assert_matches", "let_assert"}
 
     def readable(self, src):
@@ -1771,6 +1778,9 @@ class RustExtractor(Extractor):
         up = tree.parent
         while up is not None and up.type == "token_tree":
             up = up.parent
+        if up is not None and (up.type == "macro_rule" or up.type == "macro_invocation" and
+                               _text(_field(up, "macro")).rsplit("::", 1)[-1] in self.WRITES_CODE):
+            return self._written_calls(tree, up)
         if up is None or up.type != "macro_invocation" or \
                 _text(_field(up, "macro")).rsplit("::", 1)[-1] in self.NOT_CODE:
             return []
@@ -1797,6 +1807,36 @@ class RustExtractor(Extractor):
                     call.kind, call.hint = "self", None
             elif before and before[-1] in ("fn", "!"):
                 continue
+            call._loose = True
+            out.append(call)
+        return out
+
+
+    def _written_calls(self, tree: ts.Node, up: ts.Node) -> list[Call]:
+        """Calls in the code a macro writes: `$rdr.read_byte($cx)` in macro_rules!, `::serde::de::missing(#name)` in
+        quote!. They run wherever the macro is used, and only their names are known here."""
+        if up.type == "macro_rule":  # not what the macro takes: ($rdr:ident, $cx:expr)
+            top = tree
+            while top.parent != up:
+                top = top.parent
+            if top != up.child_by_field_name("right"):
+                return []
+        out, kids = [], tree.children
+        for i, c in enumerate(kids[:-1]):
+            if c.type != "identifier" or kids[i + 1].type != "token_tree" or not _text(kids[i + 1]).startswith("("):
+                continue
+            before = [_text(x) for x in kids[max(0, i - 16):i]]
+            last = before[-1] if before else ""
+            if last in ("fn", "!", "#", "$") or last != "." and last != "::" and up.type != "macro_rule":
+                continue
+            call = Call(_text(c), "other", None, c.start_point.row + 1)
+            call._pos, segs = c.start_byte, []
+            while before and before[-1] == "::":
+                before.pop()
+                if before and re.fullmatch(r"\$?\w+", before[-1]):
+                    segs.insert(0, before.pop())
+            call._written = "method" if last == "." else "path" if last == "::" else "bare"
+            call._path_written = [s for s in segs if s not in ("$crate", "crate", "self", "super")]
             call._loose = True
             out.append(call)
         return out

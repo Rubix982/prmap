@@ -671,6 +671,10 @@ class Typer:
             return types.pop()
         if found:
             return None
+        if fam == "rust":
+            t = self._rust_library(call, caller)
+            if t:
+                return t
         if fam == "rust" and getattr(call, "_path", None) and f"{call.name}(0)" in self.idx.members.get((fam, call.hint or ""), {}):
             return call.hint  # Error::Io(err)
         if fam == "rust" and call.kind == "other" and call.hint and call.name in self.idx.trait_gives:
@@ -735,6 +739,24 @@ class Typer:
         if call.plain and call.name in SAME_AS_ARG and call.arg_info and call.arg_info[0] is not None \
                 and call.arg_info[0][0] == "type":
             return call.arg_info[0][1]
+        return None
+
+    def _rust_library(self, call: Call, caller: Def) -> str | None:
+        """What the conversions of Rust's library give, going by the bound: x.into() with x: impl Into<Repo>. And what
+        a derive writes on a type of the repo: Opts::parse(), Opts::default()."""
+        turned = {"into": "Into", "try_into": "TryInto", "as_ref": "AsRef", "as_mut": "AsMut", "borrow": "Borrow"}
+        if call.name in turned and call.kind == "other" and call.args == 0 and call.recv_type:
+            of = clean(call.recv_type) or ""
+            of = caller.tparams.get(of) or of
+            m = re.match(rf"^(?:&\s*)?(?:mut\s+)?(?:(?:impl|dyn)\s+)?(?:\w+::)*{turned[call.name]}\s*<(.+)>(?:\s*\+.*)?$", of)
+            if m:
+                return f"Result<{m.group(1)}, Error>" if call.name == "try_into" else m.group(1)
+        path = getattr(call, "_path", None)
+        if path and path[-1][:1].isupper() and ("rust", path[-1]) in self.idx.homes:
+            if call.name in ("default", "parse", "parse_from"):
+                return path[-1]
+            if call.name in ("try_parse", "try_parse_from"):
+                return f"Result<{path[-1]}, Error>"
         return None
 
     def _python_builtin(self, call: Call, caller: Def) -> str | None:

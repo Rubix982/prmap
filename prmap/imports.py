@@ -423,7 +423,8 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
             name = re.sub(r"\.v\d+$", "", re.sub(r"/v\d+$", "", spec).rsplit("/", 1)[-1])
             out[alias or name] = Imported(_go_files(spec, layout), None)
     elif family == "rust":
-        for body in (m.group(1) for m in _scan(text, _lines(text, ("use", "pub")), RUST_USE, ends=";")):
+        crates = re.findall(r"(?m)^[ \t]*(?:pub(?:\([\w ]{1,20}\))? )?extern crate (\w+(?: as \w+)?);", text)  # the older way to write it
+        for body in [*(m.group(1) for m in _scan(text, _lines(text, ("use", "pub")), RUST_USE, ends=";")), *crates]:
             for segs, local in _use_tree([], re.sub(r"//[^\n]*", "", body)):
                 if segs[-1] == "*":
                     files = rust_files(segs[:-1], path, layout) if len(segs) > 1 else None

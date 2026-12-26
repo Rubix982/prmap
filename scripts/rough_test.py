@@ -32,46 +32,61 @@ from check_links import refs  # noqa: E402
 from prmap.analyze import analyze  # noqa: E402
 from prmap.cli import CACHE  # noqa: E402
 
-DEFINES = r"(?:\b(?:def|func|fn|function|class|void|async|public|private|protected|internal|static|override|abstract)\b)"
 COMMENT = re.compile(r"^\s*(?://|#(?!\[)|\*|/\*|--|\"\"\")")
 GLOBS = {"python": ["*.py"], "go": ["*.go"], "rust": ["*.rs"], "java": ["*.java"], "csharp": ["*.cs"]}
 JS = ["*.ts", "*.tsx", "*.js", "*.jsx", "*.mts", "*.mjs"]
 
 
 def pick(slug: str, n: int, skip: int = 0) -> list[int]:
-    r = subprocess.run(["gh", "pr", "list", "-R", slug, "--state", "merged", "--limit", "60", "--json",
+    r = subprocess.run(["gh", "pr", "list", "-R", slug, "--state", "merged", "--limit", "100", "--json",
                         "number,changedFiles,additions"], capture_output=True, text=True, timeout=120)
     rows = json.loads(r.stdout or "[]")
     return [x["number"] for x in rows if 2 <= x["changedFiles"] <= 20 and 20 <= x["additions"] <= 1500][skip:skip + n]
 
 
+def bare(box: dict) -> str:
+    return re.sub(r"<.*|\s#\d+$", "", box["qual"]).split(".")[-1]
+
+
+def lines_with(repo: Path, head: str, name: str, lang: str) -> list[tuple[str, int, str]]:
+    """Every line of the language's files with this word. Which lines count is decided here in Python: git's own
+    patterns differ between systems (macOS has no \\b), and a pattern that never matches looks like good news."""
+    r = subprocess.run(["git", "-C", str(repo), "grep", "-nwF", "--no-color", "-e", name, head, "--", *GLOBS.get(lang, JS)],
+                       capture_output=True, text=True, errors="replace", timeout=60)
+    if r.returncode > 1:
+        raise RuntimeError(r.stderr[:200])
+    rows = [row.split(":", 3) for row in r.stdout.splitlines() if row.count(":") >= 3]
+    return [(path, int(n), code) for _, path, n, code in rows if n.isdigit() and not COMMENT.match(code)]
+
+
+def defines(name: str, code: str, lang: str) -> bool:
+    n = re.escape(name)
+    if re.search(rf"\b(def|func|fn|function|class|struct|trait|interface)\b(\s*\([^)]*\))?\*?\s+{n}\b", code):
+        return True
+    if lang in ("java", "csharp"):  # a type, then the name: Repo open(…), not return open(…) or new Repo(…)
+        m = re.search(rf"([\w>\]?]+)\s+{n}\s*(<[^()]*>)?\(", code)
+        return bool(m) and m.group(1) not in ("return", "new", "await", "throw", "else", "in", "case", "yield", "is", "not", "and", "or")
+    if lang in ("typescript", "tsx", "javascript"):
+        return bool(re.match(rf"\s*((public|private|protected|static|async|override|abstract|get|set|readonly)\s+)*[*#]?{n}\s*(<[^()]*>)?"
+                             rf"\((?!.*\)\s*[;,)]?\s*$)", code) or re.search(rf"\b{n}\s*[:=]\s*(async\s*)?(\(|function|<|\w+\s*=>)", code))
+    return False
+
+
 def looks_called(repo: Path, head: str, box: dict) -> list[str]:
     """Lines outside the method that seem to call it."""
-    name = re.sub(r"<.*|\s#\d+$", "", box["qual"]).split(".")[-1] if box["kind"] != "constructor" else box["container"] or ""
+    name = bare(box) if box["kind"] != "constructor" else box["container"] or ""
     if not re.fullmatch(r"\w{3,}", name):
         return []
-    r = subprocess.run(["git", "-C", str(repo), "grep", "-nwE", rf"{name}(::)?(<[^()]*>)?\(", head, "--",
-                        *GLOBS.get(box["lang"], JS)], capture_output=True, text=True, errors="replace", timeout=60)
-    out = []
-    for row in r.stdout.splitlines():
-        _, path, line, code = row.split(":", 3)
-        if (path == box["path"] and box["line"] <= int(line) <= box["end"]) or COMMENT.match(code):
-            continue
-        if re.search(DEFINES + rf"[^=(]*\b{name}(<[^()]*>)?\(", code) or re.match(rf"\s*(async )?{name}\([^)]*\)[^;]*\{{\s*$", code):
-            continue
-        out.append(f"{path}:{line}: {code.strip()[:130]}")
-    return out
+    call = re.compile(rf"(?<![\w\"'`]){re.escape(name)}(::)?(<[^()]*>)?\(")
+    return [f"{path}:{n}: {code.strip()[:130]}" for path, n, code in lines_with(repo, head, name, box["lang"])
+            if not (path == box["path"] and box["line"] <= n <= box["end"]) and call.search(code) and not defines(name, code, box["lang"])]
 
 
 def defined_once(repo: Path, head: str, box: dict) -> bool:
-    name = re.sub(r"<.*|\s#\d+$", "", box["qual"]).split(".")[-1]
+    name = bare(box)
     if not re.fullmatch(r"\w{3,}", name) or box["kind"] == "constructor":
         return False
-    typed = rf"|[\w>\]?] {name}(<[^()]*>)?\([^)]*(\)[^;.]*\{{|,)?\s*$" if box["lang"] in ("java", "csharp") else ""
-    r = subprocess.run(["git", "-C", str(repo), "grep", "-hwE",
-                        rf"(def|func|fn|function)( \([^)]*\))? {name}\b|^\s*(async )?{name}\([^;]*\{{\s*$|\b{name}\s*[:=] *(async )?(\(|function){typed}",
-                        head, "--", *GLOBS.get(box["lang"], JS)], capture_output=True, text=True, errors="replace", timeout=60)
-    return len(r.stdout.splitlines()) == 1
+    return sum(defines(name, code, box["lang"]) for _, _, code in lines_with(repo, head, name, box["lang"])) == 1
 
 
 def one(slug: str, number: int) -> dict:

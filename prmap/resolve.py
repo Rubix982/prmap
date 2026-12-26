@@ -616,6 +616,12 @@ def _real_type(call: Call, caller: Def, idx: Index):
         call._path = None
     if not (call.typed_receiver or getattr(call, "_path", None) and len(call._path) == 1):
         return
+    if caller.family == "rust" and ("rust", hint) in idx.aliases and call.typed_receiver and \
+            not any(d.container == hint for d in idx.by_name.get(("rust", call.name), [])):
+        # type Patterns = Box<dyn Matcher + Send>: what the name stands for has the method
+        meant = type_name(idx.aliases[("rust", hint)][1], None, "rust")
+        if meant and meant != hint:
+            call.hint = hint = meant
     where = getattr(call, "hint_path", None) or caller.path
     if hint in idx.imports.get(where, {}):
         got = idx.origin(hint, where)
@@ -722,6 +728,8 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
     if (call.plain or (call.kind == "ref" and not call.hint and not call.value)) and caller.kind != "module" \
             and call.name in caller.locals and caller.family not in LEXICAL and caller.family != "java":
         return []
+    if getattr(call, "_written", None):
+        return _written_by_macro(call, caller, idx)
     library = _library_type(call, caller, idx)
     _real_type(call, caller, idx)
     found = _resolve_raw(call, caller, idx) if not library else []
@@ -745,9 +753,12 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             idx.alias_text("csharp", x[0].ret_text or x[0].returns) or x[0].ret_text or x[0].returns) is not None]
     if len(found) < 2:
         return found
+    if getattr(call, "_dispatch", False):  # one method of a trait in the types that have it: no overloads to choose from
+        fitting = [x for x in found if fit(x[0].params, call, _drop_receiver(call, x[0]))[0] is not False]
+        return _few(fitting or found, idx)
     if caller.family == "java" and not call.value:
         if any(c == "sure" for _, c in found) and call.kind in ("other", "self"):
-            return found[:3]
+            return _few(found, idx)
         return _java_overload(found, call, caller, idx, type_known)
     if call.kind == "other" and caller.container and call.receiver and "." not in call.receiver:
         same = [x for x in found if x[0].container == caller.container]
@@ -801,7 +812,7 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         found = [(d, "likely") for d, _ in found]  # overloads the arguments cannot tell apart
     elif len(found) > 1 and found[0][0].this_type and call.receiver != found[0][0].container:
         found = [(d, "likely") for d, _ in found]  # C# extension methods of several classes: the same doubt
-    return found[:3]
+    return _few(found, idx)
 
 
 OVERLOADS = ("csharp", "java")  # languages with overloads, whose variable arguments are matched one by one
@@ -1042,6 +1053,31 @@ def _is_home(d: Def, home: list[str], idx: Index) -> bool:
                               and d.path not in idx.homes.get((d.family, d.container), ()))
 
 
+def _written_by_macro(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
+    """Rust: a call in the code a macro writes. Only its name and path are there to go by, so it is linked where
+    they leave one choice, and never as certain."""
+    cands = [d for d in idx.by_name.get(("rust", call.name), []) if d.kind in ("function", "method")]
+    segs = call._path_written
+    if call._written == "method":
+        cands = [d for d in cands if d.container] if call.name not in COMMON else []
+        base = next((d.container for d in cands if d.container in idx.traits), None) or next(
+            (t for d in cands for t in idx.ancestors("rust", d.container) if t in idx.traits
+             and all(x.container in idx.descendants("rust", t) for x in cands)), None)
+        if base and all(d.container == base or d.container in idx.descendants("rust", base) for d in cands):
+            return [(d, "likely") for d in _capped(cands, idx)]  # one trait's method
+    elif segs and segs[-1][:1].isupper():
+        cands = [d for d in cands if d.container == segs[-1]]
+    else:
+        cands = [d for d in cands if not d.container]
+        if segs:
+            cands = [d for d in cands if segs[-1] in (_stem(d.path), posixpath.basename(posixpath.dirname(d.path)))
+                     or segs[-1] in idx.mods.get(d.path, ())] or cands
+        else:
+            cands = [d for d in cands if d.path == caller.path] or cands
+    # Two versions of one function for different builds are one choice.
+    return [(d, "likely") for d in cands[:3]] if len({(d.path, d.container) for d in cands}) == 1 else []
+
+
 def _rust_module_of(segs: list[str], caller: Def, idx: Index) -> list[str] | None:
     """The files of `segs` in crate::flags::parse() or, after `use crate::flags`, flags::parse()."""
     if segs[-1] in idx.mods.get(caller.path, ()) and (len(segs) == 1 or segs[0] == "self"):
@@ -1067,6 +1103,9 @@ def _in_module(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | N
     found = idx.lookup(files, call.name) if files else []
     if not found and files:  # mod inner { fn f() } written inside that file
         found = [d for f in files for d in idx.by_file.get((f, call.name), []) if not d.container]
+    if not found and files and len(path) > 1:  # grep::printer::f(), after `pub extern crate grep_printer as printer` in grep
+        given = [i.files for f in files for i in [idx.imports.get(f, {}).get(path[-1])] if i is not None and i.files and i.symbol is None]
+        found = idx.lookup(given[0], call.name) if given else []
     return [(d, "sure") for d in found[:2]] if found else None
 
 
@@ -1118,6 +1157,12 @@ MAX_IMPLEMENTATIONS = 8
 MAX_CHANGED_IMPLEMENTATIONS = 40
 
 
+def _few(found: list, idx: Index) -> list:
+    """Three guesses at most, but every changed method among them: a reviewer must see what may call it."""
+    ours = [x for x in found if id(x[0]) in idx.changed][:MAX_CHANGED_IMPLEMENTATIONS]
+    return (ours + [x for x in found if id(x[0]) not in idx.changed])[:max(3, len(ours))]
+
+
 def _capped(impls: list[Def], idx: Index) -> list[Def]:
     """At most eight implementations, plus the ones the PR changes: a changed method must not lose its callers
     for coming late in the alphabet."""
@@ -1148,7 +1193,7 @@ def implementations(target: Def, call: Call | None, idx: Index) -> list[Def]:
     if call is not None:
         out = [d for d in out if fit(d.params, call, False)[0] is not False]
     out = [d for d in out if _same_parameters(d, target)]
-    return _capped(_nearest_twins(out, target), idx)
+    return _capped(_twins_of(out, target, target.container, idx), idx)
 
 
 def sole_implementation(target: Def, impls: list[Def], idx: Index) -> Def | None:
@@ -1194,6 +1239,14 @@ def _nearest_twins(defs: list[Def], near: Def) -> list[Def]:
     for d in defs:
         groups[d.container].append(d)
     return [d for g in groups.values() for d in (_nearest(g, near) if len({x.path for x in g}) > 1 else g)]
+
+
+def _twins_of(defs: list[Def], near: Def, base: str, idx: Index) -> list[Def]:
+    """The same for what implements `base`, except where the repo has one `base`: then both of axum's structs named
+    Form implement that one trait, and a call through it may reach either."""
+    if near.family == "rust" and len(idx.traits.get(base, ())) == 1:
+        return defs
+    return _nearest_twins(defs, near)
 
 
 def _via_imports(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]] | None:
@@ -1496,6 +1549,16 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                     return [(d, "sure" if len({_class_identity(x, idx) for x in inherited}) == 1 else "likely")
                             for d in inherited]
         line = idx.lineage(fam, caller.container) if caller.container else []
+        # A base class calling what only its subclasses write: `protected abstract getHeaders(event)`. In Rust also
+        # `impl<T> Expected for T where T: Visitor`, where self is any Visitor.
+        above = caller.container
+        if fam == "rust" and above in (*caller.tparams, *caller.ctparams):
+            above = type_name(caller.tparams.get(above), None, "rust")
+        below = idx.descendants(fam, above) if above else set()
+        written = [d for d in cands if d.container in below]
+        if written and (fam != "js" or not any("=>" in (idx.members.get((fam, c), {}).get(call.name) or "") for c in line)):
+            call._below, call._dispatch = f"{above}.{call.name}", True
+            return [(d, "likely") for d in _capped(_twins_of(written, caller, above, idx), idx)]
         if any(call.name in idx.members.get((fam, c), {}) for c in line):
             return []  # self.app(scope), app a field that holds a function
         meths = [d for d in cands if d.container]
@@ -1547,8 +1610,9 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 # An interface or trait that declares the method without a body (TypeScript, Rust, Go
                 # embedding aside): any class implementing it may be the one called.
                 kids = idx.descendants(fam, call.hint)
-                impls = _nearest_twins([d for d in cands if d.container in kids], caller)
+                impls = _twins_of([d for d in cands if d.container in kids], caller, call.hint, idx)
                 if impls:
+                    call._dispatch = True
                     return [(d, "likely") for d in _capped(impls, idx)]
         where = getattr(call, "hint_path", None)
         if hinted and where and fam in ("python", "js", "java"):

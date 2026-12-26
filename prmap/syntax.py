@@ -9,7 +9,7 @@ import re
 import tree_sitter as ts
 
 from .model import Call, Param
-from .typetext import Ctx, clean, compat_lambda, compat_lit, compat_type, type_name
+from .typetext import Ctx, clean, compat_lambda, compat_lit, compat_type, telling_bound, type_name
 
 
 def _text(node: ts.Node | None) -> str:
@@ -282,6 +282,9 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
             if rule.named_children[-1].type == "expression_statement" and rule.named_children[-1].named_children[0].type != "null_literal":
                 ends.append(expr_of(rule.named_children[-1].named_children[0], depth + 1))
         return None if not ends or None in ends else ends[0] if len(ends) == 1 else ("each", ends)
+    if READING[0] == "rust" and t in ("match_expression", "if_expression", "block", "unsafe_block"):
+        ends = _rust_ends(n, depth)
+        return None if not ends or None in ends else ends[0] if len(ends) == 1 else ("each", ends)
     if t == "unary_expression":  # Go &x, *x
         op = n.child_by_field_name("operator")
         if op is not None and _text(op) == "<-":  # Go <-ready: what the channel carries
@@ -394,6 +397,44 @@ def expr_of(node: ts.Node | None, depth: int = 0) -> tuple | None:
         b = expr_of(base, depth + 1)
         return ("index", b) if b else None
     return None
+
+
+# Macros and functions that never give a value back.
+RUST_LEAVES = {"panic", "unreachable", "todo", "unimplemented", "bail", "abort", "exit", "compile_error"}
+
+
+def _rust_ends(n: ts.Node, depth: int) -> list:
+    """Rust: what each way through a match, an if or a block gives, leaving out those that return or panic.
+    Each is read where it stands, since a match arm has names of its own."""
+    if n is None or depth > 12:
+        return [None]
+    if n.type == "match_expression":
+        body = n.child_by_field_name("body")
+        arms = [a.child_by_field_name("value") for a in (body.named_children if body is not None else []) if a.type == "match_arm"]
+        return [e for a in arms for e in _rust_ends(a, depth + 1)] if len(arms) <= 40 else [None]
+    if n.type == "if_expression":
+        other = n.child_by_field_name("alternative")
+        if other is None:
+            return [None]
+        return [e for x in (n.child_by_field_name("consequence"), other.named_children[-1] if other.named_children else None)
+                for e in _rust_ends(x, depth + 1)]
+    if n.type == "unsafe_block":
+        return _rust_ends(n.named_children[-1] if n.named_children else None, depth + 1)
+    if n.type == "block":
+        kids = [c for c in n.named_children if c.type not in ("line_comment", "block_comment")]
+        return _rust_ends(kids[-1], depth + 1) if kids else [None]
+    if n.type == "expression_statement":  # only one that leaves has no value to give: `return x;`
+        inner = n.named_children[0] if n.named_children else None
+        whole = inner is not None and inner.type in ("match_expression", "if_expression") and not _text(n).endswith(";")
+        ends = _rust_ends(inner, depth + 1)
+        return ends if whole or not ends else [None]
+    if n.type in ("return_expression", "break_expression", "continue_expression"):
+        return []
+    called = n.child_by_field_name("macro") or (n.child_by_field_name("function") if n.type == "call_expression" else None)
+    if called is not None and _text(called).rsplit("::", 1)[-1].strip() in RUST_LEAVES:
+        return []
+    e = expr_of(n, depth + 1)
+    return [("at", n.start_byte, e) if e else None]
 
 
 def cs_made(init: ts.Node | None, depth: int = 0) -> tuple | None:
@@ -960,7 +1001,8 @@ def type_params_of(lang: str, node: ts.Node) -> dict[str, str | None]:
                                                                      "type_constraint")), None))
         btext = None
         if bound is not None:
-            btext = re.sub(r"^(extends|:)\s*", "", clean(_text(bound)) or "").split("&")[0].split("+")[0].strip() or None
+            btext = re.sub(r"^(extends|:)\s*", "", clean(_text(bound)) or "").split("&")[0]
+            btext = telling_bound(btext) if lang == "rust" else btext.split("+")[0].strip() or None
             if btext in ("any", "comparable", "interface{}"):
                 btext = None
         for n in names:
@@ -971,7 +1013,7 @@ def type_params_of(lang: str, node: ts.Node) -> dict[str, str | None]:
             for w in clause.named_children:
                 left, bounds = w.child_by_field_name("left"), w.child_by_field_name("bounds")
                 if left is not None and bounds is not None and out.get(_text(left), "") is None:
-                    out[_text(left)] = clean(_text(bounds).lstrip(": ").split("+")[0])
+                    out[_text(left)] = telling_bound(clean(_text(bounds).lstrip(": ")) or "")
         if clause.type == "type_parameter_constraints_clause":
             kids = clause.named_children
             if kids and kids[0].type == "identifier" and _text(kids[0]) in out:
