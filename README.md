@@ -446,6 +446,8 @@ helpers and fuzzing of every grammar on garbled files, the per-method diff on ma
 page in headless Chromium: it draws, responds to clicks, and shows hostile PR text without running it. The
 browser tests skip if no Chromium is found; point `PRMAP_CHROME` at one to run them.
 
+GitHub runs them all on every pull request, on the oldest Python prmap supports and a current one.
+
 Two scripts check prmap against real PRs (they need network access the first time, and a few minutes):
 
 - `python scripts/check_links.py check --set tuned` (or `--set fresh`) reruns prmap on a fixed set of PRs and
