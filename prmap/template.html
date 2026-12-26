@@ -742,6 +742,12 @@ h1 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; fo
 .wire { stroke-width: 1.4; opacity: 0.6; stroke-linecap: round; }
 .wire.hot-in, .wire.hot-out { stroke-width: 2; }
 .bead { fill: var(--focus); }
+/* Under the lines of the calls, so that where they cross a caller's line they pass over it. */
+.casing { fill: none; stroke: var(--paper); stroke-width: 8; stroke-linejoin: round; }
+.wires.over .hit { cursor: pointer; }
+/* One line picked out of a method's own. */
+.following .wires.over .wire:not(.followed), .following .wires.over .bead:not(.followed) { opacity: 0.13; }
+.following .box:not(.followed) { opacity: 0.35; }
 .bead.out { fill: var(--out); }
 .bead.dead { fill: var(--del); }
 .panel { padding: 18px 22px 40px; }
@@ -1329,23 +1335,31 @@ function splitSig(sig, lang) {
 // A short note beside the pointer, for a method or a line, after a moment's hover.
 const tip = el("div", { class: "tip", role: "tooltip", hidden: true });
 document.body.append(tip);
-let tipTimer = null, tipAt = { x: 0, y: 0 };
+let tipTimer = null, tipAt = { x: 0, y: 0 }, tipBox = null;
 function placeTip() {
   // Measure at full width first, so a note near the right edge is not squeezed into a column.
   tip.style.left = "0px";
   tip.style.top = "0px";
   const r = tip.getBoundingClientRect();
   let left = tipAt.x + 14, top = tipAt.y + 18;
-  if (left + r.width > innerWidth - 8) left = Math.max(8, tipAt.x - r.width - 14);
-  if (top + r.height > innerHeight - 8) top = Math.max(8, tipAt.y - r.height - 12);
+  if (tipBox) {  // a method's note stays inside its card, under its row: its lines run in the gaps beside the card
+    const b = tipBox.getBoundingClientRect();
+    left = Math.max(8, Math.min(left, b.right - r.width));
+    top = b.bottom + 8;
+    if (top + r.height > innerHeight - 8) top = Math.max(8, b.top - r.height - 8);
+  } else {
+    if (left + r.width > innerWidth - 8) left = Math.max(8, tipAt.x - r.width - 14);
+    if (top + r.height > innerHeight - 8) top = Math.max(8, tipAt.y - r.height - 12);
+  }
   tip.style.left = `${left}px`;
   tip.style.top = `${top}px`;
 }
 function trackTip(ev) { tipAt = { x: ev.clientX, y: ev.clientY }; if (!tip.hidden) placeTip(); }
-function showTip(ev, build) {
+function showTip(ev, build, box = null) {
   trackTip(ev);
   clearTimeout(tipTimer);
-  tipTimer = setTimeout(() => { tip.replaceChildren(...build()); tip.hidden = false; placeTip(); }, tip.hidden ? 280 : 60);
+  tipTimer = setTimeout(() => { tipBox = box; tip.style.maxWidth = box ? `${Math.max(280, box.getBoundingClientRect().width)}px` : "";
+    tip.replaceChildren(...build()); tip.hidden = false; placeTip(); }, tip.hidden ? 280 : 60);
 }
 function hideTip() { clearTimeout(tipTimer); tip.hidden = true; }
 addEventListener("resize", hideTip);
@@ -1484,7 +1498,7 @@ function boxNode(b) {
       "aria-label": label + said + (seen === null ? ", the review never looked at it" : "") +
                     (whoOn(b).length ? `, review comments from ${listJoin(whoOn(b))}` : ""),
       onclick: () => select(state.sel === b.id ? null : b.id),
-      onmouseenter: (ev) => { state.hover = b.id; drawFocus(); showTip(ev, () => boxTip(b)); },
+      onmouseenter: (ev) => { state.hover = b.id; drawFocus(); showTip(ev, () => boxTip(b), node); },
       onmousemove: trackTip,
       onmouseleave: () => { state.hover = null; drawFocus(); hideTip(); },
       onfocus: () => { state.hover = b.id; drawFocus(); },
@@ -1889,34 +1903,91 @@ function bundleTip(bd) {
   return rows;
 }
 
-function wire(svg, e, cls, marker, intro) {
+// A method's own lines: one trunk for its callers and one for its calls, each splitting off at every method it
+// joins. Where it has both, callers arrive in the upper half of its row and calls leave from the lower half.
+const PORT = 6;
+function focusRoutes(id, ins, outs) {
+  const me = geo.pos.get(id), c = me.col, off = ins.length && outs.length ? PORT : 0;
+  const near = (step) => { let k = c + step; while (k >= 0 && k < geo.cols.length && !geo.cols[k]) k += step; return geo.cols[k] ? k : null; };
+  const sideOf = (o) => o.col < c ? "l" : "r";  // calls within a column go round its right side
+  const at = { l: near(-1), r: near(1) };
+  const trunk = {};
+  for (const side of ["l", "r"]) {
+    const edge = geo.cols[c][side], next = at[side] === null ? null : geo.cols[at[side]];
+    const gap = Math.min(150, next ? Math.abs((side === "l" ? next.r : next.l) - edge) : 104);
+    const xs = [0.3, 0.52].map(f => edge + (side === "l" ? -1 : 1) * gap * f);
+    const a = ins.map(e => geo.pos.get(e.from)).filter(o => sideOf(o) === side);
+    const b = outs.map(e => geo.pos.get(e.to)).filter(o => sideOf(o) === side);
+    // The order that makes the two trunks cross least.
+    const inFirst = !a.some(o => o.cy > me.cy) || b.some(o => o.cy < me.cy);
+    trunk[side] = !a.length || !b.length ? { in: xs[0], out: xs[0] } : inFirst ? { in: xs[0], out: xs[1] } : { in: xs[1], out: xs[0] };
+  }
+  const used = new Map(), far = new Map(), routes = new Map();
+  // From the method outwards; a caller's line is the same path the other way round.
+  const plan = (e, other, dir) => {
+    const o = geo.pos.get(other), side = sideOf(o), y = me.cy + (dir === "in" ? -off : off), x = trunk[side][dir];
+    const oy = other === id ? me.cy + (dir === "in" ? off : -off) : o.cy;
+    const face = o.col > c ? "l" : "r", col = geo.cols[o.col];
+    let pts = [[me[side], y], [x, y], [x, oy], [o[face], oy]];
+    let shown = [[geo.cols[c][side], y], [x, y], [x, oy], [col[face], oy]];  // the part outside the cards
+    if (o.col !== c && o.col !== at[side]) {  // past other columns: one corridor for all the methods in that column
+      const key = dir + o.col;
+      if (!far.has(key)) far.set(key, corridor(c, o.col, (me.cy + o.cy) / 2, used));
+      const cy = far.get(key), x2 = col[face] + (face === "l" ? -1 : 1) * (dir === "in" ? 34 : 22);
+      const mid = [[x, cy], [x2, cy], [x2, oy]];
+      pts = [pts[0], pts[1], ...mid, pts[3]];
+      shown = [shown[0], shown[1], ...mid, shown[3]];
+    }
+    const end = pts.slice(-2);  // the stretch no other line shares
+    if (dir === "in") { pts = pts.slice().reverse(); end.reverse(); }
+    routes.set(e, { d: elbow(pts), casing: elbow(shown), end: elbow(end) });
+  };
+  for (const e of ins) plan(e, e.from, "in");
+  for (const e of outs) plan(e, e.to, "out");
+  return routes;
+}
+// Dots run along the lines the way the calls go, in step: together on the trunk, apart where it splits.
+function beads(svg, drawn, dir) {
+  if (reduceMotion || !drawn.length) return;
+  const longest = Math.max(...drawn.map(w => w.len)), n = Math.max(1, Math.min(4, Math.round(longest / 260)));
+  const dur = Math.max(1.2, longest / 110);
+  for (const { e, p, len } of drawn) for (let k = 0; k < n; k++) {
+    const f = Math.min(1, len / longest), part = f < 0.999;
+    const c = document.createElementNS(SVGNS, "circle");
+    c.setAttribute("r", "3");
+    c.setAttribute("class", `bead ${dir}${p.classList.contains("dead") ? " dead" : ""}`);
+    c._edge = e;
+    const run = (tag, attrs) => {
+      const a = document.createElementNS(SVGNS, tag);
+      for (const [key, v] of Object.entries({ dur: `${dur.toFixed(2)}s`, begin: `${(-(dur * k) / n).toFixed(2)}s`,
+                                              repeatCount: "indefinite", ...attrs })) a.setAttribute(key, v);
+      c.append(a);
+    };
+    const t = (dir === "in" ? 1 - f : f).toFixed(4);
+    run("animateMotion", { path: p.getAttribute("d"), calcMode: "linear",
+      ...(part ? dir === "in" ? { keyPoints: "0;0;1", keyTimes: `0;${t};1` } : { keyPoints: "0;1;1", keyTimes: `0;${t};1` } : {}) });
+    if (part) run("animate", { attributeName: "r", calcMode: "discrete", values: dir === "in" ? "0;3" : "3;0", keyTimes: `0;${t}` });
+    svg.append(c);
+  }
+}
+// Pick one line out of the selected method's: from pointing at it, or at its row in the side panel.
+let followed = null;
+function follow(e) {
+  followed = e;
+  board.classList.toggle("following", !!e);
+  for (const n of topSvg.children) if (n._edge) n.classList.toggle("followed", n._edge === e);
+  for (const [id, n] of boxEl) n.classList.toggle("followed", !!e && (id === e.from || id === e.to));
+}
+
+function wire(svg, e, cls, marker, intro, d) {
   const p = document.createElementNS(SVGNS, "path");
   const dead = boxes.get(e.to).status === "deleted";
-  p.setAttribute("d", paths.get(e));
+  p.setAttribute("d", d || paths.get(e));
   p.setAttribute("class", "wire" + (e.confidence === "likely" || e.ref ? " likely" : "") + (dead ? " dead" : "") +
                  (cls ? " " + cls : "") + (intro ? " intro" : ""));
   p.setAttribute("marker-end", `url(#arrow-${dead ? "dead" : marker})`);
   if (intro) { p.setAttribute("pathLength", "1"); }
   svg.append(p);
-  // Dots run along the selected method's lines, the way each call goes.
-  const hot = cls === "hot-in" ? "in" : cls === "hot-out" ? "out" : null;
-  if (hot && !reduceMotion) {
-    const len = p.getTotalLength();
-    const n = Math.max(1, Math.min(4, Math.round(len / 260)));
-    const dur = Math.max(1.2, len / 110);
-    for (let k = 0; k < n; k++) {
-      const c = document.createElementNS(SVGNS, "circle");
-      c.setAttribute("r", "3");
-      c.setAttribute("class", `bead ${hot}${dead ? " dead" : ""}`);
-      const am = document.createElementNS(SVGNS, "animateMotion");
-      am.setAttribute("dur", `${dur.toFixed(2)}s`);
-      am.setAttribute("begin", `${(-(dur * k) / n).toFixed(2)}s`);
-      am.setAttribute("repeatCount", "indefinite");
-      am.setAttribute("path", paths.get(e));
-      c.append(am);
-      svg.append(c);
-    }
-  }
   return p;
 }
 
@@ -2008,6 +2079,7 @@ function drawFocus() {
     if (ends.some(moved)) { healing = true; try { route(); } finally { healing = false; } return; }
   }
   topSvg.replaceChildren();
+  if (followed) follow(null);
   board.classList.toggle("focusing", !!id);
   document.getElementById("focuskey").hidden = !id || state.view !== "map";
   for (const node of boxEl.values()) node.classList.remove("sel", "in", "in2", "out");
@@ -2016,10 +2088,9 @@ function drawFocus() {
   const involved = new Set([id]);
   boxEl.get(id).classList.add("sel");
   const firstIn = (inEdges.get(id) || []).filter(e => paths.has(e));
-  for (const e of firstIn) { wire(topSvg, e, "hot-in", "in"); boxEl.get(e.from).classList.add("in"); involved.add(e.from); }
-  for (const e of (outEdges.get(id) || []).filter(e => paths.has(e))) {
-    wire(topSvg, e, "hot-out", "out"); boxEl.get(e.to).classList.add("out"); involved.add(e.to);
-  }
+  const firstOut = (outEdges.get(id) || []).filter(e => paths.has(e));
+  for (const e of firstIn) { boxEl.get(e.from).classList.add("in"); involved.add(e.from); }
+  for (const e of firstOut) { boxEl.get(e.to).classList.add("out"); involved.add(e.to); }
   // Callers of callers, two steps further up, fainter.
   let frontier = firstIn.map(e => e.from);
   for (let depth = 0; depth < 2; depth++) {
@@ -2029,6 +2100,33 @@ function drawFocus() {
       wire(topSvg, e, "hot-2", "in"); boxEl.get(e.from).classList.add("in2"); involved.add(e.from); next.push(e.from);
     }
     frontier = next;
+  }
+  const routes = focusRoutes(id, firstIn, firstOut);
+  const guess = (e) => e.confidence === "likely" || e.ref;
+  for (const [dir, edges] of [["in", firstIn], ["out", firstOut]]) {
+    for (const e of dir === "out" ? edges : []) {
+      const c = document.createElementNS(SVGNS, "path");
+      c.setAttribute("class", "casing"); c.setAttribute("d", routes.get(e).casing);
+      topSvg.append(c);
+    }
+    // Certain calls over inferred ones, so a trunk that carries both is solid.
+    const drawn = [...edges].sort((x, y) => guess(y) - guess(x)).map(e => {
+      const p = wire(topSvg, e, "hot-" + dir, dir, false, routes.get(e).d), len = p.getTotalLength();
+      p._edge = e;
+      if (dir === "in" && guess(e)) p.style.strokeDashoffset = `${-(len % 8)}`;  // dashes that share a trunk line up
+      return { e, p, len };
+    });
+    beads(topSvg, drawn, dir);
+  }
+  // Each line's own stretch, wide enough to point at; the lines of a method only pointed at go when the pointer does.
+  if (id === state.sel) for (const [e, rt] of routes) {
+    const hit = document.createElementNS(SVGNS, "path");
+    hit.setAttribute("class", "hit"); hit.setAttribute("d", rt.end);
+    hit.addEventListener("mouseenter", (ev) => { follow(e); showTip(ev, () => edgeTip(e)); });
+    hit.addEventListener("mousemove", trackTip);
+    hit.addEventListener("mouseleave", () => { follow(null); hideTip(); });
+    hit.addEventListener("click", (ev) => { ev.stopPropagation(); hideTip(); select(e.from === id ? e.to : e.from, true); });
+    topSvg.append(hit);
   }
   for (const [cid, r] of compEl) {
     if (![...involved].some(b => boxes.get(b).component === cid)) r.classList.add("quiet");
@@ -2338,7 +2436,14 @@ function relItem(c, kind) {
                 c.code ? el("code", { class: "cd", title: c.code, text: c.code }) : null,
                 el("span", { class: tagCls + (tags.join(", ").length > 28 ? " long" : ""), text: tags.join(", ") }),
                 c.check && c.check.reason ? el("span", { class: "ckr", text: c.check.reason }) : null];
-  if (on) return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true) }, body));
+  if (on) {
+    // Pointing at the row picks out its line on the map.
+    const show = () => follow(M.edges.find(e => paths.has(e) && (kind === "callee" ? e.from === state.sel && e.to === c.id
+                                                                                  : e.to === state.sel && e.from === c.id)) || null);
+    const stop = () => follow(null);
+    return el("li", null, el("button", { class: "item", type: "button", onclick: () => select(c.id, true),
+      onmouseenter: show, onmouseleave: stop, onfocus: show, onblur: stop }, body));
+  }
   const url = blobUrl(c.path, c.line, false);
   if (url) return el("li", null, el("a", { class: "item plain", href: url, target: "_blank", rel: "noopener" }, body));
   return el("li", null, el("div", { class: "item" }, body));

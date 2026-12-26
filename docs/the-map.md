@@ -100,6 +100,12 @@ What the boxes and lines mean:
 - Hover or select a box: blue lines are its callers (faint blue, their callers),
   orange lines are what it calls. A key on the map says so while a method is in
   focus, and the side panel's "Called by" and "Calls" carry the same colours.
+  A method's calls leave the lower half of its box along one line that splits
+  off at each method it calls; its callers join into one line that arrives at
+  the upper half.
+- To follow one line, select a method, then point at the line where it meets the
+  other method, or at that method's row in the side panel: the rest fades. Click
+  the line to go to the method at its other end.
 - On a busy map (more than 30 lines on screen) the lines rest as one per pair
   of cards, as thick as the calls it carries, with the count at its end, and
   calls within a card are not drawn. Point at a method, or select it, and its

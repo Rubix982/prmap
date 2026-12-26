@@ -484,8 +484,8 @@ setTimeout(() => {
 def test_arrows_follow_a_card_that_changes_height(demo_model, tmp_path):
     out = run_live(render(demo_model), tmp_path, REALIGN)
     assert "error" not in out, out
-    assert out["before"] and all(d == 0 for d in out["before"])
-    assert out["after"] == out["before"]  # redrawn: still ending at the middle of the box
+    assert out["before"] and all(d == -6 for d in out["before"])  # create_order also calls: callers arrive above the middle
+    assert out["after"] == out["before"]  # redrawn: still ending at the same place on the box
 
 
 SHIFT_THEN_HOVER = """
@@ -512,7 +512,7 @@ setTimeout(() => {
 def test_a_hovered_method_draws_its_lines_where_its_boxes_are_now(demo_model, tmp_path):
     out = run_in_browser(render(demo_model), tmp_path, SHIFT_THEN_HOVER)
     assert "error" not in out, out
-    assert out["offsets"] and all(d == 0 for d in out["offsets"])
+    assert out["offsets"] and all(d == -6 for d in out["offsets"])
 
 
 
@@ -550,7 +550,7 @@ def test_the_focus_layer_draws_one_to_one_from_the_boards_corner(demo_model, tmp
     out = run_in_browser(render(demo_model), tmp_path, ORIGIN)
     assert "error" not in out, out
     assert out["origin"] == [0, 0] and out["far"] == [300, 400]
-    assert out["ends"] and all(abs(d) <= 1 for d in out["ends"])
+    assert out["ends"] and all(abs(d + 6) <= 1 for d in out["ends"])
     assert out["display"] != "none"
 
 
@@ -742,3 +742,57 @@ def test_a_column_is_as_wide_as_its_widest_row_and_opening_a_file_does_not_move_
     # Every changed method whole, the long name and both its tags included, and no column moved when its files opened.
     assert out["long"] == b["name"] and out["cut"] == []
     assert out["after"] == out["before"] and max(out["before"]) > 288
+
+
+TRUNKS = """
+setTimeout(() => {
+  const out = {}, qa = s => [...document.querySelectorAll(s)];
+  try {
+    const box = qa(".box").find(b => b.querySelector(".n").textContent === "create_order");
+    box.dispatchEvent(new MouseEvent("mouseenter"));
+    out.hitsWhenOnlyHovered = qa(".wires.over .hit").length;
+    box.dispatchEvent(new MouseEvent("mouseleave"));
+    box.click();
+    const ends = (cls) => qa(".wires.over path." + cls).map(p => {
+      const at = (l) => { const q = p.getPointAtLength(l); return [Math.round(q.x), Math.round(q.y)]; };
+      return cls === "hot-in" ? at(p.getTotalLength()) : at(0);
+    });
+    out.arrive = [...new Set(ends("hot-in").map(q => q[1]))];
+    out.leave = [...new Set(ends("hot-out").map(q => q[1]))];
+    // Each long vertical stretch of the calls, by the side of the box it is on: one trunk a side.
+    out.trunks = qa(".wires.over path.hot-out").map(p => +p.getAttribute("d").match(/Q(-?[\\d.]+),/)[1]);
+    out.starts = ends("hot-out").map(q => q[0]);
+    const lines = qa(".wires.over .hot-in, .wires.over .hot-out").length;
+    out.oneHitEach = qa(".wires.over .hit").length === lines && lines > 2;
+    const state = () => [document.getElementById("board").classList.contains("following"),
+                         qa(".wires.over .wire.followed").length, qa(".box.followed").length];
+    const hit = qa(".wires.over .hit")[0];
+    hit.dispatchEvent(new MouseEvent("mouseenter"));
+    out.onLine = state();
+    hit.dispatchEvent(new MouseEvent("mouseleave"));
+    out.offLine = state();
+    const row = qa(".panel button.item")[0];
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+    out.onRow = state();
+    out.rowName = row.querySelector(".nm").textContent;
+    out.followedRow = qa(".box.followed").map(b => b.querySelector(".n").textContent);
+    row.dispatchEvent(new MouseEvent("mouseleave"));
+    hit.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    out.selectedAfterClick = document.querySelector(".pname").textContent;
+  } catch (e) { out.error = String(e); }
+  const pre = document.createElement("pre"); pre.id = "smoke"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+}, 1200);
+"""
+
+
+def test_a_methods_calls_share_a_trunk_and_one_line_can_be_followed(demo_model, tmp_path):
+    out = run_in_browser(render(demo_model), tmp_path, TRUNKS)
+    assert "error" not in out, out
+    # Callers arrive at one height and calls leave from another, so the two never share a point.
+    assert len(out["arrive"]) == len(out["leave"]) == 1 and out["leave"][0] - out["arrive"][0] == 12
+    # Several calls, one trunk on each side they leave from.
+    assert len(out["trunks"]) > 1 and len(set(out["trunks"])) == len(set(out["starts"]))
+    assert out["hitsWhenOnlyHovered"] == 0 and out["oneHitEach"]
+    assert out["onLine"] == [True, 1, 2] and out["offLine"] == [False, 0, 0]
+    assert out["onRow"] == [True, 1, 2] and out["rowName"].rsplit(".", 1)[-1] in out["followedRow"]
+    assert out["selectedAfterClick"] != "OrderService.create_order"
