@@ -700,6 +700,11 @@ class Typer:
             rec = self.idx.records.get(type_name(call.recv_type, caller.container, "java") or "")
             if rec and any(n == call.name for n, _ in rec):
                 return self.member_of(call.recv_type, call.name, caller)
+        if fam == "java" and call.args == 0 and re.match(r"get[A-Z]", call.name) and (call.recv_type or call.kind == "self"):
+            # config.getSandbox(), which Lombok's @Data or @Getter writes: the field's type
+            t = self.member_of(call.recv_type or caller.container or "", call.name[3].lower() + call.name[4:], caller)
+            if t:
+                return t
         if fam == "java" and call.arg_info and call.arg_info[0]:  # Mockito, Guava
             a = call.arg_info[0]
             if call.name in ("mock", "spy", "any", "isA", "eq", "same", "notNull") and a[0] == "classref":

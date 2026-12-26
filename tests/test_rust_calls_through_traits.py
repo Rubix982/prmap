@@ -108,6 +108,16 @@ def test_an_ambiguous_name_in_a_macro_is_left_alone():
     assert who_calls({"a.rs": code}, "into_inner") == {}
 
 
+def test_a_library_trait_named_alone_says_nothing():
+    code = """
+pub struct Two; impl Default for Two { fn default() -> Self { Two } }
+pub struct Three; impl Default for Three { fn default() -> Self { Three } }
+fn go() -> i32 { take(Default::default()) }
+fn told() { Three::default(); }
+"""
+    assert who_calls({"a.rs": code}, "default") == {"Three": {"told": "sure"}}
+
+
 def test_self_of_a_blanket_impl():  # serde #2976
     code = """
 pub trait Visitor { fn expecting(&self) -> i32; }

@@ -1610,6 +1610,8 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
                 # An interface or trait that declares the method without a body (TypeScript, Rust, Go
                 # embedding aside): any class implementing it may be the one called.
                 kids = idx.descendants(fam, call.hint)
+                if fam == "rust" and not call.typed_receiver and call.hint not in idx.traits:
+                    kids = ()  # Default::default(): a library's trait, and nothing here says which type is meant
                 impls = _twins_of([d for d in cands if d.container in kids], caller, call.hint, idx)
                 if impls:
                     call._dispatch = True
