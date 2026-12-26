@@ -118,6 +118,26 @@ fn told() { Three::default(); }
     assert who_calls({"a.rs": code}, "default") == {"Three": {"told": "sure"}}
 
 
+def test_a_downcast_names_its_type():  # cube-js #14497
+    code = THREE + """
+fn go(n: &dyn Any) { if let Some(w) = n.as_any().downcast_ref::<Two>() { w.into_inner(); } }
+"""
+    assert who_calls({"a.rs": code}, "into_inner") == {"Two": {"go": "sure"}}
+
+
+def test_a_trait_from_a_library():  # cube-js #14506
+    code = """
+use datafusion::Accumulator;
+use datafusion::Column;
+struct Sum { inner: Box<dyn Accumulator>, col: Column }
+impl Accumulator for Sum { fn merge(&self, v: i32) -> i32 { v } }
+struct Max; impl Accumulator for Max { fn merge(&self, v: i32) -> i32 { v } }
+struct Not; impl Not { fn merge(&self, v: i32) -> i32 { v } }
+fn go(s: Sum) { s.inner.merge(1); s.col.merge(1); }
+"""
+    assert who_calls({"a.rs": code}, "merge") == {"Sum": {"go": "likely"}, "Max": {"go": "likely"}}
+
+
 def test_self_of_a_blanket_impl():  # serde #2976
     code = """
 pub trait Visitor { fn expecting(&self) -> i32; }

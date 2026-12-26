@@ -48,7 +48,8 @@ SAME_AS_ARG = {"list", "sorted", "tuple", "reversed", "iter", "set", "frozenset"
 # Library generics that hand back a value of their one type argument.
 GIVES_TYPE_ARG = {"GetRequiredService", "GetService", "GetRequiredKeyedService", "GetKeyedService", "Resolve",
                   "CreateInstance", "Deserialize", "DeserializeObject", "GetBean", "getBean", "inject", "fromJson",
-                  "readValue", "Get", "get", "IsType", "IsAssignableFrom", "ShouldBeOfType"}
+                  "readValue", "Get", "get", "IsType", "IsAssignableFrom", "ShouldBeOfType",
+                  "downcast_ref", "downcast_mut", "downcast"}
 
 
 # Library methods whose first lambda gets one item of the collection: xs.map(x => …), repos.ForEach(r => …).

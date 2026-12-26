@@ -736,6 +736,13 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         call._dispatch = True
         return _few([(d, "likely") for d in dict((id(d), d) for ds in hits for d in ds).values()], idx)
     library = _library_type(call, caller, idx)
+    if library and caller.family == "rust" and re.search(r"\b(?:dyn|impl)\s", call.recv_type or ""):
+        # Box<dyn Accumulator>, a library's trait: the value may be one of the types here that implement it
+        kids = idx.descendants("rust", call.hint)
+        call._dispatch = True
+        found = [d for d in idx.by_name.get(("rust", call.name), []) if d.container in kids
+                 and fit(d.params, call, False)[0] is not False]
+        return [(d, "likely") for d in _capped(found, idx)]
     _real_type(call, caller, idx)
     found = _resolve_raw(call, caller, idx) if not library else []
     # Only a known type lets argument checks make a pick certain; a naming habit
