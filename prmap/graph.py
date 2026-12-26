@@ -295,7 +295,10 @@ def callers_text(g: Graph, h: Hit) -> str:
     if h.box and h.box.get("sig_changed"):
         head += f"\nSignature changed: was {h.box['old_sig']}, now {h.box['sig']}"
     if not cs:
-        return head + "\nNo callers in this repository."
+        u = (h.box or {}).get("unclear")
+        return head + ("\nNo callers in this repository." if not u else
+                       f"\nNo callers found, but prmap could not tell where {u['count']} call(s) to a method of this name go: "
+                       + ", ".join(f"{a['path']}:{a['line']}" for a in u["at"]) + (", ..." if u["count"] > len(u["at"]) else ""))
     live = [c for c in cs if not c["test"]]
     tests = [c for c in cs if c["test"]]
     out = [head, f"{len(cs)} callers" + (f" ({len(tests)} in tests)" if tests else "") + ":"]

@@ -111,6 +111,7 @@ def parse(lang: str, src: bytes, seconds: float = PARSE_SECONDS) -> ts.Tree:
 class FileTypes:
     """What one file says about types, beyond its methods: read by analyze.py into a repo-wide index."""
     members: dict = field(default_factory=dict)  # class -> member -> type text (fields, properties, constants)
+    field_exprs: dict = field(default_factory=dict)  # Python: class -> field -> [(what it is given, the method)]
     class_tparams: dict = field(default_factory=dict)  # class -> its type parameters, in order
     globals: dict = field(default_factory=dict)  # module-level variable -> expression (see Extractor._bind)
     aliases: dict = field(default_factory=dict)  # named function types: name -> (type parameters, text)
@@ -123,6 +124,7 @@ class FileTypes:
     conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
     iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
     homes: set = field(default_factory=set)  # JavaScript, Rust: the classes, structs, enums and traits declared here
+    lists: dict = field(default_factory=dict)  # Go: a named slice or map -> what it is
     trait_gives: dict = field(default_factory=dict)  # Rust: (trait, method without a body) -> what it returns
     quals: set = field(default_factory=set)  # the classes written here, with the ones around them: Outer.Inner
     mods: set = field(default_factory=set)  # Rust: the modules written inside this file
@@ -147,6 +149,7 @@ class Extractor:
         self._gtypes: dict[str, str] = {}
         self._gheld: dict = {}
         self._scoped: dict = {}
+        self._made_fields: dict = {}  # Python (class, self.field) -> what __init__ gives it, where no type is written
         self._late_fields: dict = {}  # Python class -> self.field set outside __init__ -> the types it is given
         self._tv_variance: dict = {}  # Python TypeVar -> o, i or n
         self.base_order: dict = {}  # class -> its bases as written, the parent class first
@@ -154,6 +157,7 @@ class Extractor:
         self._stack: list[tuple] = []  # JavaScript, Rust: the scopes around the node being walked, see _binding
         self._inside = 10 ** 6  # how many of them are around the method being walked, not in it
         self.class_marks: dict[str, list[str]] = {}  # class -> its annotations / attributes / decorators
+        self._cbounds: dict[str, dict] = {}  # class -> its type parameters and their bounds
 
     # ---- per-language hooks
     def container_name(self, node: ts.Node) -> str | None:
@@ -255,9 +259,11 @@ class Extractor:
         if k in ("errof", "index", "iter", "await", "enter", "recv", "item", "dparam", "fparam", "fret", "wrap", "arrayof"):
             b = self._bind(e[1], d, types, held, seen, at)
             return (k, b, *e[2:]) if b else None
-        if k == "each":
+        if k == "at":  # read where it stands, among the names a match arm gives
+            return self._bind(e[2], d, types, held, seen, e[1])
+        if k in ("each", "or"):
             parts = [self._bind(x, d, types, held, seen, at) for x in e[1]]
-            return ("each", parts) if None not in parts else None
+            return (k, parts) if None not in parts else None
         if k == "tuple":
             return ("tuple", [(n, self._bind(x, d, types, held, seen, at)) for n, x in e[1]])
         if k == "call":
@@ -392,21 +398,32 @@ class Extractor:
             d.gives = [self._bind(e, d, types, held, at=pos) if e else None for e, pos in js_returns(node)]
         if d.container and d.kind == "method" and self.lang == "python":  # self.repo = Repo() in setUp, connect, …
             late = self._late_fields.setdefault(d.container, {})
-            for k in {k for k in (*types, *held) if k.startswith("self.")} - set(self.field_types.get(d.container, {})):
+            for k in {k for k in (*types, *held) if k.startswith("self.")}:
+                if k in self.field_types.get(d.container, {}) and (d.container, k) not in self._made_fields:
+                    continue  # its type is written down
                 b = ("type", types[k]) if types.get(k) else self._bind(held[k], d, types, held) if held.get(k) else None
                 late.setdefault(k, set()).add(b[1] if b is not None and b[0] == "type" else None)
+                self._note_field(d, k, b)
         if d.kind == "constructor" and d.container:  # self.repo = repo, this.repo = new Repo()
             mine = {}
             for k in [k for k in held if k.startswith("self.")]:
                 b = self._bind(held[k], d, types, held)
                 if b is not None and b[0] == "type":
                     mine[k] = b[1]
+                elif self.lang == "python":
+                    self._note_field(d, k, b)
             mine.update({k: v for k, v in types.items() if k.startswith("self.") and v})
             ft = self.field_types.setdefault(d.container, {})
             for k, v in mine.items():
+                if self.lang == "python" and k not in ft and not re.search(rf"\bself\.{k[5:]}\s*:", _text(node)):
+                    self._made_fields[(d.container, k)] = (("type", v), d)
                 ft.setdefault(k, v)
                 if self.lang in ("java", "csharp"):  # a field is in scope by its bare name there
                     ft.setdefault(k[5:], v)
+
+    def _note_field(self, d: Def, key: str, b):
+        """Python: self.repos = list(reversed(repos)), typed once every file has been read."""
+        self.types.field_exprs.setdefault(d.container, {}).setdefault(key[5:], []).append((b, d))
 
     def _note_types(self, node: ts.Node):
         """Declarations that are not methods but say something about types: struct fields, named
@@ -462,6 +479,8 @@ class Extractor:
                             continue
                         for fn in fnames:
                             fields["self." + _text(fn)] = clean(_text(fty))
+            elif ty is not None and ty.type in ("slice_type", "map_type", "array_type"):
+                ft.lists[name] = clean(_text(ty))  # type trees []tree
             elif ty is not None and ty.type == "function_type":
                 ft.aliases[name] = (list(type_params_of(lang, node)), clean(_text(ty)))
             elif ty is not None and ty.type == "interface_type":
@@ -507,6 +526,8 @@ class Extractor:
                                for k in right.child_by_field_name("arguments").named_children if k.type == "keyword_argument"}
                         self._tv_variance[_text(left)] = "o" if kws.get("covariant") == "True" else \
                             "i" if kws.get("contravariant") == "True" else "n"
+                    elif right.type != "string" and (_text(a.child_by_field_name("type")).endswith("TypeAlias") or re.match(r"^(typing\.)?Union\[", rt)):
+                        ft.aliases[_text(left)] = ([], clean(re.sub(r"^\(([^()]*)\)$", r"\1", rt.strip()).strip()))
                     elif re.match(r"^(typing\.|collections\.abc\.)?Callable\[", rt):
                         ft.aliases[_text(left)] = ([], clean(rt))
 
@@ -557,6 +578,8 @@ class Extractor:
         if self.lang == "rust" and node.type == "impl_item":
             own = type_params_of(self.lang, node)
             ty = node.child_by_field_name("type")
+            if _text(ty) in own:
+                return [_text(ty)]  # impl<T> Expected for T where T: Visitor
             return [a for a in args_of(_text(ty), self.lang) if a in own] if ty is not None else []
         return list(type_params_of(self.lang, node))
 
@@ -619,8 +642,14 @@ class Extractor:
             b = self._bind(("var", name), m, self._gtypes, self._gheld)
             if b is not None and b[0] != "name":
                 self.types.globals[name] = b
+        for (cls, k), made in self._made_fields.items():
+            if self._late_fields.get(cls, {}).get(k, set()) - {None, made[0][1]}:  # another method gives it another type
+                self.field_types[cls].pop(k, None)
+                self.types.field_exprs.setdefault(cls, {}).setdefault(k[5:], []).append(made)
         for cls, late in self._late_fields.items():
             for k, ts in late.items():
+                if (cls, k) in self._made_fields:
+                    continue
                 if len(ts) == 1 and None not in ts:
                     self.field_types.setdefault(cls, {}).setdefault(k, next(iter(ts)))
         for cls, fields in self.field_types.items():
@@ -696,8 +725,9 @@ class Extractor:
             if tps:
                 self.types.class_tparams.setdefault(cname, tps)
                 self.types.variance.setdefault(cname, self._variance(node, tps))
-                self._cbounds = getattr(self, "_cbounds", {})
                 self._cbounds.setdefault(cname, {}).update(type_params_of(self.lang, node))
+            if node.type == "impl_item":  # each impl has its own: impl<T> Load for Option<T> where T: Load
+                self._cbounds[cname] = type_params_of(self.lang, node)
             if self.lang == "java":
                 if node.type == "record_declaration":
                     ps = parse_params("java", params_node(node), False) or []
@@ -933,7 +963,7 @@ class Extractor:
                     d.tparams.setdefault(n, self.types.typevars[n])
         if d.container:
             d.ctparams = list(self.types.class_tparams.get(d.container, []))
-            for k, v in getattr(self, "_cbounds", {}).get(d.container, {}).items():
+            for k, v in self._cbounds.get(d.container, {}).items():
                 d.tparams.setdefault(k, v)  # a class parameter's bound counts inside its methods too
         if self.lang == "java" and "static" in d.modifiers and d.ctparams:  # a static method has none of its class's
             own = type_params_of(self.lang, node)
@@ -1633,6 +1663,7 @@ class RustExtractor(Extractor):
     # Macros whose arguments are not code that runs here, and ones that take a pattern after the first argument.
     NOT_CODE = {"quote", "quote_spanned", "parse_quote", "parse_quote_spanned", "stringify", "concat", "include_str",
                 "include_bytes", "include", "env", "option_env", "compile_error", "macro_rules", "cfg", "concat_idents"}
+    WRITES_CODE = {"quote", "quote_spanned", "parse_quote", "parse_quote_spanned"}
     TAKE_PATTERN = {"matches", "assert_matches", "debug_assert_matches", "let_assert"}
 
     def readable(self, src):
@@ -1645,6 +1676,7 @@ class RustExtractor(Extractor):
         if b"!" not in src:
             return src
         spots = []  # (start of the name, the !, the bracket, the end, blank from here)
+        arrows: dict[int, list[tuple[int, int]]] = {}  # per name's start: before `this =>`, and its =
         todo = [parse(self.lang, src).root_node]
         while todo:
             n = todo.pop()
@@ -1662,6 +1694,7 @@ class RustExtractor(Extractor):
                 if name in self.TAKE_PATTERN:
                     cut = next((c.start_byte for c in tt.children if c.type == ","), cut)
                 spots.append((kids[i].start_byte, kids[i + 1].start_byte, tt.start_byte, tt.end_byte, cut))
+                arrows[kids[i].start_byte] = _arrows(tt, src)
             todo += [c for c in kids if not (c.type == "token_tree" and i_before(kids, c) in self.NOT_CODE)]
         for _ in range(6):
             out = bytearray(src)
@@ -1669,6 +1702,8 @@ class RustExtractor(Extractor):
                 out[bang] = 32
                 if src[opened:opened + 1] == b"[":
                     out[start:bang] = b" " * (bang - start)
+                for before, eq in arrows[start]:
+                    out[before:before + 1], out[eq:eq + 2] = b"|", b"| "
                 for k in range(cut, end - 1):
                     if out[k] not in b"\r\n":
                         out[k] = 32
@@ -1716,7 +1751,7 @@ class RustExtractor(Extractor):
         return names
 
     def call_info(self, node, current, recv):
-        if node.type == "token_tree":
+        if node.type in ("token_tree", "token_repetition"):
             return self._loose_calls(node)
         if node.type != "call_expression":
             return _value_refs(node, "rust", self.parsed)
@@ -1724,7 +1759,7 @@ class RustExtractor(Extractor):
         line = node.start_point.row + 1
         if fn is not None and fn.type == "generic_function":
             fn = _field(fn, "function")
-        if fn is None or fn.start_byte in self._macros:
+        if fn is None or (fn.start_byte in self._macros and fn.type != "field_expression"):  # not wrap!(x).save()
             return []
         if fn.type == "identifier":
             return [Call(_text(fn), "bare", None, line)]
@@ -1746,8 +1781,11 @@ class RustExtractor(Extractor):
     def _loose_calls(self, tree: ts.Node) -> list[Call]:
         """Calls in a macro whose arguments did not read as expressions: `run(…)`, `Repo::open(…)`, `self.save(…)`."""
         up = tree.parent
-        while up is not None and up.type == "token_tree":
+        while up is not None and up.type in ("token_tree", "token_repetition", "token_repetition_pattern"):
             up = up.parent
+        if up is not None and (up.type == "macro_rule" or up.type == "macro_invocation" and
+                               _text(_field(up, "macro")).rsplit("::", 1)[-1] in self.WRITES_CODE):
+            return self._written_calls(tree, up)
         if up is None or up.type != "macro_invocation" or \
                 _text(_field(up, "macro")).rsplit("::", 1)[-1] in self.NOT_CODE:
             return []
@@ -1777,6 +1815,50 @@ class RustExtractor(Extractor):
             call._loose = True
             out.append(call)
         return out
+
+
+    def _written_calls(self, tree: ts.Node, up: ts.Node) -> list[Call]:
+        """Calls in the code a macro writes: `$rdr.read_byte($cx)` in macro_rules!, `::serde::de::missing(#name)` in
+        quote!. They run wherever the macro is used, and only their names are known here."""
+        if up.type == "macro_rule":  # not what the macro takes: ($rdr:ident, $cx:expr)
+            top = tree
+            while top.parent != up:
+                top = top.parent
+            if top != up.child_by_field_name("right"):
+                return []
+        out, kids = [], tree.children
+        for i, c in enumerate(kids[:-1]):
+            if c.type != "identifier" or kids[i + 1].type != "token_tree" or not _text(kids[i + 1]).startswith("("):
+                continue
+            before = [_text(x) for x in kids[max(0, i - 16):i]]
+            last = before[-1] if before else ""
+            if last in ("fn", "!", "#", "$") or last != "." and last != "::" and up.type != "macro_rule":
+                continue
+            call = Call(_text(c), "other", None, c.start_point.row + 1)
+            call._pos, segs = c.start_byte, []
+            while before and before[-1] == "::":
+                before.pop()
+                if before and re.fullmatch(r"\$?\w+", before[-1]):
+                    segs.insert(0, before.pop())
+            call._written = "method" if last == "." else "path" if last == "::" else "bare"
+            call._path_written = [s for s in segs if s not in ("$crate", "crate", "self", "super")]
+            call._loose = True
+            out.append(call)
+        return out
+
+
+def _arrows(tree: ts.Node, src: bytes) -> list[tuple[int, int]]:
+    """A macro's own `with!(self, mut this => { … })`, which reads like the closure `|mut this| { … }`: where each
+    first bar and each => goes. The bars take the place of a space and of the =>, so nothing moves."""
+    out, kids = [], tree.children
+    for i, c in enumerate(kids):
+        if c.type != "=>" or i < 2 or kids[i - 1].type != "identifier":
+            continue
+        k = i - 2 if kids[i - 2].type == "mutable_specifier" else i - 1
+        at = kids[k].start_byte - 1
+        if kids[k - 1].type == "," and src[at:at + 1] == b" ":
+            out.append((at, c.start_byte))
+    return out
 
 
 def i_before(kids: list, tree: ts.Node) -> str:

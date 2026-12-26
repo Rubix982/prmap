@@ -212,6 +212,49 @@ JDK's methods say what they give back.
 
 `tests/test_java.py` keeps one small case per pattern.
 
+## Merged pull requests, per language
+
+`scripts/rough_test.py` maps recently merged pull requests and lists what looks wrong: a changed method with no
+callers although some line seems to call it, a file that seems to call it but is not on the map, a "BREAKS" on
+code that was merged, a removed method "still called", a crash. Each is a suspicion to read, since a library
+function of the same name looks the same to a text search.
+
+In December 2026 it ran on 491 pull requests in three sets, three of which fell in two sets. Counted by the files they change (a pull request may
+count for two languages):
+
+| | Pull requests | Repositories |
+|---|---|---|
+| Python | 85 | 12 |
+| Go | 77 | 9 |
+| Rust | 75 | 8 |
+| Java | 67 | 8 |
+| TypeScript, JavaScript | 64 | 10 |
+| C# | 61 | 7 |
+
+- **First set, 148.** Eight false "BREAKS" on two of them. Its search for missed callers was broken on macOS, so
+  it says nothing about those; it was run again after the fixes below.
+- **Second set, 235, all but two unseen**, with 2,651 changed methods and 7,923 links. No crash. Two of them had a
+  false "BREAKS" (uvicorn's click command, called as `main()`), and one a false "still called" (a method of
+  click's that the standard library's base class also has). Of 138 missed-caller suspicions, most were
+  library functions of the same name. Rust had the most real misses, about twenty methods; Python had
+  eight, all from one call on a union type; TypeScript and Java had one each; none were found in Go and C#.
+- **Third set, 111, all but one unseen**, run after fixing those, with 960 changed methods and 2,842 links. No
+  crash, no false "BREAKS", no false "still called". Fifty suspicions, with real misses in seven of the pull
+  requests, five in Rust and two in Go. Those are fixed too, so no set is left that these fixes have not seen.
+
+48 links drawn at random from the second set (12 each in Rust, C#, Java and TypeScript) were read by hand: 47
+right, and one dashed guess that named the wrong overload of `read`.
+
+What the misses had in common: a type reached through a conversion's bound (`impl Into<Repo>`), a derive
+(`Opts::parse()`), a `match`, a type alias or a union; a base class calling what only its subclasses write; a
+trait from a library; code a macro writes; one function per platform; and a type the code never says. For the
+last, a method with no callers now says how many calls to a method of its name could not be told apart, and where.
+
+Whole-repository figures after this work, calls found: ripgrep 97.3%, clap 97.8%, axum 93.6%, just 97.9%, bat
+98.3%, uvicorn 98.6%, Django REST framework 97.5%, caddy 99.0%. bat's mistakes were read this time and one fix
+came from them, so it no longer counts as a repository the rules have not seen. The tables above are as measured
+before.
+
 ## All six languages: the PR checks
 
 Accuracy was checked in three ways. All the PRs below were cloned and run by

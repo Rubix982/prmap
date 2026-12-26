@@ -1378,7 +1378,7 @@ function boxTip(b) {
     (REVIEWERS.length > whoOn(b).length ? `; not from ${listJoin(REVIEWERS.filter(r => !whoOn(b).includes(r)))}` : "") }));
   const what = b.status === "context"
     ? `calls ${plural((outEdges.get(b.id) || []).length, "changed method")}`
-    : b.caller_total ? plural(b.caller_total, "caller") : "no callers";
+    : b.caller_total ? plural(b.caller_total, "caller") : b.unclear ? "no callers found" : "no callers";
   const meta = el("div", { class: "meta", text: `${WORD[b.status]}, ${what}` });
   if (b.plus || b.minus) meta.append(", ", el("span", { class: "p", text: "+" + (b.plus || 0) }), " ",
                                      el("span", { class: "m", text: "−" + (b.minus || 0) }), " lines");
@@ -2787,7 +2787,10 @@ function renderDetail(b) {
     kids.push(el("h2", null, el("span", null, el("span", { class: "sw in", "aria-hidden": "true" }), "Called by"), el("span", { class: "ct", text: b.callers.length })));
     if (code.length) kids.push(...relList(withChecks(b, code), "caller"));
     else if (!tests.length) kids.push(el("p", { class: "more", text: b.status === "deleted"
-      ? "Nothing in the new code calls it." : "No callers in this repository." }));
+      ? "Nothing in the new code calls it." : b.unclear
+        ? `No callers found, but prmap could not tell where ${plural(b.unclear.count, "call")} to a method of this name ${b.unclear.count === 1 ? "goes" : "go"}: ` +
+          b.unclear.at.map(a => `${a.path}:${a.line}`).join(", ") + (b.unclear.count > b.unclear.at.length ? " and others." : ".")
+        : "No callers in this repository." }));
     else kids.push(el("p", { class: "more", text: "Only tests call it." }));
     if (tests.length) {
       const inPr = tests.filter(c => c.touched).length;

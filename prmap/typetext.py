@@ -223,6 +223,23 @@ def split(text: str | None) -> tuple[str, list[str]] | None:
     return None
 
 
+RUST_MARKERS = {"Send", "Sync", "Copy", "Clone", "Sized", "Unpin", "Debug", "Display", "Default", "Hash", "Eq", "PartialEq",
+                "Ord", "PartialOrd", "UnwindSafe", "RefUnwindSafe"}
+
+
+def telling_bound(text: str) -> str | None:
+    """Rust: of `Clone + Into<Repo> + 'static`, the bound that says most about the value: Into<Repo>."""
+    parts, depth, at = [], 0, 0
+    for i, ch in enumerate(text + "+"):
+        depth += (ch in "<([") - (ch in ")]" or ch == ">" and text[i - 1:i] != "-")
+        if ch == "+" and depth <= 0:
+            parts.append(text[at:i].strip())
+            at = i + 1
+    parts = [re.sub(r"^for\s*<[^<>]*>\s*", "", p) for p in parts if p]  # for<'w> FormatFields<'w>
+    named = [p for p in parts if not p.startswith(("'", "?")) and p.rsplit("::", 1)[-1] not in RUST_MARKERS]
+    return (named or parts or [None])[0]
+
+
 def type_name(text: str | None, container: str | None = None, lang: str | None = None) -> str | None:
     """The class a value of this type is: `&mut Self` -> the container, `Optional[Repo]` -> Repo,
     `*pkg.Server` -> Server, `Task<Repo>` -> Repo. C# keeps a generic class's arity (Pipe<int> -> Pipe`1),
@@ -237,6 +254,8 @@ def type_name(text: str | None, container: str | None = None, lang: str | None =
             return None
         t = real[0]
     for _ in range(6):
+        if lang == "rust" and "+" in t:  # dyn Matcher + Send
+            t = telling_bound(re.sub(r"^(?:dyn|impl)\s+", "", t)) or t
         s = split(t)
         if s is None:
             return None

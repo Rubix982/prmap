@@ -11,8 +11,8 @@ from .java import jdk, jdk_line, jdk_methods
 from .resolve import JAVA_BOXES, JAVA_WIDENS, LEXICAL, OVERLOADS, SINGLETONS, Index, _drop_receiver, _java_overload, _library_type, resolve
 from .syntax import aligned, fit
 from .tstypes import SAME_MEMBERS, shape
-from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, args_of, clean, delegate_params, delegate_return, element,
-                       mentions, split, substitute, top_args, type_name, unify, unify_class)
+from .typetext import (FACTORY, LIBRARY, LIBRARY_CALLS, MAPS, NULLS, args_of, clean, delegate_params, delegate_return, element,
+                       mentions, split, substitute, top_args, type_name, unify, unify_class, union)
 
 
 # Library methods that hand back the value they were called on (or a view of the same collection),
@@ -48,7 +48,8 @@ SAME_AS_ARG = {"list", "sorted", "tuple", "reversed", "iter", "set", "frozenset"
 # Library generics that hand back a value of their one type argument.
 GIVES_TYPE_ARG = {"GetRequiredService", "GetService", "GetRequiredKeyedService", "GetKeyedService", "Resolve",
                   "CreateInstance", "Deserialize", "DeserializeObject", "GetBean", "getBean", "inject", "fromJson",
-                  "readValue", "Get", "get", "IsType", "IsAssignableFrom", "ShouldBeOfType"}
+                  "readValue", "Get", "get", "IsType", "IsAssignableFrom", "ShouldBeOfType",
+                  "downcast_ref", "downcast_mut", "downcast"}
 
 
 # Library methods whose first lambda gets one item of the collection: xs.map(x => …), repos.ForEach(r => …).
@@ -85,6 +86,8 @@ class Typer:
         self.memo: dict[int, list] = {}
         self.gmemo: dict[tuple, str | None] = {}
         self.rmemo: dict[int, str | None] = {}
+        self.fielding: set[tuple] = set()  # Python fields being typed right now
+        self.field_types: dict[tuple, str | None] = {}
         self.finding: set[int] = set()  # calls being resolved right now
         self.wanting: set[int] = set()  # Java: calls whose place is being asked what it wants
         self.active: set[int] = set()  # calls being typed right now: `x = x.strip()` refers to itself
@@ -210,6 +213,10 @@ class Typer:
                     continue  # q = q.copy_set(…), asked while finding q's own type
                 ts.add(self.type_of(x, caller, depth + 1))
             return ts.pop() if len(ts) == 1 else None
+        if k == "or":  # Python: repo or Repo()
+            a, b = (self.type_of(x, caller, depth + 1) for x in e[1])
+            real = [m for m in union(a) or [] if m not in NULLS]
+            return b if b and (real[0] if len(real) == 1 else clean(a)) == clean(b) else None
         if k == "recv":  # Go: <-ch, or range over it
             m = re.match(r"^(?:<-\s*)?chan\b(?:\s*<-)?\s*(.+)$", self.type_of(e[1], caller, depth + 1) or "")
             return m.group(1) if m else None
@@ -245,9 +252,13 @@ class Typer:
             return "(" + ", ".join(parts) + ")"
         if k == "wrap":  # Some(repo), Arc::new(repo)
             t = self.type_of(e[1], caller, depth + 1)
+            if t and caller.lang == "python":  # [repo], {"a": repo}
+                return f"{e[2]}{t}]"
             return None if not t else Located(f"{e[2]}<{t}>", t.path) if isinstance(t, Located) else f"{e[2]}<{t}>"
         if k == "item":  # let (a, b) = f();
             s = split(re.sub(r"^(Task|ValueTask)<(.*)>$", r"\2", self.type_of(e[1], caller, depth + 1) or ""))
+            if s and s[0] in ("tuple", "Tuple") and s[1] and caller.lang == "python":
+                return s[1][0] if s[1][1:] == ["..."] else s[1][e[2]] if e[2] < len(s[1]) else None
             one = s[1][e[2]] if s and s[0] == "()" and e[2] < len(s[1]) else None
             return re.sub(r"\s+\w+$", "", one) if one and caller.lang == "csharp" else one  # (IMediator mediator, Log output)
         if k == "dparam":  # x.Handler = args => …
@@ -272,6 +283,8 @@ class Typer:
             if bt and k == "iter" and caller.lang == "java" and not bt.endswith("[]"):
                 args = args_of(self.idx.seen_as("java", clean(bt) or "", "Iterable") or "", "java")
                 return re.sub(r"^\?\s+(extends|super)\s+", "", args[0]) if args and args[0] != "?" else None
+            if bt and caller.lang == "go":
+                bt = self.idx.lists.get(type_name(bt, None, "go") or "", bt)
             return element(bt, k, caller.lang) if bt else None
         if k == "member":
             base, name = e[1], e[2]
@@ -354,7 +367,25 @@ class Typer:
                 return re.sub(r"\bSelf\b", c, t)
             if (c.split("`")[0], name) in lib:
                 return lib[(c.split("`")[0], name)]
+            if fam == "python":
+                t = self._field(c, name)
+                if t:
+                    return t
         return None
+
+    def _field(self, cls: str, name: str) -> str | None:
+        """Python: what self.name is given in the class's methods, if they agree."""
+        got = self.idx.field_exprs.get((cls, name))
+        if not got or (cls, name) in self.fielding:
+            return None
+        if (cls, name) not in self.field_types:
+            self.fielding.add((cls, name))
+            ts = {self.type_of(b, d) if b is not None else None for b, d in got}
+            self.fielding.discard((cls, name))
+            if self.fielding:  # asked while working out another field, so this may be only part of the answer
+                return ts.pop() if len(ts) == 1 else None
+            self.field_types[(cls, name)] = ts.pop() if len(ts) == 1 else None
+        return self.field_types[(cls, name)]
 
     def lambda_param(self, call: Call, i: int, j: int, caller: Def) -> str | None:
         """The type of parameter j of the lambda passed as argument i: read off the parameter that argument
@@ -643,6 +674,10 @@ class Typer:
             return types.pop()
         if found:
             return None
+        if fam == "rust":
+            t = self._rust_library(call, caller)
+            if t:
+                return t
         if fam == "rust" and getattr(call, "_path", None) and f"{call.name}(0)" in self.idx.members.get((fam, call.hint or ""), {}):
             return call.hint  # Error::Io(err)
         if fam == "rust" and call.kind == "other" and call.hint and call.name in self.idx.trait_gives:
@@ -668,6 +703,11 @@ class Typer:
             rec = self.idx.records.get(type_name(call.recv_type, caller.container, "java") or "")
             if rec and any(n == call.name for n, _ in rec):
                 return self.member_of(call.recv_type, call.name, caller)
+        if fam == "java" and call.args == 0 and re.match(r"get[A-Z]", call.name) and (call.recv_type or call.kind == "self"):
+            # config.getSandbox(), which Lombok's @Data or @Getter writes: the field's type
+            t = self.member_of(call.recv_type or caller.container or "", call.name[3].lower() + call.name[4:], caller)
+            if t:
+                return t
         if fam == "java" and call.arg_info and call.arg_info[0]:  # Mockito, Guava
             a = call.arg_info[0]
             if call.name in ("mock", "spy", "any", "isA", "eq", "same", "notNull") and a[0] == "classref":
@@ -700,9 +740,61 @@ class Typer:
                 return t or owner
         if call.type_args and len(call.type_args) == 1 and call.name in GIVES_TYPE_ARG:
             return call.type_args[0]  # sp.GetRequiredService<IRepo>(), JsonSerializer.Deserialize<Order>(json)
+        if fam == "python":
+            t = self._python_builtin(call, caller)
+            if t:
+                return t
         if call.plain and call.name in SAME_AS_ARG and call.arg_info and call.arg_info[0] is not None \
                 and call.arg_info[0][0] == "type":
             return call.arg_info[0][1]
+        return None
+
+    def _rust_library(self, call: Call, caller: Def) -> str | None:
+        """What the conversions of Rust's library give, going by the bound: x.into() with x: impl Into<Repo>. And what
+        a derive writes on a type of the repo: Opts::parse(), Opts::default()."""
+        turned = {"into": "Into", "try_into": "TryInto", "as_ref": "AsRef", "as_mut": "AsMut", "borrow": "Borrow"}
+        if call.name in turned and call.kind == "other" and call.args == 0 and call.recv_type:
+            of = clean(call.recv_type) or ""
+            of = caller.tparams.get(of) or of
+            m = re.match(rf"^(?:&\s*)?(?:mut\s+)?(?:(?:impl|dyn)\s+)?(?:\w+::)*{turned[call.name]}\s*<(.+)>(?:\s*\+.*)?$", of)
+            if m:
+                return f"Result<{m.group(1)}, Error>" if call.name == "try_into" else m.group(1)
+        path = getattr(call, "_path", None)
+        if path and path[-1][:1].isupper() and ("rust", path[-1]) in self.idx.homes:
+            if call.name in ("default", "parse", "parse_from"):
+                return path[-1]
+            if call.name in ("try_parse", "try_parse_from"):
+                return f"Result<{path[-1]}, Error>"
+        return None
+
+    def _python_builtin(self, call: Call, caller: Def) -> str | None:
+        """What enumerate, zip, next and a dict's items() give, going by what they are given."""
+        def item(info) -> str | None:
+            t = info[1] if info is not None and info[0] == "type" else self.type_of(info[1], caller) \
+                if info is not None and info[0] == "expr" else None
+            return element(t, "iter", "python") if t else None
+        args = call.arg_info
+        if call.plain and args:
+            if call.name == "enumerate":
+                t = item(args[0])
+                return f"list[tuple[int, {t}]]" if t else None
+            if call.name == "zip":
+                ts = [item(a) for a in args]
+                return f"list[tuple[{', '.join(t or 'object' for t in ts)}]]" if any(ts) else None
+            if call.name in ("next", "max", "min") and (len(args) == 1 or call.name == "next"):
+                return item(args[0])
+            if call.name == "filter" and len(args) == 2:
+                t = item(args[1])
+                return f"list[{t}]" if t else None
+            if call.name in SAME_AS_ARG:
+                t = item(args[0])
+                return f"list[{t}]" if t else None
+        if call.kind == "other" and call.name in ("items", "values", "keys", "setdefault"):
+            recv = call.recv_type or (self.type_of(call.recv_expr, caller) if call.recv_expr is not None else None)
+            s = split(recv) if recv else None
+            if s and s[0] in MAPS and len(s[1]) == 2:
+                k, v = s[1]
+                return {"items": f"list[tuple[{k}, {v}]]", "values": f"list[{v}]", "keys": f"list[{k}]", "setdefault": v}[call.name]
         return None
 
     def _diamond(self, call: Call, found: list) -> str:
@@ -974,6 +1066,12 @@ class Typer:
                 call.recv_expr = ("name", call.hint)
             elif not t and self.foreign(call.recv_expr, caller):
                 call._foreign = True
+        if caller.family == "python" and call.kind == "other" and call.recv_type and getattr(call, "_either", None) is None:
+            # connection: H11 | HttpTools, or `Protocols`, a name for that: any of them may be meant
+            of = self.idx.alias_text("python", call.recv_type) or call.recv_type
+            names = [type_name(m, None, "python") for m in union(of) or [] if m not in NULLS]
+            if len(names) > 1 and all(n and ("python", n) in self.idx.classes for n in names):
+                call._either = names
         for i, a in enumerate(call.arg_info):
             if a is not None and a[0] == "expr":
                 e = a[1]

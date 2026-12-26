@@ -17,8 +17,8 @@ from .imports import Imported, RepoLayout, parse_imports
 from .java import JavaNames, plain, unmarked
 from .langs import FAMILY, extract, extract_full, lang_for
 from .model import Def
-from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, pretty,
-                      sole_implementation)
+from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, may_be_inherited,
+                      pretty, sole_implementation)
 from .syntax import fit
 from . import side_effects
 from .behaviour import diff as behaviour_diff, exception_name
@@ -389,6 +389,29 @@ def other_changes(repo: Path, base: str, head: str, changes: list, boxes: list,
     return out
 
 
+# Python decorators after which a function is called with other arguments than it is written with: @click.command()
+# def main(host, port) is run as main().
+REWRITES_SIGNATURE = {"command", "group", "option", "argument", "pass_context", "pass_obj", "task", "shared_task", "inject",
+                      "patch", "object", "given", "callback", "flow"}
+
+
+def untold(call, caller: Def, idx) -> bool:
+    """A method call prmap could not link for want of the receiver's type, rather than one it knows goes elsewhere."""
+    if call.kind != "other" or call.value or call.typed_receiver or getattr(call, "_foreign", False) \
+            or getattr(call, "_path", None) or getattr(call, "_super", False) or getattr(call, "_written", None):
+        return False
+    first = (call.receiver or "").split(".")[0]
+    return not (first and (first in idx.imports.get(caller.path, {}) or first[:1].isupper() and caller.family != "go"))
+
+
+def unclear_calls(b: Box, calls: list, idx) -> dict | None:
+    """For a method no call was linked to: the calls by its name whose target prmap could not tell."""
+    at = [(d.path, c.line) for c, d in calls if d.key != b.d.key and not (c.args is not None and b.d.params is not None and
+                                                                        fit(b.d.params, c, _drop_receiver(c, b.d))[0] is False)]
+    at = sorted(set(at), key=lambda x: (is_test_path(x[0]), x))
+    return {"count": len(at), "at": [{"path": p, "line": n} for p, n in at[:3]]} if at else None
+
+
 def log(msg: str):
     print(f"  {msg}", file=sys.stderr)
 
@@ -573,6 +596,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     # ---- call graph (only edges that start or end at a touched method)
     all_head = [d for ds in head_defs.values() for d in ds]
     idx = build_index(all_head, deleted, file_types)
+    idx.changed = {id(b.d) for b in boxes.values() if b.status != "deleted"}
     idx.crate_roots = layout.crate_roots
     idx.imports = imports_by_path
     idx.java_imports = java_names.imports
@@ -594,6 +618,13 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
 
     def why_inferred(target: Def, call, via: str | None) -> str:
         """Why a link is inferred rather than proven, in a few words a reviewer can check."""
+        if call is not None and getattr(call, "_outside_base", None):
+            return f"or the version it inherits from {call._outside_base}, outside this repository"
+        if call is not None and getattr(call, "_either", None):
+            return f"1 of {len(call._either)} types the value may have"
+        if call is not None and getattr(call, "_written", None):
+            return "called in code a macro writes, matched by name"
+        via = via or getattr(call, "_below", None)
         if via:
             iface, _, name = via.rpartition(".") if "." in via else (via, "", target.name)
             kids = idx.descendants(target.family, iface) if iface else set()
@@ -613,6 +644,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             return f"matched by name only ({receiver}.{target.name})"
         return "matched by name only"
     out_of_time = False
+    ours = {(b.d.family, b.d.name) for b in boxes.values() if b.status != "deleted" and b.d.container}
+    unclear: dict[tuple[str, str], list] = defaultdict(list)  # calls by a changed method's name, on who knows what
     for d in all_head:
         src_box = box_for(d)
         if time.time() - t0 > time_limit:
@@ -626,6 +659,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                 found = []
             if call.value and found and (call.value == "applied" or found[0][0].accessor):
                 call.kind = "other"  # a decorator, or a property read or written: that code runs here
+            if not found and (d.family, call.name) in ours and untold(call, d, idx):
+                unclear[(d.family, call.name)].append((call, d))
             links = [(t, c, None) for t, c in found]
             direct = {id(t) for t, _ in found}
             # A call to an interface or base method may land in any override: link those too, dashed,
@@ -689,6 +724,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             src = dropped["box"]
             if src is not None:
                 src.callees.pop("old:" + rb.d.key, None)
+        base = may_be_inherited(rb.d, idx) if callers else None
+        for c in callers.values() if base else ():
+            c["confidence"], c["call"]._outside_base = "likely", base
 
     # A link found only by name, whose call fits neither the method's old signature nor its new
     # one, is not a call to that method (Python's ContextVar.reset(token) is not HTTPParser.reset()).
@@ -822,12 +860,15 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         sig_changed = bool(b.status == "modified" and b.old is not None and
                            re.sub(r"\s+", "", _params(b.old)) != re.sub(r"\s+", "", _params(d)))
         callers = []
-        check_fit = sig_changed and d.typed and d.params is not None
+        check_fit = sig_changed and d.typed and d.params is not None and not d.modifiers & REWRITES_SIGNATURE
         for c in sorted(callers_of.get(b.id, {}).values(), key=lambda c: (c["box"] is None, c["def"].path, c["line"])):
             cb = c["box"]
             verdict, why = (None, "")
             if check_fit and c["kind"] != "ref":
                 verdict, why = fit(d.params, c["call"], _drop_receiver(c["call"], d), idx.compat(d, c["call"]))
+                if verdict is False and b.old.params is not None and fit(b.old.params, c["call"], _drop_receiver(c["call"], b.old),
+                                                                         idx.compat(b.old, c["call"])) == (False, why):
+                    verdict, why = None, ""  # it did not fit before either (a test's stand-in, say): not this PR's doing
             callers.append({
                 "id": cb.id if cb else None, "name": pretty(c["def"].qual), "path": c["def"].path,
                 "line": c["line"], "confidence": c["confidence"], "ref": c["kind"] == "ref",
@@ -857,6 +898,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "sig_changed": sig_changed, "note": b.note, "plus": plus, "minus": minus,
             "test": is_test_path(d.path), "component": b.component, "diff": rows,
             "before": around[0], "after": around[1], "around": around[2],
+            "unclear": (unclear_calls(b, unclear.get((d.family, d.name), []), idx)
+                        if b.status in ("added", "modified") and not callers_of.get(b.id) else None),
             "callers": callers, "caller_total": caller_total.get(b.id, 0), "callees": callees,
             "lost_calls": b.lost,
             "base_side": b.status == "deleted",
@@ -901,7 +944,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                               "text": f"{b['qual']} is removed, but {n} {'place' if n == 1 else 'places'} "
                                       f"still {'calls' if n == 1 else 'call'} it" if sure else
                                       f"{b['qual']} is removed, and {n} inferred "
-                                      f"{'call' if n == 1 else 'calls'} still point to it"})
+                                      f"{'call' if n == 1 else 'calls'} still {'points' if n == 1 else 'point'} to it"})
     for b in out_boxes:
         if b["sig_changed"]:
             outside = [c for c in b["callers"] if not c["touched"]]

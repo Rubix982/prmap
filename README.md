@@ -351,6 +351,11 @@ were picked after their rules were written:
 | mybatis-3 | 13749 → 14191 of 14214 | 49 → 76 of 76 | 99.6% → 99.99% | 2240 → 34 |
 | failsafe | 3020 → 3389 of 3410 | 8 → 11 of 11 | 98.8% → 99.9% | 1547 → 65 |
 
+**On merged pull requests**: 491 of them, between 61 and 85 in each language, checked for missed callers, false
+"BREAKS" and false "still called" ([how, and what it found](docs/accuracy.md#merged-pull-requests-per-language)).
+The last 111, all but one new to it, gave no false "BREAKS" and no crash. Seven of them had callers it missed,
+fixed since.
+
 **All six languages**, on PRs from eighteen repositories, checked three ways:
 
 - **On the nine PRs the rules were built on**, every link that turned solid in a round was read by hand, and
@@ -377,8 +382,8 @@ check, not a fact: the checkers confirm about half of them. The rules, the PRs a
 
 - There is no full type inference. A value whose type comes from a library call prmap does not know is matched
   by name, and common names on such values (`get`, `save`, `Dispose`, …) are skipped instead of guessed.
-- In Rust, what a macro generates is not seen, and in C# and Java neither are generators' files (protobuf, Lombok's
-  getters).
+- In Rust, calls in the code a macro writes are matched by name only, and other things it generates are not seen. In
+  C# and Java neither are generators' files (protobuf); a getter Lombok writes is read as its field.
 - Routes are read from annotations, decorators and the classes a handler extends (Spring, JAX-RS, ASP.NET,
   Flask, FastAPI). A handler registered by passing a function to a router call (Express, Hono, gin, axum,
   ASP.NET minimal APIs) is not named; its chains start at the handler.
@@ -448,7 +453,7 @@ browser tests skip if no Chromium is found; point `PRMAP_CHROME` at one to run t
 
 GitHub runs them all on every pull request, on the oldest Python prmap supports and a current one.
 
-Two scripts check prmap against real PRs (they need network access the first time, and a few minutes):
+These scripts check prmap against real PRs (they need network access the first time, and a few minutes):
 
 - `python scripts/check_links.py check --set tuned` (or `--set fresh`) reruns prmap on a fixed set of PRs and
   diffs every caller link against the saved lists in `tests/links/`; `save` writes a new baseline after a
@@ -456,6 +461,8 @@ Two scripts check prmap against real PRs (they need network access the first tim
 - `python scripts/measure_refs.py --set last` checks every link in whole Go and Python repositories against the
   Go type checker and Pyright (`--set dev` for the ones the rules were written on; add `--show missed` or
   `--show wrong` to read samples).
+- `python scripts/rough_test.py --repos pallets/flask,go-chi/chi --per-repo 4` maps recently merged PRs and lists
+  what looks wrong, for you to read (`--skip N` for older ones).
 - `python scripts/find_references.py --set tuned --lang go,python` compares prmap's callers with each
   language's own find-references (gopls, rust-analyzer, jdtls, csharp-ls, jedi, the TypeScript compiler),
   which must be installed.

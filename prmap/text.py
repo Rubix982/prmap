@@ -92,7 +92,10 @@ def as_text(model: dict) -> str:
             ev = r.get("entry_evidence") or []
             out.append(f"  is itself an entry point: {r['entry']}" + (f"  ({' '.join(ev)})" if ev else ""))
         elif not b["callers"] and b["status"] != "deleted":
-            out.append("  no callers in this repository")
+            u = b.get("unclear")
+            out.append("  no callers in this repository" if not u else
+                       f"  no callers found, but {_plural(u['count'], 'call')} to a method of this name could not be told apart: "
+                       + ", ".join(f"{where(a['path'])}:{a['line']}" for a in u["at"]) + (", ..." if u["count"] > len(u["at"]) else ""))
         if b.get("was_entry"):
             ev = b.get("was_entry_evidence") or []
             out.append(f"  was an entry point, gone with it: {b['was_entry']}" + (f"  ({' '.join(ev)})" if ev else ""))

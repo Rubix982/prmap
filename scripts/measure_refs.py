@@ -361,7 +361,8 @@ def maven(root: Path) -> Path:
         return at.read_bytes() or None
 
     def released(g: str, a: str, v: str) -> str:
-        if not v.endswith("-SNAPSHOT") and v:
+        v = v.split(",")[0].strip("[( ") if v[:1] in ("[", "(") else v  # a range: its lowest version
+        if v and not v.endswith("-SNAPSHOT"):
             return v
         data = fetch(f"{g.replace('.', '/')}/{a}/maven-metadata.xml")
         every = re.findall(r"<version>([^<]+)</version>", data.decode()) if data else []
