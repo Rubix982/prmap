@@ -944,7 +944,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                               "text": f"{b['qual']} is removed, but {n} {'place' if n == 1 else 'places'} "
                                       f"still {'calls' if n == 1 else 'call'} it" if sure else
                                       f"{b['qual']} is removed, and {n} inferred "
-                                      f"{'call' if n == 1 else 'calls'} still point to it"})
+                                      f"{'call' if n == 1 else 'calls'} still {'points' if n == 1 else 'point'} to it"})
     for b in out_boxes:
         if b["sig_changed"]:
             outside = [c for c in b["callers"] if not c["touched"]]

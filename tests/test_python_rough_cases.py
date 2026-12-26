@@ -50,7 +50,8 @@ def test_a_command_is_not_called_as_it_is_written(tmp_path):  # uvicorn #3283
     assert b["callers"] and b["callers"][0]["fit"] is None
 
 
-def test_a_removed_method_its_outside_base_may_have(tmp_path):  # click #3902
+@pytest.mark.parametrize("name", ["Wrapper", "TextWrapper"])  # click's own has the library's name
+def test_a_removed_method_its_outside_base_may_have(tmp_path, name):  # click #3902
     old = """import textwrap
 class Wrapper(textwrap.TextWrapper):
     def _handle(self, x): return x
@@ -59,11 +60,12 @@ class Alone:
     def _run(self, x): return x
     def go(self): return self._run(1)
 """
+    old = old.replace("class Wrapper", f"class {name}")
     new = old.replace("    def _handle(self, x): return x\n", "").replace("    def _run(self, x): return x\n", "")
     m = _map(tmp_path, {"a.py": old}, {"a.py": new})
     got = _callers(m)
-    assert got["Wrapper._handle"] == {"Wrapper.go": "likely"} and got["Alone._run"] == {"Alone.go": "sure"}
-    assert "TextWrapper" in next(b for b in m["boxes"] if b["qual"] == "Wrapper._handle")["callers"][0]["why"]
+    assert got[f"{name}._handle"] == {f"{name}.go": "likely"} and got["Alone._run"] == {"Alone.go": "sure"}
+    assert "TextWrapper" in next(b for b in m["boxes"] if b["qual"] == f"{name}._handle")["callers"][0]["why"]
 
 
 def test_calls_that_cannot_be_told_apart_are_said(tmp_path):

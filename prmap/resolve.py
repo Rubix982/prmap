@@ -1748,6 +1748,10 @@ def may_be_inherited(removed: Def, idx: Index) -> str | None:
     standard library's, so self._handle_long_word() goes on working once click drops its version."""
     if not removed.container:
         return None
+    fam, own = removed.family, removed.container
+    if fam == "python" and own in idx.bases.get((fam, own), ()) and \
+            len({d.path for ds in idx.by_name.values() for d in ds if d.container == own and d.family == fam}) < 2:
+        return own  # class TextWrapper(textwrap.TextWrapper)
     plain_bases = {"object", "ABC", "Generic", "Protocol", "Exception", "BaseModel", "Enum", "Object"}
     return next((b for b in sorted({*idx.bases.get((removed.family, removed.container), ()), *(
         b for c in idx.lineage(removed.family, removed.container) for b in idx.bases.get((removed.family, c), ()))})
