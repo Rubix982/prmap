@@ -9,8 +9,8 @@ It reads Python, JavaScript, TypeScript (with TSX and JSX), Go, Java, Rust and C
 
 ![A map of a small pull request: changed methods in their folders, lines for each call, and a side panel listing a removed method that is still called and a changed signature one caller no longer fits](docs/images/map.png)
 
-**Try a map in your browser:** [five open pull requests](https://rubix982.github.io/prmap/) in httpx,
-jackson-databind, axum, DolphinScheduler and gson, or [the demo](https://rubix982.github.io/prmap/demo.html),
+**Try a map in your browser:** [six open pull requests](https://rubix982.github.io/prmap/) in httpx,
+jackson-databind, axum, DolphinScheduler, gson and clap, or [the demo](https://rubix982.github.io/prmap/demo.html),
 the small PR in these screenshots.
 
 - [What it does](#what-it-does)

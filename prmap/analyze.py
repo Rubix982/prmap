@@ -624,6 +624,8 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             return f"1 of {len(call._either)} types the value may have"
         if call is not None and getattr(call, "_written", None):
             return "called in code a macro writes, matched by name"
+        if call is not None and getattr(call, "_by_field", False):
+            return f"through {call.recv_expr[2]}, a field only one type in this file has"
         via = via or getattr(call, "_below", None)
         if via:
             iface, _, name = via.rpartition(".") if "." in via else (via, "", target.name)

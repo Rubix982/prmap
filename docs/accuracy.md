@@ -250,7 +250,7 @@ What the misses had in common: a type reached through a conversion's bound (`imp
 trait from a library; code a macro writes; one function per platform; and a type the code never says. For the
 last, a method with no callers now says how many calls to a method of its name could not be told apart, and where.
 
-Whole-repository figures after this work, calls found: ripgrep 97.3%, clap 97.8%, axum 93.6%, just 97.9%, bat
+Whole-repository figures after this work, calls found: ripgrep 97.3%, clap 97.8%, axum 93.8%, just 97.9%, bat
 98.3%, uvicorn 98.6%, Django REST framework 97.5%, caddy 99.0%. bat's mistakes were read this time and one fix
 came from them, so it no longer counts as a repository the rules have not seen. The tables above are as measured
 before.

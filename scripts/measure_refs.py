@@ -81,7 +81,8 @@ def tree(slug: str, at) -> Path:
     """The repository's files as a two-commit repo, nothing then everything, so every method is "added"."""
     name = slug.replace("/", "__")
     dest = WORK / "trees" / f"{name}-{at}"
-    if (dest / ".git" / "refs" / "heads" / "full").exists():
+    if (dest / ".git").exists() and subprocess.run(["git", "rev-parse", "-q", "--verify", "refs/heads/full"], cwd=dest,
+                                                   capture_output=True).returncode == 0:  # git may have packed the ref
         return dest
     dest.mkdir(parents=True, exist_ok=True)
     if isinstance(at, int):

@@ -152,6 +152,8 @@ class Typer:
             self.memo[key] = out
             return out
         out = resolve(call, caller, self.idx)
+        if getattr(call, "_by_field", False):
+            out = [(d, "likely") for d, _ in out]
         self.memo[key] = out
         # What each lambda argument returns can only be typed once its parameters are known, and
         # they come from the overloads just found. Then pick again with that.
@@ -1043,6 +1045,16 @@ class Typer:
         return e is not None and e[0] == "name" and e[1][:1].isupper() and e[1] not in caller.locals \
             and ("csharp", e[1]) not in self.idx.classes and not self.type_of(e, caller)
 
+    def _field_in_file(self, e, caller: Def) -> str | None:
+        """Rust: this.path_router in `with!(self, mut this => …)`, where the macro says what `this` is, or a field
+        reached through Deref. The type itself has no such field, so it is that of the one struct in the file that has."""
+        if e[0] != "member" or e[1] != ("type", caller.container) or not caller.container \
+                or e[2] in self.idx.members.get(("rust", caller.container), {}):
+            return None
+        ts = {m[e[2]] for (fam, c), m in self.idx.members.items() if fam == "rust" and e[2] in m
+              and caller.path in self.idx.homes.get((fam, c), ())}
+        return ts.pop() if len(ts) == 1 else None
+
     def _prepare(self, call: Call, caller: Def):
         new = getattr(call, "_new_of", None)
         if new is not None:
@@ -1052,6 +1064,9 @@ class Typer:
                 call.name, call._cls = tn.split("`")[0], tn
         if (call.kind == "other" or call.value) and not call.typed_receiver and call.recv_expr is not None:
             t = self.type_of(call.recv_expr, caller)
+            if not t and caller.lang == "rust":
+                t = self._field_in_file(call.recv_expr, caller)
+                call._by_field = bool(t)
             tn = type_name(t, caller.container, caller.lang) if t else None
             if t:
                 call.recv_type = t

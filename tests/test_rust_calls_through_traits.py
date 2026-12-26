@@ -225,3 +225,34 @@ def test_an_alias_says_which_type_of_that_name():  # hyper #4247
     }
     m = who_calls(files, "poll")
     assert m == {"Receiver": {"C.go": "sure"}}
+
+
+MACRO_VARIABLE = """
+macro_rules! map_inner {
+    ( $self_:ident, $inner:pat_param => $expr:expr) => {{ let $inner = $self_.into_inner(); $expr }};
+}
+pub struct Paths; impl Paths { fn merge(&mut self, o: i32) -> i32 { o } }
+pub struct Tail; impl Tail { fn merge(&mut self, o: i32) -> i32 { o } }
+pub struct Router { inner: Inner }
+struct Inner { paths: Paths, tail: Tail }
+impl Router {
+    fn into_inner(self) -> Inner { self.inner }
+    fn join(self) -> i32 { map_inner!(self, mut this => { check!(this.paths.merge(1)); 2 }) }
+}
+"""
+
+
+def test_a_macros_own_variable_is_not_the_type_the_method_is_on():
+    """axum's Router::merge: `this` is the RouterInner that map_inner! takes out, not the Router."""
+    assert who_calls({"src/lib.rs": MACRO_VARIABLE}, "merge") == {"Paths": {"Router.join": "likely"}}
+
+
+def test_the_map_says_that_the_field_is_what_told(tmp_path):
+    m = run(make_repo(tmp_path / "r", {"README.md": "x"}, {"README.md": "x", "src/lib.rs": MACRO_VARIABLE}))
+    [c] = next(b for b in m["boxes"] if b["qual"] == "Paths.merge")["callers"]
+    assert c["why"] == "through paths, a field only one type in this file has"
+
+
+def test_two_structs_with_that_field_leave_both_as_guesses():
+    other = MACRO_VARIABLE + "pub struct Late { paths: Tail }\n"
+    assert who_calls({"src/lib.rs": other}, "merge") == {t: {"Router.join": "likely"} for t in ("Paths", "Tail")}
