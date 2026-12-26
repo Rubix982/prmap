@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-3bd5s6owZEo7+rh+9vjjWt3Wb2uz0qGOAhRfbHEXrHA='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xcqk6b+4igTyAKVGgQOGyvG5xy45ZEnhHYUshTCNBGk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>#3206 Avoid creating the discarded reflective adapter for the runtime type</title>
 <style>
 :root {
@@ -220,7 +220,13 @@ h1 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--panel-w);
 }
-.mapwrap { position: relative; min-height: 0; display: grid; }
+.mapwrap { position: relative; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.mapwrap > .map, .mapwrap > .list, .mapwrap > .components { grid-row: 2; grid-column: 1; }
+/* A row of its own, not laid over the map, where it hid whichever card was under it. Empty, it takes no room;
+   the right side is left to the key of line colours. */
+.mapbar { grid-row: 1; grid-column: 1; display: flex; flex-wrap: wrap; column-gap: 12px; padding: 0 200px 0 16px; }
+.mapbar:has(> :not([hidden])) { border-bottom: 1px solid var(--rule); }
+.mapbar > * { margin: 8px 0; }
 .map { position: relative; overflow: auto; min-height: 0; }
 .sizer { position: relative; }
 .board {
@@ -294,18 +300,16 @@ h1 {
 .zoombar button:hover { background: var(--focus-bg); }
 .zoombar .pct { min-width: 54px; font-size: 13px; color: var(--ink2); }
 .isolated {
-  position: absolute; left: 16px; top: 12px; z-index: 5; max-width: calc(100% - 32px);
-  display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 14px;
+  display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px 8px 2px 14px;
   background: var(--card); border: 1px solid var(--ink); border-radius: 18px; font-size: 13.5px;
 }
 .isolated code { font: 500 12.5px var(--mono); }
 .backbtn {
-  position: absolute; left: 16px; top: 12px; z-index: 6; height: 32px; padding: 0 14px;
+  flex: none; height: 32px; padding: 0 14px;
   background: var(--card); color: var(--ink); border: 1px solid var(--ink); border-radius: 16px;
   font: 13.5px var(--sans); cursor: pointer;
 }
 .backbtn:hover { background: var(--focus-bg); }
-.backbtn:not([hidden]) ~ .isolated { left: 172px; max-width: calc(100% - 188px); }
 .isolated button { border: 0; background: var(--focus-bg); color: var(--focus); border-radius: 13px; height: 26px; padding: 0 11px; cursor: pointer; font-size: 13px; }
 .resizer {
   position: absolute; top: 0; bottom: 0; right: var(--panel-w); width: 10px; margin-right: -5px;
@@ -482,7 +486,7 @@ button.comp-name.file-fold .chev, button.comp-name.file-fold .fc { flex: none; f
 .sw.in { background: var(--focus); }
 .sw.out { background: var(--out); }
 .focuskey {
-  position: absolute; right: 16px; top: 12px; z-index: 6; display: flex; gap: 14px; align-items: center;
+  position: absolute; right: 16px; top: 9px; z-index: 6; display: flex; gap: 14px; align-items: center;
   padding: 6px 12px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px;
   font: 12.5px var(--sans); color: var(--ink2); pointer-events: none;
 }
@@ -851,15 +855,17 @@ details.about .foot { margin-top: 10px; }
 <nav class="bar" id="bar" aria-label="Key and filters"></nav>
 <main class="main" id="main">
   <div class="mapwrap">
+    <div class="mapbar">
+      <button class="backbtn" id="backbtn" type="button" hidden>← All components</button>
+      <div class="isolated" id="isolated" hidden></div>
+    </div>
     <section class="map" id="map" aria-label="Map of changed methods by component">
       <div class="sizer" id="sizer"><div class="board" id="board"></div></div>
     </section>
     <section class="list" id="list" hidden aria-label="Every method, as a table"></section>
     <section class="components" id="components" hidden aria-label="Components and the calls between them"></section>
     <div class="minimap" id="minimap" hidden title="Click or drag to move around the map"></div>
-    <button class="backbtn" id="backbtn" type="button" hidden>← All components</button>
     <div class="focuskey" id="focuskey" hidden><span><span class="sw in"></span>Called by</span><span><span class="sw out"></span>Calls</span></div>
-    <div class="isolated" id="isolated" hidden></div>
     <div class="zoombar" id="zoombar" role="group" aria-label="Zoom"></div>
   </div>
   <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Side panel width" tabindex="0"></div>
@@ -2243,7 +2249,7 @@ function openComponent(id, push = true) {
   requestAnimationFrame(() => {
     const r = region.getBoundingClientRect(), m = mapEl.getBoundingClientRect();
     mapEl.scrollLeft += r.left - m.left - 24;
-    mapEl.scrollTop += r.top - m.top - 60;  // below the back button
+    mapEl.scrollTop += r.top - m.top - 24;
     region.classList.add("flash");
     setTimeout(() => region.classList.remove("flash"), 1600);
   });
