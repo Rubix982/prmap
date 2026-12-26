@@ -283,6 +283,8 @@ class Typer:
             if bt and k == "iter" and caller.lang == "java" and not bt.endswith("[]"):
                 args = args_of(self.idx.seen_as("java", clean(bt) or "", "Iterable") or "", "java")
                 return re.sub(r"^\?\s+(extends|super)\s+", "", args[0]) if args and args[0] != "?" else None
+            if bt and caller.lang == "go":
+                bt = self.idx.lists.get(type_name(bt, None, "go") or "", bt)
             return element(bt, k, caller.lang) if bt else None
         if k == "member":
             base, name = e[1], e[2]

@@ -181,3 +181,47 @@ export abstract class Proc<E extends V> {
 }
 """ + kids
     assert who_calls({"a.ts": code}, "headers") == {f"P{i}": {"Proc.run": "likely"} for i in range(4)}
+
+
+def test_a_trait_named_in_a_macros_code():  # fd #2135
+    code = """
+pub trait Clean { fn clean(&self) -> i32; }
+struct A; impl Clean for A { fn clean(&self) -> i32 { 1 } }
+struct B; impl Clean for B { fn clean(&self) -> i32 { 1 } }
+struct Not; impl Not { fn clean(&self) -> i32 { 1 } }
+macro_rules! say ( ($($x:expr),*) => { show(concat!(1), $($crate::error::Clean::clean($x)),*) } );
+"""
+    assert who_calls({"a.rs": code}, "clean") == {k: {"(top level)": "likely"} for k in "AB"}
+
+
+def test_a_field_whose_type_has_a_higher_ranked_bound():  # tracing #3654
+    code = """
+pub trait Fields<'w> { fn add(&self, v: i32) -> i32; }
+struct A; impl<'w> Fields<'w> for A { fn add(&self, v: i32) -> i32 { 1 } }
+struct Not; impl Not { fn add(&self, v: i32) -> i32 { 1 } }
+struct Layer<N> { fields: N }
+impl<N> Layer<N> where N: for<'w> Fields<'w> + 'static { fn go(&self) { self.fields.add(1); } }
+"""
+    assert who_calls({"a.rs": code}, "add") == {"A": {"Layer.go": "likely"}}
+
+
+def test_a_module_and_a_macro_of_one_name():  # tracing #3484: use crate::format, then use alloc::{format}
+    files = {
+        "Cargo.toml": '[package]\nname = "t"\n', "src/lib.rs": "pub mod fmt;\npub mod layer;\n", "src/fmt/mod.rs": "pub mod format;\n",
+        "src/fmt/format.rs": "pub struct Writer; impl Writer { pub fn new(a: i32) -> Self { Writer } pub fn plain(self) -> Self { self } }\n"
+                             "pub struct Two; impl Two { pub fn plain(self) {} }\npub struct Three; impl Three { pub fn plain(self) {} }\n",
+        "src/layer.rs": "use crate::fmt::{format};\nuse alloc::{fmt, format};\nfn go() { format::Writer::new(1).plain(); }\n",
+    }
+    assert who_calls(files, "plain") == {"Writer": {"go": "sure"}}
+
+
+def test_an_alias_says_which_type_of_that_name():  # hyper #4247
+    files = {
+        "Cargo.toml": '[package]\nname = "t"\n', "src/lib.rs": "mod dispatch;\nmod body;\nmod client;\n",
+        "src/dispatch.rs": "pub struct Receiver<T> { t: T } impl<T> Receiver<T> { pub fn poll(&self, a: i32) {} }\n",
+        "src/body.rs": "pub struct Receiver; impl Receiver { pub fn poll(&self, a: i32) {} }\n",
+        "src/client.rs": "use futures::Receiver;\ntype Rx<B> = crate::dispatch::Receiver<B>;\nstruct C<B> { rx: Rx<B>, other: Receiver }\n"
+                         "impl<B> C<B> { fn go(&self) { self.rx.poll(1); } fn away(&self) { self.other.poll(1); } }\n",
+    }
+    m = who_calls(files, "poll")
+    assert m == {"Receiver": {"C.go": "sure"}}

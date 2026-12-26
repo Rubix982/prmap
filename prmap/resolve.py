@@ -74,6 +74,7 @@ class Index:
     homes: dict = field(default_factory=dict)  # (family, type name) -> the files that declare it (JavaScript, Rust)
     file_bases: dict = field(default_factory=dict)  # (file, class) -> its direct bases as named there (the same two)
     java_imports: dict = field(default_factory=dict)  # Java file -> what it imports: a.b.Repo, a.b.Repo.open, a.b.*
+    lists: dict = field(default_factory=dict)  # Go: a named slice or map -> what it is
     trait_gives: dict = field(default_factory=dict)  # Rust: method name -> trait that declares it -> what it returns
     java_packages: set = field(default_factory=set)  # the packages of the repo's Java files
     records: dict = field(default_factory=dict)  # Java: record -> [(component, its type)]
@@ -446,6 +447,8 @@ def build_index(defs: list[Def], removed: list[Def] = (), types: dict | None = N
             for c in ft.interfaces if fam == "rust" else ():
                 idx.traits.setdefault(c, set()).add(path)
         idx.quals[path] = ft.quals
+        for name, text in ft.lists.items():
+            idx.lists.setdefault(name, text)
         for cls, ps in ft.records.items():
             idx.records.setdefault(cls, ps)
         for cls, ts in ft.base_texts.items():
@@ -619,9 +622,15 @@ def _real_type(call: Call, caller: Def, idx: Index):
     if caller.family == "rust" and ("rust", hint) in idx.aliases and call.typed_receiver and \
             not any(d.container == hint for d in idx.by_name.get(("rust", call.name), [])):
         # type Patterns = Box<dyn Matcher + Send>: what the name stands for has the method
-        meant = type_name(idx.aliases[("rust", hint)][1], None, "rust")
+        text = idx.aliases[("rust", hint)][1]
+        meant = type_name(text, None, "rust")
         if meant and meant != hint:
             call.hint = hint = meant
+            m = re.search(rf"\b(crate(?:::\w+)*)::{re.escape(meant)}\b", text or "")
+            files = rust_files(m.group(1).split("::"), caller.path, idx.layout) if m and idx.layout is not None else None
+            if files:  # type Rx<B> = crate::dispatch::Receiver<B>: that one, whatever else is called Receiver here
+                call.hint_path = next((h[0] for f in files for h in [idx.type_home(meant, f)] if h), files[0])
+                return
     where = getattr(call, "hint_path", None) or caller.path
     if hint in idx.imports.get(where, {}):
         got = idx.origin(hint, where)
@@ -1078,7 +1087,10 @@ def _written_by_macro(call: Call, caller: Def, idx: Index) -> list[tuple[Def, st
         if base and all(d.container == base or d.container in idx.descendants("rust", base) for d in cands):
             return [(d, "likely") for d in _capped(cands, idx)]  # one trait's method
     elif segs and segs[-1][:1].isupper():
-        cands = [d for d in cands if d.container == segs[-1]]
+        kids = idx.descendants("rust", segs[-1]) if segs[-1] in idx.traits else set()
+        cands = [d for d in cands if d.container == segs[-1] or d.container in kids]
+        if kids:  # SanitizeErr::sanitize($arg): any type with that trait
+            return [(d, "likely") for d in _capped(cands, idx)]
     else:
         cands = [d for d in cands if not d.container]
         if segs:
@@ -1667,8 +1679,9 @@ def _resolve_raw(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
             return [(same_file[0], "sure")]
         if fam == "go":
             same_pkg = [d for d in funcs if posixpath.dirname(d.path) == posixpath.dirname(caller.path)]
-            if same_pkg:
-                return [(same_pkg[0], "sure")]
+            if same_pkg:  # one file per platform may each declare it: prune_unix.go, prune_other.go
+                live = [d for d in same_pkg if not is_test_path(d.path)] or same_pkg
+                return [(d, "sure") for d in live[:4]]
         funcs = _nearest(funcs, caller)
         if len(funcs) == 1:
             return [(funcs[0], "sure")]

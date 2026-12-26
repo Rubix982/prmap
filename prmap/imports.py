@@ -437,12 +437,15 @@ def parse_imports(path: str, text: str, family: str, layout: RepoLayout) -> dict
                     continue
                 files = rust_files(segs[:-1], path, layout)
                 if files is EXTERNAL:
-                    out[local] = Imported(EXTERNAL, segs[-1])
+                    if not (out.get(local) and out[local].files):  # the macro alloc::format is not the module crate::fmt::format
+                        out[local] = Imported(EXTERNAL, segs[-1])
                     continue
                 name = segs[-1]
                 whole = rust_files(segs, path, layout) or []
                 is_module = name[:1].islower() and any(
                     posixpath.splitext(posixpath.basename(f))[0] == name or
                     posixpath.basename(posixpath.dirname(f)) == name for f in whole)
+                if local in out and out[local].files is EXTERNAL:
+                    del out[local]
                 out.setdefault(local, Imported(whole, None) if is_module else Imported(files, name))
     return out

@@ -124,6 +124,7 @@ class FileTypes:
     conversions: list = field(default_factory=list)  # C# implicit operators: (from type, to type)
     iface_methods: dict = field(default_factory=dict)  # Go interface -> (its method names, embedded interfaces)
     homes: set = field(default_factory=set)  # JavaScript, Rust: the classes, structs, enums and traits declared here
+    lists: dict = field(default_factory=dict)  # Go: a named slice or map -> what it is
     trait_gives: dict = field(default_factory=dict)  # Rust: (trait, method without a body) -> what it returns
     quals: set = field(default_factory=set)  # the classes written here, with the ones around them: Outer.Inner
     mods: set = field(default_factory=set)  # Rust: the modules written inside this file
@@ -478,6 +479,8 @@ class Extractor:
                             continue
                         for fn in fnames:
                             fields["self." + _text(fn)] = clean(_text(fty))
+            elif ty is not None and ty.type in ("slice_type", "map_type", "array_type"):
+                ft.lists[name] = clean(_text(ty))  # type trees []tree
             elif ty is not None and ty.type == "function_type":
                 ft.aliases[name] = (list(type_params_of(lang, node)), clean(_text(ty)))
             elif ty is not None and ty.type == "interface_type":
@@ -1748,7 +1751,7 @@ class RustExtractor(Extractor):
         return names
 
     def call_info(self, node, current, recv):
-        if node.type == "token_tree":
+        if node.type in ("token_tree", "token_repetition"):
             return self._loose_calls(node)
         if node.type != "call_expression":
             return _value_refs(node, "rust", self.parsed)
@@ -1778,7 +1781,7 @@ class RustExtractor(Extractor):
     def _loose_calls(self, tree: ts.Node) -> list[Call]:
         """Calls in a macro whose arguments did not read as expressions: `run(…)`, `Repo::open(…)`, `self.save(…)`."""
         up = tree.parent
-        while up is not None and up.type == "token_tree":
+        while up is not None and up.type in ("token_tree", "token_repetition", "token_repetition_pattern"):
             up = up.parent
         if up is not None and (up.type == "macro_rule" or up.type == "macro_invocation" and
                                _text(_field(up, "macro")).rsplit("::", 1)[-1] in self.WRITES_CODE):

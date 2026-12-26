@@ -235,7 +235,7 @@ def telling_bound(text: str) -> str | None:
         if ch == "+" and depth <= 0:
             parts.append(text[at:i].strip())
             at = i + 1
-    parts = [p for p in parts if p]
+    parts = [re.sub(r"^for\s*<[^<>]*>\s*", "", p) for p in parts if p]  # for<'w> FormatFields<'w>
     named = [p for p in parts if not p.startswith(("'", "?")) and p.rsplit("::", 1)[-1] not in RUST_MARKERS]
     return (named or parts or [None])[0]
 
