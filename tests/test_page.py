@@ -385,6 +385,9 @@ setTimeout(() => {
     card.click();
     out.afterOpen = view();
     out.backShown = !document.getElementById('backbtn').hidden;
+    const edge = (id, side) => document.getElementById(id).getBoundingClientRect()[side];
+    out.backAboveMap = edge('backbtn', 'height') > 0 && edge('backbtn', 'bottom') <= edge('map', 'top');
+    out.mapHeight = edge('map', 'height');
     document.getElementById('backbtn').click();
     setTimeout(() => {
       out.afterBack = view();
@@ -409,6 +412,7 @@ def test_a_component_opened_from_the_components_view_can_be_left_again(demo_mode
     out = run_in_browser(render(demo_model), tmp_path, BACK)
     assert "error" not in out, out
     assert out["afterOpen"] == "Map" and out["backShown"]
+    assert out["backAboveMap"] and out["mapHeight"] > 400  # it does not lie over the cards, however they are scrolled
     assert out["afterBack"] == "Components" and out["backHidden"]
     assert out["afterEsc"] == "Components"
 
