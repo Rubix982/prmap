@@ -1063,6 +1063,12 @@ class Typer:
                 call.recv_expr = ("name", call.hint)
             elif not t and self.foreign(call.recv_expr, caller):
                 call._foreign = True
+        if caller.family == "python" and call.kind == "other" and call.recv_type and getattr(call, "_either", None) is None:
+            # connection: H11 | HttpTools, or `Protocols`, a name for that: any of them may be meant
+            of = self.idx.alias_text("python", call.recv_type) or call.recv_type
+            names = [type_name(m, None, "python") for m in union(of) or [] if m not in NULLS]
+            if len(names) > 1 and all(n and ("python", n) in self.idx.classes for n in names):
+                call._either = names
         for i, a in enumerate(call.arg_info):
             if a is not None and a[0] == "expr":
                 e = a[1]

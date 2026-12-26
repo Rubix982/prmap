@@ -523,6 +523,8 @@ class Extractor:
                                for k in right.child_by_field_name("arguments").named_children if k.type == "keyword_argument"}
                         self._tv_variance[_text(left)] = "o" if kws.get("covariant") == "True" else \
                             "i" if kws.get("contravariant") == "True" else "n"
+                    elif right.type != "string" and (_text(a.child_by_field_name("type")).endswith("TypeAlias") or re.match(r"^(typing\.)?Union\[", rt)):
+                        ft.aliases[_text(left)] = ([], clean(re.sub(r"^\(([^()]*)\)$", r"\1", rt.strip()).strip()))
                     elif re.match(r"^(typing\.|collections\.abc\.)?Callable\[", rt):
                         ft.aliases[_text(left)] = ([], clean(rt))
 

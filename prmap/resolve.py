@@ -730,6 +730,11 @@ def resolve(call: Call, caller: Def, idx: Index) -> list[tuple[Def, str]]:
         return []
     if getattr(call, "_written", None):
         return _written_by_macro(call, caller, idx)
+    if getattr(call, "_either", None):
+        hits = [next((ds for c in idx.lineage("python", n) for ds in [[d for d in idx.by_name.get(("python", call.name), [])
+                                                                      if d.container == c]] if ds), []) for n in call._either]
+        call._dispatch = True
+        return _few([(d, "likely") for d in dict((id(d), d) for ds in hits for d in ds).values()], idx)
     library = _library_type(call, caller, idx)
     _real_type(call, caller, idx)
     found = _resolve_raw(call, caller, idx) if not library else []
@@ -1716,6 +1721,18 @@ def imports_name(text: str, name: str, family: str) -> bool:
     else:
         return False
     return any(re.search(p, text, re.M) for p in pats)
+
+
+def may_be_inherited(removed: Def, idx: Index) -> str | None:
+    """A base class from outside the repo that may have a method of this name: click's own TextWrapper extends the
+    standard library's, so self._handle_long_word() goes on working once click drops its version."""
+    if not removed.container:
+        return None
+    plain_bases = {"object", "ABC", "Generic", "Protocol", "Exception", "BaseModel", "Enum", "Object"}
+    return next((b for b in sorted({*idx.bases.get((removed.family, removed.container), ()), *(
+        b for c in idx.lineage(removed.family, removed.container) for b in idx.bases.get((removed.family, c), ()))})
+        if (removed.family, b) not in idx.classes and (removed.family, b) not in idx.interfaces and b not in plain_bases), None) \
+        if removed.family in ("python", "java", "csharp", "js") else None
 
 
 def evidence_for_removed(caller: Def, call_hint: str | None, removed: Def, file_text: str) -> bool:
