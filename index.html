@@ -3,39 +3,106 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Maps of open pull requests</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-byrmUzztOyg76yk2TPcw4GMkVDRs1AnJInOM+GYyyOQ='; img-src 'self'; media-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<title>prmap: see what calls the code a pull request changes</title>
+<meta name="description" content="A diff shows what a pull request changed. prmap also shows the code that calls it, and the calls that no longer fit.">
+<meta property="og:title" content="prmap: see what calls the code a pull request changes">
+<meta property="og:description" content="A diff shows what a pull request changed. prmap also shows the code that calls it, and the calls that no longer fit.">
+<meta property="og:image" content="https://rubix982.github.io/prmap/share.jpg">
+<meta property="og:url" content="https://rubix982.github.io/prmap/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
 <style>
-  :root { color-scheme: light dark; --ink: #1d2433; --ink2: #5b6476; --line: #dde2ea; --link: #1f5fbf; }
-  @media (prefers-color-scheme: dark) { :root { --ink: #e6e9ef; --ink2: #a3abba; --line: #333a46; --link: #7fb0ff; } }
-  body { margin: 0; font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
-  main { max-width: 42rem; margin: 0 auto; padding: 3.5rem 1.25rem 4rem; }
-  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 1rem; }
-  p { margin: 0 0 1rem; color: var(--ink2); }
-  ul { list-style: none; padding: 0; margin: 2rem 0; border-top: 1px solid var(--line); }
-  li { padding: 0.9rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.15rem; }
-  li > a { font: 600 0.95rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  li span { color: var(--ink); }
-  small { color: var(--ink2); font-size: 0.85rem; }
-  a { color: var(--link); }
-  footer { font-size: 0.9rem; color: var(--ink2); }
+  :root { color-scheme: light dark; --paper: #E4E9EF; --card: #fff; --ink: #16202C; --ink2: #4A5666; --rule: #C7D0DB; --dot: rgba(22,32,44,.1);
+          --focus: #2350D6; --del: #B3342B; --del-bg: #F9E2DF; --code: #12161C;
+          --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #12161C; --card: #1B222C; --ink: #E7ECF2; --ink2: #A9B4C2; --rule: #2C3542; --dot: rgba(230,235,241,.06);
+          --focus: #86ACFF; --del: #F47F74; --del-bg: #3B2021; --code: #0B0E12; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font: 18px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: radial-gradient(circle, var(--dot) 1px, transparent 1.4px) 0 0 / 24px 24px var(--paper); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  a { color: var(--focus); text-underline-offset: 3px; } a:focus-visible, button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 4px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; padding: 24px 0; font-weight: 600; } header b { font-size: 22px; letter-spacing: -.01em; }
+  h1 { font-size: clamp(38px, 6vw, 68px); line-height: 1.05; letter-spacing: -.025em; margin: 40px 0 20px; max-width: 15ch; text-wrap: balance; }
+  h2 { font-size: clamp(27px, 3.4vw, 36px); line-height: 1.15; letter-spacing: -.015em; margin: 0 0 12px; }
+  p { margin: 0 0 16px; max-width: 66ch; } .lead { font-size: 21px; color: var(--ink2); margin-bottom: 32px; }
+  section { margin: 88px 0 0; }
+  video, iframe { display: block; width: 100%; border: 1px solid var(--rule); border-radius: 12px; background: var(--card); }
+  video { aspect-ratio: 8 / 5; } .live { width: min(1400px, 100vw - 48px); margin: 24px 0 0 50%; transform: translateX(-50%); overflow: hidden; border-radius: 12px; }
+  .live iframe { width: 1580px; height: 900px; transform-origin: 0 0; }
+  code { font-family: var(--mono); font-size: .9em; }
+  .cmd { position: relative; margin: 8px 0 20px; } .cmd pre { margin: 0; padding: 18px 96px 18px 20px; background: var(--code); color: #E7ECF2; border-radius: 10px; font: 15px/1.6 var(--mono); overflow-x: auto; }
+  .cmd button { position: absolute; right: 10px; top: 10px; font: 600 14px/1 inherit; font-family: inherit; padding: 9px 12px; border: 0; border-radius: 7px; background: #2C3542; color: #E7ECF2; cursor: pointer; }
+  .shows { margin: 28px 0 0; padding: 0; border-top: 1px solid var(--rule); } .shows div { display: grid; grid-template-columns: 300px 1fr; gap: 8px 32px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+  dt { font-weight: 650; } dd { margin: 0; color: var(--ink2); } .bad { color: var(--del); background: var(--del-bg); padding: 2px 7px; border-radius: 5px; font-weight: 600; font-size: .92em; }
+  footer { color: var(--ink2); font-size: 15px; }
+  .small { display: none; } footer { margin: 88px 0 56px; padding-top: 24px; border-top: 1px solid var(--rule); }
+  @media (max-width: 760px) { body { font-size: 17px; } .live { display: none; } .cmd pre { padding-right: 20px; } .cmd button { position: static; margin-top: 8px; } .small { display: block; } section { margin-top: 64px; } .shows div { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
+<div class="wrap">
+<header><b>prmap</b><a href="https://github.com/Rubix982/prmap">GitHub</a></header>
 <main>
-<h1>Maps of open pull requests</h1>
-<p>Each of the first six pages maps one open pull request: the methods it adds, changes or removes, everything in the repository that calls them, and the routes they are reached from.</p>
-<p>They were made with <a href="https://github.com/Rubix982/prmap">prmap</a>, an open-source tool I'm building, to ask the people reviewing these pull requests whether a map shows them anything the diff doesn't. Each page is a single static file and loads nothing from the network.</p>
-<ul>
-<li><a href="httpx-3927.html">encode/httpx #3927</a><span>Harden decompression bounds, Content-Encoding depth, URL/header parsing, and DigestAuth</span><small>made from commit be05123a6d, 26 December 2026 &middot; <a href="https://github.com/encode/httpx/pull/3927">the pull request</a></small></li>
-<li><a href="jackson-databind-6075.html">FasterXML/jackson-databind #6075</a><span>Fix #4889: Support single-Map `@JsonAnySetter` methods</span><small>made from commit 13847074e3, 27 December 2026 &middot; <a href="https://github.com/FasterXML/jackson-databind/pull/6075">the pull request</a></small></li>
-<li><a href="axum-4016.html">tokio-rs/axum #4016</a><span>axum: invoke nested router fallback on missing root/slash path</span><small>made from commit b0134444b1, 26 December 2026 &middot; <a href="https://github.com/tokio-rs/axum/pull/4016">the pull request</a></small></li>
-<li><a href="dolphinscheduler-18793.html">apache/dolphinscheduler #18793</a><span>[Fix-18792][Tools] Preserve workflow and task ownership in lineage migration</span><small>made from commit 3fb054fcce, 26 December 2026 &middot; <a href="https://github.com/apache/dolphinscheduler/pull/18793">the pull request</a></small></li>
-<li><a href="gson-3206.html">google/gson #3206</a><span>Avoid creating the discarded reflective adapter for the runtime type</span><small>made from commit b622df8b22, 26 December 2026 &middot; <a href="https://github.com/google/gson/pull/3206">the pull request</a></small></li>
-<li><a href="clap-6597.html">clap-rs/clap #6597</a><span>fix(defer): Append inherited global arguments after deferred children&#x27;s</span><small>made from commit 83f9380860, 26 December 2026 &middot; <a href="https://github.com/clap-rs/clap/pull/6597">the pull request</a></small></li>
-<li><a href="demo.html">The demo</a><span>A small made-up pull request to a shop, which shows each thing a map can point out: a removed method still called, a caller that no longer fits a changed signature, changed behaviour and the routes that reach it.</span><small>made with prmap's own example repository &middot; <a href="https://github.com/Rubix982/prmap/tree/main/examples">how it is made</a></small></li>
-</ul>
-<footer>Each page contains code from the pull request it maps, which belongs to its authors under that project's licence. For a question or a correction, open an issue in <a href="https://github.com/Rubix982/prmap/issues">prmap's repository</a>.</footer>
+<h1>See what calls the code a pull request changes</h1>
+<p class="lead">A diff shows what changed. It doesn't show the code elsewhere that depends on it, and that is where a change you approved can break something.</p>
+<video src="prmap.mp4" poster="poster.jpg" controls muted autoplay playsinline aria-label="A 49-second video without sound. A reviewer reads a 13-file pull request and approves it. A shopper then can't add anything to the cart, because one call to a changed method sat two lines above where the diff starts. The same review with prmap finds that call."></video>
+
+<section>
+<h2>Find the bug yourself</h2>
+<p>This is the map from the video, not a picture of it. Click <b>add_line</b>, on the right, and look at what the side panel says about its caller. Then try <b>legacy_lookup</b>, which this pull request removes.</p>
+<div class="live"><iframe src="demo.html" title="The demo map" loading="lazy"></iframe></div>
+<p class="small"><a href="demo.html">Open the map</a>. It is easier to use on a wide screen.</p>
+</section>
+
+<section>
+<h2>Run it on your own pull request</h2>
+<p>You need git and the <a href="https://cli.github.com">GitHub CLI</a>, logged in with <code>gh auth login</code>. With <a href="https://docs.astral.sh/uv/">uv</a>, there is nothing to install:</p>
+<div class="cmd"><pre>uvx --from git+https://github.com/Rubix982/prmap prmap https://github.com/owner/repo/pull/123</pre><button type="button">Copy</button></div>
+<p>With pip, on Python 3.10 or newer:</p>
+<div class="cmd"><pre>pip install "git+https://github.com/Rubix982/prmap"
+prmap https://github.com/owner/repo/pull/123</pre><button type="button">Copy</button></div>
+<p>The map opens in your browser as one HTML file. prmap runs on your computer, and the file loads nothing from the network. It holds the source of the changed files, so share it only with people who may see the repository.</p>
+</section>
+
+<section>
+<h2>What the map tells you</h2>
+<p>prmap reads Python, JavaScript, TypeScript, Go, Java, Rust and C#.</p>
+<dl class="shows">
+<div><dt>Calls that no longer fit</dt><dd><code>cart.add_line(sku, qty)</code> <span class="bad">doesn't fit: leaves out price</span></dd></div>
+<div><dt>Removed code still in use</dt><dd><code>legacy_lookup</code> is gone, but <code>daily_report</code> still calls it.</dd></div>
+<div><dt>What users can reach</dt><dd>The routes and jobs that lead to a changed method: <code>POST /cart/items</code> › <code>add_item</code> › <code>Cart.add_line</code>.</dd></div>
+<div><dt>Changed behaviour</dt><dd>What a method now returns, raises or writes differently, and under which condition.</dd></div>
+<div><dt>How sure it is</dt><dd>A solid line is a call the types prove. A dashed line is a guess, with the reason beside it.</dd></div>
+</dl>
+</section>
+
+<section>
+<h2>Let an AI agent ask it</h2>
+<p>An agent reviewing a pull request can ask prmap who calls a method, or check a claim such as “nothing calls this”. For Claude Code:</p>
+<div class="cmd"><pre>claude mcp add prmap -- uvx --from git+https://github.com/Rubix982/prmap prmap mcp</pre><button type="button">Copy</button></div>
+<p><a href="https://github.com/Rubix982/prmap/blob/main/docs/agents-and-reviews.md">Other agents, and what else it can check</a>.</p>
+</section>
+
+<section>
+<h2>It can miss callers</h2>
+<p>On 13 whole repositories, prmap found between 94.8% and 99.9% of the calls each language's own type checker found. It doesn't read SQL, templates or configuration, and it doesn't follow calls from one language to another. So use it to find what to check, not to prove that nothing else is affected.</p>
+<p><a href="https://github.com/Rubix982/prmap/blob/main/docs/accuracy.md">How that was measured</a>, and <a href="https://github.com/Rubix982/prmap/blob/main/docs/known-limits.md">every known limit</a>. If a map is wrong, <a href="https://github.com/Rubix982/prmap/issues">open an issue</a> with the pull request's link.</p>
+</section>
 </main>
+<footer>prmap is free and open source, under the MIT licence.</footer>
+</div>
+<script>
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) { const v = document.querySelector("video"); v.autoplay = false; v.pause(); }
+// The map needs about 1,580 px for its three columns and side panel: lay it out at that width and scale it to fit.
+const live = document.querySelector(".live"), frame = live.firstElementChild;
+new ResizeObserver(() => { const k = live.clientWidth / 1580; frame.style.transform = `scale(${k})`; live.style.height = 902 * k + "px"; }).observe(live);
+for (const b of document.querySelectorAll(".cmd button")) b.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(b.previousElementSibling.textContent); b.textContent = "Copied"; }
+  catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = "Selected"; }
+  setTimeout(() => { b.textContent = "Copy"; }, 1800);
+});
+</script>
 </body>
 </html>
