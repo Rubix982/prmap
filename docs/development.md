@@ -36,8 +36,8 @@ cd /tmp/demo-shop && prmap --base main --head rate-limit-checkout
 
 Or open `examples/demo.html` directly.
 
-The live maps at https://rubix982.github.io/prmap/ are the [`gh-pages`](https://github.com/Rubix982/prmap/tree/gh-pages)
-branch: each page is a map file `prmap` wrote, plus an index.
+The home page and demo at https://rubix982.github.io/prmap/ are the
+[`gh-pages`](https://github.com/Rubix982/prmap/tree/gh-pages) branch.
 
 ## The video
 

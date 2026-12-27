@@ -5,9 +5,7 @@ every method the PR adds, changes or removes, the code that calls it, and the ca
 
 [![A short video: a reviewer reads a 13-file pull request and approves it, and the cart breaks because one call to a changed method was just above where the diff starts; the same review with prmap shows that call](docs/images/prmap.webp)](https://rubix982.github.io/prmap/demo.html)
 
-**[Open this map](https://rubix982.github.io/prmap/demo.html)** in your browser, or
-[maps of six open pull requests](https://rubix982.github.io/prmap/) in httpx, jackson-databind, axum,
-DolphinScheduler, gson and clap.
+**[Try this map in your browser](https://rubix982.github.io/prmap/)**, on prmap's home page.
 
 prmap reads Python, JavaScript, TypeScript, Go, Java, Rust and C#. It runs on your computer and writes one HTML file
 that loads nothing from the network.
