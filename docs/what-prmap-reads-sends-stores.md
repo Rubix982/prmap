@@ -7,6 +7,38 @@ updated 2026-12-13 for the review commands; checked against the code in `prmap/g
 `prmap findings`, `prmap description`, `prmap self-check` and `prmap split` (`prmap/findings.py`,
 `prmap/description.py`, `prmap/selfcheck.py`, `prmap/split.py`).
 
+```mermaid
+---
+title: System context diagram for prmap
+config:
+  flowchart:
+    wrappingWidth: 260
+---
+flowchart TB
+  dev(["<b>Developer</b><br/>[Person]<br/>Runs prmap on a pull request"]):::person
+  prmap["<b>prmap</b><br/>[Software system]<br/>Maps the methods a PR touches and who calls them"]:::system
+  gh["<b>GitHub</b><br/>[External system]<br/>Holds the pull request and its commits"]:::external
+  git["<b>Git repository</b><br/>[External system]<br/>Your clone, or prmap's cached clone"]:::external
+  page["<b>Map page</b><br/>[File: one HTML page]<br/>The map, with the code of every changed method"]:::system
+  reviewer(["<b>Reviewer</b><br/>[Person]<br/>Reads the map in a browser"]):::person
+  dev -->|"runs it with a PR link, a PR number or two branches"| prmap
+  prmap -->|"asks for the PR's title and branches, and fetches its commits"| gh
+  prmap -->|"reads files at the two commits, without a checkout"| git
+  prmap -->|"writes the map, with the diff of each changed method"| page
+  reviewer -->|"opens it in a browser"| page
+  subgraph key[Key]
+    k1(["Person"]):::person
+    k2["prmap and what it makes"]:::system
+    k3["System outside prmap's control"]:::external
+  end
+  page ~~~ key
+  style key fill:#ffffff,stroke:#aaaaaa,stroke-dasharray:4 3
+  classDef person fill:#08427b,color:#fff,stroke:#052e56
+  classDef system fill:#1168bd,color:#fff,stroke:#0b4884
+  classDef external fill:#8a8a8a,color:#fff,stroke:#5c5c5c
+```
+*Only prmap talks to GitHub; the page it writes holds the PR's code and loads nothing.*
+
 ## Reads
 
 - **The repository, through git.** Files at the PR's base and head commits, read by blob id with
@@ -79,10 +111,13 @@ updated 2026-12-13 for the review commands; checked against the code in `prmap/g
 
 ## Treats as hostile
 
-A PR's content is written by its author, so file names, sizes and code are handled as untrusted: files are
-read by blob id, odd file names and files over 400 KB are listed as not read, parses and the whole run have
-time limits, and the page shows everything as text under a policy that only lets its own script run. An
-independent review of these paths, and the tests that came from it, are described in the README.
+A PR's content is its author's. prmap reads files by blob id, so no file name can make it show one file's
+code under another's name. It never checks out the PR, so no file of it is written to disk (the cache clone
+fetches the blobs it needs by id). File names with newlines or bytes that are not UTF-8, and files over
+400 KB, are listed as not read; each file's parse, and the whole run, have a time limit. The page builds
+everything as text under a security policy that lets only its own script run, links to GitHub encode each
+path segment, and "Copy review notes" escapes Markdown and @mentions. An independent review of these paths
+found nine problems, all fixed and each with a test (`tests/test_hostile_input.py`).
 
 ## Questions a security review has asked
 

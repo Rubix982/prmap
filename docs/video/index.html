@@ -1,0 +1,254 @@
+<!doctype html>
+<!--
+  The README's video: a reviewer approves a pull request, the cart breaks, and the same review again with prmap.
+  The diff is the demo PR's own (diff.js), the error is what the demo code raises, and the map is the real page
+  (examples/demo.html, in the frame below) being used. Nothing cuts: each thing grows out of the one before it.
+  To preview: python3 -m http.server, then /docs/video/ in Chrome. Space pauses, arrow keys step, ?t=12 opens at 12 s.
+  docs/video/make.sh films it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The bug that wasn't in the diff</title>
+<style>
+  :root { --ink: #16202C; --ink2: #4A5666; --paper: #E4E9EF; --rule: #C7D0DB; --del: #B3342B; --new: #127A53; --focus: #2350D6;
+          --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; --sans: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  html, body { margin: 0; width: 1600px; height: 1000px; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--sans); }
+  #stage { position: absolute; left: 0; top: 0; width: 1600px; height: 1000px; overflow: hidden;
+           background: radial-gradient(circle, rgba(22,32,44,.11) 1.6px, transparent 2px) 0 0 / 36px 36px; }
+  #page { position: absolute; left: 0; top: 0; width: 1600px; height: 860px; border: 0; transform-origin: 0 0; }
+  #bar { position: absolute; left: 0; right: 0; top: 860px; height: 140px; box-sizing: border-box; padding: 0 56px; display: flex; align-items: center;
+         background: var(--ink); color: #fff; font-size: 46px; line-height: 1.2; font-weight: 500; }
+  .sheet { position: absolute; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 34px rgba(22,32,44,.16), 0 0 0 1px var(--rule); }
+  .in { position: absolute; left: 0; top: 0; }
+  #ask { width: 900px; height: 330px; box-sizing: border-box; padding: 48px 54px; }
+  #ask .who { font-size: 32px; color: var(--ink2); }
+  #ask .what { font-size: 44px; line-height: 1.22; font-weight: 650; margin: 18px 0 24px; letter-spacing: -.01em; }
+  #ask .size { font-size: 32px; color: var(--ink2); } #ask .size b { color: var(--new); font-weight: 600; } #ask .size i { color: var(--del); font-style: normal; font-weight: 600; }
+  #diff { width: 1360px; font: 29px/46px var(--mono); will-change: transform; }
+  #diff div { padding: 0 34px; white-space: pre; height: 46px; overflow: hidden; }
+  #diff .file { background: #EDF1F5; font-weight: 700; height: 66px; line-height: 66px; }
+  #diff .gap { color: #7B8797; background: #F7F9FB; font-size: 25px; }
+  #diff .add { background: #E2F3E9; } #diff .del { background: #FAE6E3; }
+  #diff .hid { position: relative; padding: 0; height: auto; background: #FFFBEF; } #diff .hid div.bad { background: #F9D9D5; }
+  .btn { position: absolute; box-sizing: border-box; border-radius: 12px; background: var(--new); color: #fff; font-size: 34px; font-weight: 600; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+  #shop { width: 1240px; height: 600px; box-sizing: border-box; }
+  #shop .top { height: 88px; padding: 0 48px; display: flex; align-items: center; justify-content: space-between; font-size: 34px; font-weight: 650; border-bottom: 2px solid #E3E8EE; }
+  #shop .top span { font-weight: 500; color: var(--ink2); }
+  #shop svg { position: absolute; left: 56px; top: 122px; width: 330px; height: 260px; }
+  #shop .name { position: absolute; left: 440px; top: 126px; font-size: 52px; font-weight: 650; letter-spacing: -.01em; }
+  #shop .cost { position: absolute; left: 440px; top: 196px; font-size: 40px; color: var(--ink2); }
+  #buy { left: 440px; top: 276px; width: 320px; height: 88px; background: var(--ink); }
+  #sorry { position: absolute; left: 790px; top: 298px; font-size: 36px; font-weight: 600; color: var(--del); }
+  #err { position: absolute; left: 0; bottom: 0; width: 1240px; height: 190px; box-sizing: border-box; padding: 34px 48px; background: #12161C; font: 29px/1.5 var(--mono); color: #E7ECF2; }
+  #err b { color: #F47F74; } #err .e { color: #F4B0AA; margin-top: 10px; font-size: 26px; white-space: nowrap; }
+  #tag { position: absolute; left: 740px; top: 14px; height: 46px; padding: 0 18px; border-radius: 8px; background: var(--ink); color: #fff; font: 600 25px/46px var(--sans); }
+  #say { width: 1100px; height: 380px; box-sizing: border-box; padding: 46px 54px; }
+  #say .at { font: 30px/1.2 var(--mono); color: var(--ink2); } #say .txt { font-size: 42px; line-height: 1.32; margin-top: 26px; min-height: 112px; }
+  #end { width: 1360px; height: 620px; box-sizing: border-box; padding: 70px 76px; }
+  #end h1 { font-size: 96px; line-height: 1; margin: 0 0 26px; letter-spacing: -.02em; } #end p { font-size: 40px; line-height: 1.35; margin: 0 0 40px; color: var(--ink2); }
+  #end .cmd { background: #12161C; color: #E7ECF2; border-radius: 10px; padding: 30px 36px; font: 32px/1.5 var(--mono); white-space: pre; }
+  #title { position: absolute; left: 130px; top: 330px; width: 1300px; font-size: 104px; line-height: 1.08; font-weight: 700; letter-spacing: -.025em; }
+  #word { position: absolute; left: 0; top: 0; font-family: var(--mono); font-weight: 700; white-space: pre; transform-origin: 0 0; border-radius: 6px; background: #DCE5FD; box-shadow: 0 0 0 5px #DCE5FD; }
+  #hand { position: absolute; left: 0; top: 0; width: 48px; height: 48px; }
+  #ring { position: absolute; left: 0; top: 0; width: 90px; height: 90px; margin: -45px; border-radius: 50%; border: 5px solid var(--focus); box-sizing: border-box; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">The bug that <br>wasn't in the diff</div>
+  <iframe id="page"></iframe>
+  <div class="sheet" id="A">
+    <div class="in" id="diff"></div>
+    <div class="in" id="ask"><div class="who">A teammate asks for your review</div><div class="what">Rate limit checkout and make order creation idempotent</div><div class="size">13 files &nbsp;<b>+82</b> <i>−20</i></div></div>
+  </div>
+  <div class="btn" id="ok"></div>
+  <div class="sheet" id="B">
+    <div class="in" id="shop">
+      <div class="top">Tea shop <span>Cart (0)</span></div>
+      <svg viewBox="0 0 330 260"><rect width="330" height="260" rx="12" fill="#EDF1F5"/><path d="M85 95 h130 v50 a55 55 0 0 1 -55 55 h-20 a55 55 0 0 1 -55 -55 z" fill="#fff" stroke="#16202C" stroke-width="6"/><path d="M215 108 h16 a24 24 0 0 1 0 48 h-18" fill="none" stroke="#16202C" stroke-width="6"/><path d="M95 108 h110" stroke="#8F5D00" stroke-width="10"/><path d="M125 75 q-10 -14 0 -26 M155 75 q-10 -14 0 -26 M185 75 q-10 -14 0 -26" fill="none" stroke="#8A96A6" stroke-width="5" stroke-linecap="round"/><path d="M70 216 h170" stroke="#16202C" stroke-width="6" stroke-linecap="round"/></svg>
+      <div class="name">Black tea, 100 g</div><div class="cost">$8.50</div>
+      <div class="btn" id="buy">Add to cart</div><div id="sorry">Something went wrong.</div>
+      <div id="err"><div>POST /cart/items &nbsp;<b>500</b></div><div class="e">TypeError: Cart.add_line() missing 1 required positional argument: 'price'</div></div>
+    </div>
+    <div class="in" id="say"><div class="at">shop/api/routes.py, line 18</div><div class="txt" id="txt"></div></div>
+    <div class="in" id="end"><h1>prmap</h1><p>See what calls the code a pull request changes. Runs on your computer. Python, JavaScript, TypeScript, Go, Java, Rust and C#.</p><div class="cmd">uvx --from git+https://github.com/Rubix982/prmap \
+    prmap https://github.com/owner/repo/pull/123</div></div>
+  </div>
+  <div class="btn" id="no" style="background:#B3342B">Request changes</div>
+  <div id="word">add_line</div>
+  <div id="ring"></div>
+  <svg id="hand" viewBox="0 0 22 22"><path d="M3 1.5 L3 17.5 L7.3 13.6 L10.2 20.2 L13 19 L10.1 12.5 L16 12.2 Z" fill="#16202C" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+</div>
+<div id="bar"><span id="caption"></span></div>
+<script src="diff.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const q = new URLSearchParams(location.search), filming = q.has("render"), fps = +(q.get("fps") || 30), OPEN = 2.7, SECS = 49;   // OPEN: the title, before the story starts
+const ramp = (t, a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
+const ease = (u) => u * u * u * (10 - 15 * u + 6 * u * u);          // how a hand moves something: no jolt at either end
+const go = (t, a, b) => ease(ramp(t, a, b));
+const mix = (a, b, u) => a + (b - a) * u;
+const mixR = (a, b, u) => ({ x: mix(a.x, b.x, u), y: mix(a.y, b.y, u), w: mix(a.w, b.w, u), h: mix(a.h, b.h, u) });
+const fade = (e, o) => { e.style.opacity = o; e.style.visibility = o > 0.004 ? "visible" : "hidden"; };
+const put = (e, r) => { e.style.left = r.x + "px"; e.style.top = r.y + "px"; e.style.width = r.w + "px"; e.style.height = r.h + "px"; };
+const paint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+const SAY = [
+  [0, "Friday, 4:40 pm. One more pull request to review."],
+  [3.6, "You read through all 13 files."],
+  [6.3, "add_line now takes a price. That looks fine."],
+  [9.4, "So you approve it."],
+  [11.4, "On Monday, nobody can add anything to their cart."],
+  [17.5, "What did you miss?"],
+  [20.4, "A call two lines above where the diff starts."],
+  [25.0, "Go back to Friday, and open the same change in prmap."],
+  [28.4, "It draws what changed, and what calls it."],
+  [31.2, "Click add_line, and follow the line to its caller."],
+  [35.2, "add_item never passes a price."],
+  [38.6, "So you ask for the fix, and the cart keeps working."],
+  [42.9, "Try it on the next pull request you review."],
+];
+const COMMENT = "add_item still calls add_line without a price. Can you update it in this PR?";
+
+// Where things rest.
+const ASK = { x: 350, y: 250, w: 900, h: 330 }, DIFF = { x: 120, y: 50, w: 1360, h: 760 }, OK = { x: 1190, y: 712, w: 260, h: 76 },
+      SHOP = { x: 180, y: 220, w: 1240, h: 410 }, SHOPERR = { x: 180, y: 130, w: 1240, h: 600 }, NOTE = { x: 250, y: 220, w: 1100, h: 380 }, END = { x: 120, y: 120, w: 1360, h: 620 };
+let doc, spots, shown = null, S = {};   // S: heights and scroll positions in the diff
+const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+// A click on a method selects it, and a second click lets go of it.
+function pick(id) { if (id !== shown) { doc.querySelector(`[data-id="${id || shown}"]`).click(); shown = id; } }
+
+async function open() {
+  const f = $("#page");
+  await new Promise((r) => { f.onload = r; f.src = "../../examples/demo.html"; });
+  doc = f.contentDocument; shown = null;
+  const still = doc.createElement("style"); still.textContent = "* { transition: none !important; animation: none !important; }"; doc.head.append(still);
+  await new Promise((r) => setTimeout(r, 2500));   // the page's own opening
+}
+async function setup() {
+  await open();
+  const box = doc.querySelector('[data-id="b1"]');
+  spots = { line: at(box), item: at(doc.querySelector('[data-id="b20"]')), name: at(box.querySelector(".n")), card: at(box.closest(".comp")),
+            px: parseFloat(getComputedStyle(box.querySelector(".n")).fontSize) };
+  pick("b1"); await paint();
+  spots.row = at([...doc.querySelectorAll(".item")].find((e) => e.textContent.includes("leaves out price")));
+  localStorage.clear(); await open();   // afresh: the page remembers which methods were opened
+
+  const d = $("#diff"); let hid = null;
+  for (const [kind, text] of DIFF_ROWS()) {
+    if (kind === "hid") { if (!hid) { hid = document.createElement("div"); hid.className = "hid"; hid.id = "hid"; d.append(hid); } }
+    const row = document.createElement("div"); row.textContent = text || " ";
+    if (kind === "hid") { if (text.includes("add_line")) { row.className = "bad"; row.innerHTML = text.replace("add_line", '<span id="token">add_line</span>'); } hid.append(row); }
+    else { row.className = kind; d.append(row); }
+    if (kind === "add" && text.includes("def add_line")) S.changed = row;
+  }
+  S.hidH = hid.children.length * 46;   // before the label goes in
+  hid.style.height = "0px";
+  const tag = document.createElement("span"); tag.id = "tag"; tag.textContent = "Not shown in the diff"; hid.append(tag);
+  S.toLine = S.changed.offsetTop - 330; S.toEnd = d.offsetHeight - DIFF.h + 110;
+  S.toGap = hid.offsetTop - 270;
+}
+const DIFF_ROWS = () => window.DIFF;
+
+// The camera on the map: a zoom, and the page point at the middle of the frame.
+const mid = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+function camera(t) {
+  const [lx, ly] = mid(spots.line), [ix, iy] = mid(spots.item), [rx, ry] = mid(spots.row);
+  const v = [[0, 0, 2.3, lx, ly],
+    [28.0, 29.1, 1, 800, 430], [29.9, 31.1, 2.3, lx, ly],            // the whole map at a glance, and back to the method
+    [32.4, 34.2, 2.3, ix, (ly + iy) / 2 - 20], [35.0, 36.4, 2.9, rx, ry]];   // along the blue line to its caller, then what the caller does
+  let c = v[0].slice(2);
+  for (const [a, b, ...to] of v.slice(1)) { const u = go(t, a, b); c = c.map((k, i) => mix(k, to[i], u)); }
+  const [z, x, y] = c, clamp = (v, lo) => Math.max(lo, Math.min(0, v));
+  return { z, x: clamp(800 - x * z, 1600 - 1600 * z), y: clamp(430 - y * z, 860 - 860 * z) };
+}
+const seen = (r, c) => ({ x: c.x + r.x * c.z, y: c.y + r.y * c.z, w: r.w * c.z, h: r.h * c.z });   // where a page spot is in the frame
+
+async function draw(time) {
+  // The title moves up and off as the request and the captions come up under it.
+  const lift = go(time, OPEN - 0.8, OPEN + 0.5), t = Math.max(0, time - OPEN);
+  $("#title").style.transform = `translateY(${-520 * lift}px)`; fade($("#title"), 1 - ramp(time, OPEN - 0.3, OPEN + 0.2));
+  $("#bar").style.transform = `translateY(${140 * (1 - lift)}px)`;
+  // The words: out before the next ones come in, once the picture has started to move.
+  const i = SAY.findLastIndex(([a]) => t >= a), next = SAY[i + 1]?.[0] ?? 1e9;
+  $("#caption").textContent = SAY[i][1];
+  $("#caption").style.opacity = Math.min(i ? ramp(t, SAY[i][0], SAY[i][0] + 0.35) : 1, 1 - ramp(t, next - 0.25, next));
+
+  const c = camera(t);
+  $("#page").style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.z})`;
+  pick(t < 31.9 ? null : "b1");
+
+  // The review: the request opens into the diff, which is read, approved, and later read again, closer.
+  const toMap = go(t, 25.6, 27.0), home = seen(spots.card, c), A = $("#A");
+  put(A, t < 25 ? mixR({ ...ASK, y: ASK.y + 770 * (1 - lift) }, DIFF, go(t, 3.2, 4.3)) : mixR(DIFF, home, toMap));
+  const near = 1 + 0.36 * go(t, 19.5, 20.9) * (1 - toMap);
+  A.style.transformOrigin = "90px 380px"; A.style.transform = `scale(${near})`;
+  fade($("#ask"), 1 - ramp(t, 3.3, 3.7));
+  $("#hid").style.height = S.hidH * go(t, 20.2, 21.6) + "px";
+  fade($("#tag"), ramp(t, 21.5, 21.9));
+  const y = mix(mix(mix(0, S.toLine, go(t, 4.4, 6.4)), S.toEnd, go(t, 8.0, 9.5)), S.toGap, go(t, 17.4, 19.2));
+  $("#diff").style.transform = `translateY(${-y}px)`;
+  fade($("#diff"), ramp(t, 3.5, 3.9) * (1 - ramp(t, 25.4, 25.95)));
+  S.changed.style.boxShadow = `inset 8px 0 0 rgba(18,122,83,${ramp(t, 6.2, 6.6) * (1 - ramp(t, 7.8, 8.1))})`;
+  const shopOpen = go(t, 10.8, 11.9) * (1 - go(t, 17.0, 17.9));
+  A.style.filter = shopOpen > 0 ? `brightness(${1 - 0.16 * shopOpen})` : "none";
+  fade(A, 1 - ramp(t, 26.1, 26.7));
+
+  // The approve button, and what grows out of it.
+  $("#ok").textContent = t >= 10.3 ? "Approved" : "Approve"; put($("#ok"), OK);
+  const press = (e, ...when) => { const k = when.map((a) => ramp(t, a - 0.08, a + 0.22)).find((u) => u > 0 && u < 1) || 0; e.style.transform = `scale(${1 - 0.06 * Math.sin(Math.PI * k)})`; };
+  press($("#ok"), 10.3);
+  fade($("#ok"), ramp(t, 9.2, 9.6) * (1 - ramp(t, 17.3, 17.7)));
+
+  // One sheet for the shop, the comment and the ending; each opens from what caused it, with its contents on it.
+  const B = $("#B"), rowNow = seen(spots.row, c);
+  fade($("#shop"), ramp(t, 10.9, 11.3) * (1 - ramp(t, 17.4, 17.8)));
+  fade($("#say"), ramp(t, 38.2, 38.5) * (1 - ramp(t, 42.35, 42.65)));
+  fade($("#end"), ramp(t, 42.7, 43.1));
+  if (t < 25) { put(B, mixR(OK, mixR(SHOP, SHOPERR, go(t, 14.8, 15.7)), shopOpen)); fade(B, ramp(t, 10.8, 11.0) * (1 - ramp(t, 17.6, 17.9))); }
+  else { put(B, t < 42.4 ? mixR(rowNow, NOTE, go(t, 38.1, 39.0)) : mixR(NOTE, END, go(t, 42.4, 43.5))); fade(B, ramp(t, 38.1, 38.3)); }
+  const grow = (e, w) => { e.style.transformOrigin = "0 0"; e.style.transform = `scale(${parseFloat(B.style.width) / w})`; };
+  grow($("#shop"), 1240); grow($("#say"), 1100); grow($("#end"), 1360);
+  // The shopper presses, waits, and presses again. Then the sheet opens further, onto the reason.
+  const busy = (t >= 12.7 && t < 13.3) || (t >= 14.0 && t < 14.6);
+  $("#buy").textContent = busy ? "Adding…" : "Add to cart"; $("#buy").style.opacity = busy ? 0.6 : 1; press($("#buy"), 12.7, 14.0);
+  fade($("#sorry"), busy ? 0 : ramp(t, 13.3, 13.5));
+  $("#txt").textContent = COMMENT;
+  const NO = { x: NOTE.x + NOTE.w - 374, y: NOTE.y + NOTE.h - 122, w: 320, h: 76 };
+  put($("#no"), NO); press($("#no"), 41.7);
+  fade($("#no"), ramp(t, 38.8, 39.1) * (1 - ramp(t, 42.3, 42.6)));
+
+  // The map: it comes up around add_line, which has been carried there from the line that broke.
+  fade($("#page"), go(t, 25.9, 26.8) * (1 - 0.72 * go(t, 38.1, 39.0)) * (1 - ramp(t, 42.5, 43.5)));
+  const fly = go(t, 25.2, 27.0), w = $("#word"), p = mixR(at($("#token")), seen(spots.name, c), fly);
+  w.style.fontSize = mix(29 * near, spots.px * c.z, fly) + "px"; w.style.lineHeight = p.h + "px";
+  w.style.transform = `translate(${p.x}px, ${p.y - 14 * Math.sin(Math.PI * ramp(t, 24.9, 27.0))}px)`;
+  fade(w, ramp(t, 24.6, 24.95) * (1 - ramp(t, 27.4, 27.8)));
+
+  // The pointer: it gets there first, then things happen.
+  const P = (r, fx, fy) => [r.x + r.w * fx, r.y + r.h * fy];
+  const path = [[8.7, 9.95, P(OK, 0.6, 0.6)], [11.6, 12.5, [SHOP.x + 640, SHOP.y + 330]], [30.3, 31.5, P(seen(spots.line, c), 0.45, 0.6)], [40.2, 41.3, P(NO, 0.6, 0.6)]];
+  const late = t >= 25; let h = late ? [900, 760] : [900, 900];
+  for (const [a, b, xy] of path) if (late === (a > 25)) { const u = go(t, a, b); h = [mix(h[0], xy[0], u), mix(h[1], xy[1], u)]; }
+  $("#hand").style.transform = `translate(${h[0] - 6}px, ${h[1] - 3}px)`;
+  fade($("#hand"), Math.max(ramp(t, 8.7, 9.1) * (1 - ramp(t, 14.7, 15.1)), ramp(t, 30.2, 30.6) * (1 - ramp(t, 32.3, 32.7)), ramp(t, 40.0, 40.4) * (1 - ramp(t, 42.1, 42.5))));
+  const k = [10.3, 12.7, 14.0, 31.9, 41.7].map((a) => ramp(t, a, a + 0.5)).find((u) => u > 0 && u < 1);
+  fade($("#ring"), k === undefined ? 0 : 1 - k);
+  if (k !== undefined) $("#ring").style.transform = `translate(${h[0]}px, ${h[1]}px) scale(${mix(0.3, 1.2, k)})`;
+}
+
+window.__info = { frames: SECS * fps, fps };
+window.__frame = async (i) => { await draw(i / fps); await paint(); return true; };
+(async () => {
+  try { await setup(); await draw(0); await paint(); window.__ready = true; if (!filming) preview(); }
+  catch (e) { window.__error = String(e.stack || e); console.error(e); }
+})();
+function preview() {
+  let t = +(q.get("t") || 0), playing = !q.has("t"), last = performance.now();
+  addEventListener("keydown", (e) => { if (e.code === "Space") playing = !playing; if (e.code === "ArrowRight") t += 1 / fps; if (e.code === "ArrowLeft") t = Math.max(0, t - 1 / fps); });
+  requestAnimationFrame(function loop(now) { if (playing) t = (t + (now - last) / 1000) % SECS; last = now; draw(t); requestAnimationFrame(loop); });
+}
+</script>
+</body>
+</html>

@@ -16,7 +16,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from . import gitio
+from . import __version__, gitio
 from . import checks as checks_mod
 from . import referee, review, selfcheck, split
 from .graph import (Graph, behaviour_text, callees_text, callers_text, candidates_text, entry_points_text,
@@ -25,7 +25,7 @@ from .render import render
 from .text import as_text
 
 PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-VERSION = "0.1.0"
+VERSION = __version__
 
 METHOD = {"type": "object", "properties": {
     "method": {"type": "string", "description": "Class.method, a bare method name, or file:line"},
