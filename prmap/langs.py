@@ -803,7 +803,7 @@ class Extractor:
                 if self.lang == "java":
                     d.name, d.qual, d.signature, d.within = plain(name), plain(qual), plain(sig), list(scope)
                 d.getset = self.getset(node)
-                d.in_object = self.family == "js" and node.parent is not None and node.parent.type == "object"
+                d.in_object = node.parent.type == "object"  # a node only JavaScript has
                 pnode = params_node(node)
                 d.params = parse_params(self.lang, pnode, bool(container) or kind == "constructor")
                 d.typed = self.lang != "javascript"

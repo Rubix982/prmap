@@ -173,6 +173,14 @@ def test_a_refused_line_comment_does_not_fail_the_run(tmp_path, monkeypatch, cap
     ("a.py", "def f(x):\n    if x == 2:\n        return None\n    return x\n",
      "def f(x):\n    if not x:\n        return None\n    return x\n", []),  # its callers know it can
     ("a.py", "def f(x):\n    return x\n", "def f(x):\n    return x + 1\n", []),
+    ("a.py", "def f(x):\n    return x\n", "def f(x):\n    try:\n        return g(x)\n    except OSError:\n        raise\n", []),  # passed on
+    ("a.py", "def f(x):\n    return x\n", "def f(x):\n    if x == 1:\n        raise E(x)\n    if x == 2:\n        raise E(x)\n    return x\n",
+     [["raise", "E(x)", "x == 1"]]),  # said once
+    ("a.py", "def f(x):\n    return x\n", "def f(x):\n    if x == 1:\n        return None\n    if x == 2:\n        return None\n    return x\n",
+     [["return", "None", "x == 1"]]),
+    ("a.js", "function find(x) { return x.y }\n", "function find(x) { if (!x) return null; return x.y }\n", [["return", "null", "!x"]]),
+    ("a.go", "package a\n\nfunc Find(x int) *int {\n\treturn &x\n}\n",
+     "package a\n\nfunc Find(x int) *int {\n\tif x == 0 {\n\t\treturn nil\n\t}\n\treturn &x\n}\n", [["return", "nil", "x == 0"]]),
     ("a.py", "def f(x):\n    if x:\n        raise E(1)\n", "def f(x):\n    if not x:\n        raise E(1)\n", []),
     ("a.py", "def f(x):\n    if x:\n        raise E('a')\n", "def f(x):\n    if x:\n        raise E('b')\n", []),  # reworded
     ("a.py", "def f(x):\n    if x:\n        raise E('a')\n",
@@ -189,6 +197,91 @@ def test_what_a_method_can_now_do(tmp_path, path, old, new, said):
     model = run(make_repo(tmp_path / "repo", {path: old}, {path: new}))
     (b,) = [b for b in model["boxes"] if b["status"] == "modified"]
     assert b["can_now"] == said
+
+
+def _at(rows, kind="signature", now=None, line=1, end=9, status="modified", files=None):
+    """The line of a.py a finding goes on, given the rows of its diff."""
+    b = {"status": status, "path": "a.py", "line": line, "end": end, "can_now": [now]}
+    at = lines.anchor(b, kind, files or [{"filename": "a.py", "patch": "\n".join(rows)}])
+    return at and (at["path"], at["line"], at["side"])
+
+
+NEW = "@@ -1,1 +1,9 @@"
+
+
+def test_the_lines_of_a_diff_are_numbered_as_github_does():
+    assert lines.shown("@@ -5,2 +5,1 @@\n-a\n-b\n\\ No newline at end of file\n+c") == {
+        "LEFT": {5: ("-", "a"), 6: ("-", "b")}, "RIGHT": {5: ("+", "c")}}
+
+
+@pytest.mark.parametrize("rows, where, line", [
+    ([NEW, " def f():", "+    # Why.", "+    return 1"], {}, 3),  # not on the comment
+    (["@@ -1,2 +1,2 @@", " def f():", "     return 1"], {}, 1),  # shown, and not changed
+    (["@@ -1,0 +1,4 @@", "+a", "+b", " def f():", "+    return 1"], {"line": 3, "end": 4}, 4),  # a change above it
+    (["@@ -50 +50 @@", "-a", "+b"], {}, None),  # no line of it
+])
+def test_a_finding_goes_on_a_line_of_its_method(rows, where, line):
+    assert _at(rows, **where) == (line and ("a.py", line, "RIGHT"))
+
+
+@pytest.mark.parametrize("rows, now, line", [
+    (["+    x = None", "+    return None"], ["return", "None", ""], 3),
+    (["+    except KeyError:", "+        raise KeyError(x)"], ["raise", "KeyError(x)", ""], 3),
+    (["+    panic(old)", '+    panic("no user")'], ["panic with", '"no user"', ""], 3),
+    (["+    x = 1", "+    raise ValueError(", '+        "no user")'], ["raise", 'ValueError("no user")', ""], 3),
+    (["+    y = 1", "+    return (", "+        Nothing, 2)"], ["return", "Nothing, 2", ""], 4),
+    (["+    y = 1", "+    z(nil)", "+    return nil,", "+        err"], ["return", "nil, err", ""], 2),  # `nil` is too short to go by
+])
+def test_a_new_failure_goes_on_the_line_that_says_it(rows, now, line):
+    assert _at([NEW, " def f():", *rows], "behaviour", now) == ("a.py", line, "RIGHT")
+
+
+def test_the_finding_goes_on_the_file_it_is_in():
+    patch = "@@ -1 +1 @@\n-a\n+b"
+    other, own = {"filename": "z.py", "patch": patch}, {"filename": "a.py", "patch": patch}
+    renamed = {"filename": "b.py", "previous_filename": "a.py", "patch": patch}
+    assert _at([], files=[other, own]) == ("a.py", 1, "RIGHT")
+    assert _at([], files=[other, renamed], status="deleted") == ("b.py", 1, "LEFT")
+    assert _at([], files=[other]) is None  # GitHub lists 3000 files at most
+    assert _at([], files=[other, renamed]) is None  # a new a.py is not what the old one became
+
+
+def test_unused_code_gets_a_line_after_what_changed_for_others(tmp_path):
+    lone = "\n\ndef lone():\n    return 1\n"
+    head = {**RAISES, "app/a.py": "def first():\n    return 1\n" + lone, "lib/b.py": "\n\n".join(f"def part_{c}():\n    return 1\n" for c in "abcd")}
+    found = lines.worth_a_line(_model(tmp_path, head))
+    assert [(f["kind"], f["method"]) for f in found] == [("behaviour", "load_user"), ("unused", "first"), ("unused", "lone")]  # lib has no one line
+    look = [{"kind": "unused", "box": "b"}, {"kind": "behaviour", "box": "b"}]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(lines, "findings", lambda _: {"breaks": [], "look": look})
+        assert lines.worth_a_line({"boxes": [{"id": "b", "can_now": [["raise", "E", ""]]}]}) == look[::-1]
+
+
+def test_the_five_are_the_most_certain(tmp_path, hub, monkeypatch):
+    model = _model(tmp_path, RAISES)
+    (f,) = lines.worth_a_line(model)
+    monkeypatch.setattr(lines, "worth_a_line", lambda _: [{**f, "n": n} for n in range(7)])
+    monkeypatch.setattr(lines, "key_of", lambda _, f: f"{f['n']:012x}")
+    h = hub(model, BASE, RAISES)
+    lines.post(model)
+    assert [int(lines.MARK.match(c["body"])[1], 16) for c in h.reviews[0]["comments"]] == [0, 1, 2, 3, 4]
+
+
+def test_a_failure_without_a_condition_and_a_second_one_are_said(tmp_path):
+    head = {**BASE, "app/users.py": "def load_user(db, uid):\n    if uid:\n        return None\n    raise KeyError(uid)\n"}
+    model = _model(tmp_path, head)
+    (f,) = lines.worth_a_line(model)
+    assert "can now raise `KeyError(uid)` (and 1 more). 1 caller" in lines.text_of(model, f, None)
+
+
+def test_line_comments_are_left_only_when_asked_for(tmp_path, monkeypatch):
+    page = tmp_path / "map.html"
+    page.write_text(render(_model(tmp_path, RAISES)), encoding="utf-8")
+    left = []
+    monkeypatch.setattr(comment, "post", lambda *a: "left it")
+    monkeypatch.setattr(lines, "post", lambda *a: left.append(a) or "left them")
+    assert comment.main([str(page), "--post", PR]) == 0 and not left
+    assert comment.main([str(page), "--post", PR, "--lines"]) == 0 and len(left) == 1
 
 
 def test_the_action_asks_for_them_unless_told_not_to():

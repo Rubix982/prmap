@@ -51,6 +51,7 @@ The study's data is not copied here, because its repository has no licence. Clon
 
 ```bash
 git clone https://github.com/kan0803/predict-deletion-method /tmp/study
+# With prmap v0.3.0: later versions of unused.mentioned have no `tests=False`.
 python prepare.py /tmp/study/pre_features.csv /tmp/commits.json
 python fetch.py /tmp/commits.json /tmp/repos                                # slow; run again to resume
 python checks.py /tmp/study/pre_features.csv /tmp/repos /tmp/checked.csv

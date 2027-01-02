@@ -915,8 +915,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             "behaviour": (behaviour_diff(b.old, d) if b.status == "modified" and b.old is not None
                           and not is_test_path(d.path) else None),
             # The ways it can now fail or come back empty and could not before (lines.py).
-            "can_now": (can_now(b.old, d) if b.status == "modified" and b.old is not None
-                        and not is_test_path(d.path) else []),
+            "can_now": can_now(b.old, d) if b.status == "modified" else [],
             # A removed method a framework called: the route or job goes away with it.
             "was_entry": (entry_of(d) if b.status == "deleted" and not is_test_path(d.path) else None),
             "was_entry_evidence": (evidence(d) if b.status == "deleted" and not is_test_path(d.path)
@@ -984,10 +983,10 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
                           "text": f"{b['qual']} changed, and {n} callers outside this PR depend on it"})
     defs_of = {b.id: b.d for b in boxes.values()}
     alone = [b for b in out_boxes
-             if unused.candidate(b, defs_of[b["id"]], may_be_inherited(defs_of[b["id"]], idx) if b["status"] == "added" else None)]
-    named = unused.mentioned(repo, head_sha, [defs_of[b["id"]] for b in alone], until=t0 + time_limit) if not out_of_time else None
+             if unused.candidate(b, defs_of[b["id"]], may_be_inherited(defs_of[b["id"]], idx))]
+    named = unused.mentioned(repo, head_sha, [defs_of[b["id"]] for b in alone], until=t0 + time_limit)
     for b in alone:
-        if named is not None and id(defs_of[b["id"]]) not in named:
+        if id(defs_of[b["id"]]) not in named:
             b["unused"] = True
             hints.append({"level": "info", "box": b["id"],
                           "text": f"{b['qual']} is new and nothing in this repository calls it yet"})
