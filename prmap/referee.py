@@ -256,7 +256,7 @@ def unknown_methods(g: Graph, body: str) -> list[str]:
     return out
 
 
-def names_in(text: str, most: int) -> list[str]:
+def names_in(text: str) -> list[str]:
     """Code names a comment mentions: `foo`, `Foo.bar()`, `self.x.save(a)`, and bare calls written foo()."""
     body = FENCE.sub(" ", NOISE.sub(" ", text))
     found = []
@@ -346,7 +346,7 @@ def _sentence(text: str, at: int) -> str:
 def comments(slug: str, number: int, everyone: bool = False) -> list[dict]:
     """The PR's inline review comments and review bodies, by AI reviewers (or by everyone), via gh."""
     if number < 1:
-        raise ValueError(f"no pull request {number}")
+        raise ValueError(f"{number} is not a pull request")
     out = []
     raw = gitio.run(["gh", "api", f"repos/{slug}/pulls/{number}/comments", "--paginate"], timeout=60)
     for c in _pages(raw):
