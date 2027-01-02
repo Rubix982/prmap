@@ -89,7 +89,7 @@ INSIDE = {
     "go": ("package a\n\nfunc f(x int) {\n\ton(x)\n}\n",
            "package a\n\nfunc f(x int) {\n\ton(x)\n\ton(func() error {\n\t\tif x > 1 {\n\t\t\tpanic(x)\n\t\t}\n\t\treturn err\n\t})\n}\n"),
     "rust": ("fn f(x: i32) -> i32 {\n    return x;\n}\n",
-             "fn f(x: i32) -> i32 {\n    fn g() -> R { return Err(1); }\n    on(|y| { if y { panic!(\"no\") } return None; });\n    return x;\n}\n"),
+             "fn f(x: i32) -> i32 {\n    fn g() -> R { return Err(1); }\n    on(|y| { if y { panic!(\"no\") } return None; });\n    spawn(async move { return None; });\n    return x;\n}\n"),
     "java": ("class A {\n  int f(int x) { return x; }\n}\n",
              "class A {\n  int f(int x) {\n    on(() -> { if (x > 1) { throw new E(); } return null; });\n"
              "    on(new T() { public Object get() { return null; } });\n    return x;\n  }\n}\n"),
@@ -121,3 +121,13 @@ def test_a_field_written_in_a_function_inside_still_counts(tmp_path):
     model = run(make_repo(tmp_path / "r", {"a.js": old}, {"a.js": old.replace("this.n = x", "log(x)")}))
     (b,) = [b for b in model["boxes"] if b["status"] == "modified"]
     assert b["behaviour"]["writes"]["before"] == ["this.n"]
+
+
+@pytest.mark.parametrize("path, old, new", [
+    ("a.py", "class A:\n    @on(lambda: 1)\n    def f(self, x):\n        return x\n", ("return x", "raise KeyError(x)")),
+    ("a.ts", "class A {\n  @Field(() => User)\n  f(x: number) { return x }\n}\n", ("return x", "throw new KeyError(x)")),
+])
+def test_a_lambda_in_a_decorator_is_not_the_method(tmp_path, path, old, new):
+    model = run(make_repo(tmp_path / "r", {path: old}, {path: old.replace(*new)}))
+    (b,) = [b for b in model["boxes"] if b["status"] == "modified"]
+    assert b["behaviour"]["returns"]["before"] == ["x"] and b["can_now"] == [["raise", "KeyError(x)", ""]]
