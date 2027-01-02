@@ -72,8 +72,9 @@ runs:
         MAP: ${{ steps.map.outputs.file }}
         MAP_URL: ${{ steps.upload.outputs.artifact-url }}
         COMMENT: ${{ inputs.comment }}
+        PR: ${{ inputs.pr }}
       run: |
         args=("$MAP" --map-url "$MAP_URL")
-        if [ "$COMMENT" = "true" ]; then args+=(--post); fi
+        if [ "$COMMENT" = "true" ]; then args+=(--post "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR"); fi
         # The report itself is on the run's page; the log gets only what happened to it.
         prmap-venv/bin/prmap comment "${args[@]}" > /dev/null

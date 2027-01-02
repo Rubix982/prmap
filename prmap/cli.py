@@ -33,7 +33,7 @@ prmap referee 123                       check what AI review comments on a PR cl
 prmap findings 123 [--from claude]      place each AI reviewer's comments on the map; where reviewers differ
 prmap description 123 [--file D.md]     what a PR's description names, against what the change does
 prmap self-check                        before opening a PR: what your change breaks or may change outside itself
-prmap comment MAP.html [--post]         a map as a short comment for its PR (the GitHub Action runs this)
+prmap comment MAP.html [--post PR_LINK] a map as a short comment for its PR (the GitHub Action runs this)
 prmap split [123]                       propose a stack of smaller PRs for a large change, cut along the call graph
 """
 

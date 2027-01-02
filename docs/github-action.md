@@ -26,7 +26,7 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: Rubix982/prmap@main
 ```
@@ -38,6 +38,7 @@ It needs no checkout step, secret or account. `@main` follows prmap as it change
 - **It comments, and nothing else.** It never approves, requests changes or fails the check because of what it found.
 - **A PR that changes no method gets no comment**, for example one that only edits documentation.
 - **A small diagram** shows the calls behind what it found, broken ones in red, when something breaks or at least three calls are worth a look. It draws at most 8 boxes; a dashed arrow is a call prmap inferred.
+- **Changing the PR's base branch** does not run it again; the next push does, and corrects the comment.
 - **Open the map** opens the page in your browser. GitHub asks for a login, and keeps the map for as long as the repository keeps its artifacts (90 days unless changed).
 - **The workflow run's page** shows the same report.
 

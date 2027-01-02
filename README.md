@@ -85,7 +85,7 @@ Everything on the page, and the keys: [docs/the-map.md](docs/the-map.md).
 | `prmap findings 123 [--from claude]` | place each reviewer's comments on the map, and show where reviewers differ |
 | `prmap description 123` | what the PR's description names, against what the change does |
 | `prmap self-check [--hook]` | before opening a PR: what your change breaks outside itself |
-| `prmap comment MAP.html [--post]` | a map as a short comment for its PR; `--post` leaves it there, or updates the last one |
+| `prmap comment MAP.html [--post PR_LINK]` | a map as a short comment for its PR; `--post` leaves it there, or updates the last one |
 | `prmap split [123] [--size N]` | propose a stack of smaller PRs for a large change |
 | `prmap --clear-cache` | delete the clones and maps prmap keeps in `~/.cache/prmap` |
 

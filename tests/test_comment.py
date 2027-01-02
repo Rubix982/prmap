@@ -12,6 +12,8 @@ from conftest import ROOT, make_repo, run
 from prmap import comment, gitio
 from prmap.render import render
 
+PR = "https://github.com/o/r/pull/7"
+
 BASE = {
     "app/users.py": """
         def load_user(db, uid):
@@ -94,6 +96,9 @@ def test_plain_text_makes_no_link_mention_or_markup():
     out = comment.plain("@someone <img src=x> [a](b) https://evil.example #12 www.evil.example *b*\n# h")
     for live in ("@s", " <img", " [a]", "://", "#12", "www.", " *b", "\n"):
         assert live not in out
+    for kept in ("someone", "img src=x", "evil.example", "12", "b", "h"):
+        assert kept in out
+    assert comment.plain("now raises KeyError(uid) when uid is None") == "now raises KeyError(uid) when uid is None"
 
 
 def test_the_comment_fits_githubs_limit(tmp_path):
@@ -107,25 +112,25 @@ def test_the_comment_fits_githubs_limit(tmp_path):
 
 def test_a_second_push_rewrites_the_same_comment(tmp_path, github):
     model = _model(tmp_path)
-    comment.post(model, "first")
+    comment.post(model, "first", PR)
     github.comments = [_left(1, comment.MARKER + "\nfirst", True)]
-    comment.post(model, "second")
+    comment.post(model, "second", PR)
     assert github.wrote == [("POST", "repos/o/r/issues/7/comments", "first"),
                             ("PATCH", "repos/o/r/issues/comments/1", "second")]
 
 
 def test_someone_elses_comment_is_never_rewritten(tmp_path, github):
     github.comments = [_left(1, comment.MARKER + "\npasted", False), _left(2, f"see {comment.MARKER}", True)]
-    comment.post(_model(tmp_path), "text")
+    comment.post(_model(tmp_path), "text", PR)
     assert [w[0] for w in github.wrote] == ["POST"]
 
 
 def test_no_method_changed_leaves_no_comment_but_corrects_an_old_one(tmp_path, github):
     model = _model(tmp_path, {**BASE, "NOTES.md": "n\n"})
-    comment.post(model, "text")
+    comment.post(model, "text", PR)
     assert github.wrote == []
     github.comments = [_left(1, comment.MARKER, True)]
-    comment.post(model, "text")
+    comment.post(model, "text", PR)
     assert [w[0] for w in github.wrote] == ["PATCH"]
 
 
@@ -135,9 +140,9 @@ def test_a_forks_read_only_token_does_not_fail_the_run(tmp_path, github, monkeyp
     github.refuse = "HTTP 403: Resource not accessible by integration"
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    assert comment.main([str(page), "--post"]) == 1
+    assert comment.main([str(page), "--post", PR]) == 1
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert comment.main([str(page), "--post"]) == 0
+    assert comment.main([str(page), "--post", PR]) == 0
     assert "breaks code outside it" in summary.read_text(encoding="utf-8")
     assert "summary page" in capsys.readouterr().err
 
@@ -237,3 +242,10 @@ def test_the_same_commits_give_the_same_report(tmp_path):
     seen = {subprocess.run([sys.executable, "-c", script, str(repo)], cwd=ROOT, check=True, capture_output=True,
                            text=True, env={**os.environ, "PYTHONHASHSEED": str(seed)}).stdout for seed in range(4)}
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("pr", ["https://github.com/o/r/pull/8", "https://github.com/o/other/pull/7", "7", ""])
+def test_a_map_cannot_choose_where_it_is_posted(tmp_path, github, pr):
+    with pytest.raises(gitio.GitError):
+        comment.post(_model(tmp_path), "text", pr)
+    assert github.wrote == []

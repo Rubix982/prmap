@@ -250,13 +250,19 @@ def ours(slug: str, number: int) -> int | None:
     return None
 
 
-def post(model: dict, text: str) -> str:
-    """Write the comment, or rewrite the one already there. A PR that changes no method gets no comment, unless
+def post(model: dict, text: str, pr: str) -> str:
+    """Write the comment on `pr` (its link), or rewrite the one already there. The map must be of that PR: a map file
+    from someone else must not choose where your login comments. A PR that changes no method gets no comment, unless
     an earlier push left one to correct. Returns a line saying what happened."""
     meta = model["meta"]
     slug, number = meta.get("slug"), meta.get("pr")
     if not (slug and number and gitio.SLUG.match(slug)):
         raise gitio.GitError("This map was not made from a GitHub pull request, so there is nowhere to post it.")
+    m = gitio.PR_URL.search(pr)
+    if not m:
+        raise gitio.GitError(f"{pr!r} is not a pull request's link.")
+    if (f"{m.group(1)}/{m.group(2)}".lower(), int(m.group(3))) != (slug.lower(), int(number)):
+        raise gitio.GitError(f"This map is of {slug}#{number}, not of {pr}, so nothing was posted.")
     old = ours(slug, int(number))
     if old is None and not changed(model):
         return "no method changed, so no comment was left"
@@ -269,11 +275,12 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="prmap comment",
         description="Turn a map of a pull request into a short comment for GitHub: what the PR breaks outside itself, "
-                    "and what is worth a look. Prints it; --post puts it on the PR.")
+                    "and what is worth a look. Prints it; --post PR_LINK puts it on the PR.")
     ap.add_argument("map", type=Path, help="a map written earlier, e.g. by `prmap 123 -o map.html`")
     ap.add_argument("--map-url", help="where the map can be opened, for the comment to link to")
-    ap.add_argument("--post", action="store_true",
-                    help="leave the comment on the PR as your gh login, or update the one it left before")
+    ap.add_argument("--post", metavar="PR_LINK",
+                    help="leave the comment on this PR, which the map must be of, as your gh login; or update the one "
+                         "it left before")
     args = ap.parse_args(argv)
     try:
         model = model_of(args.map.read_text(encoding="utf-8"))
@@ -288,10 +295,10 @@ def main(argv: list[str]) -> int:
     if (page := os.environ.get("GITHUB_STEP_SUMMARY")):  # in a workflow: the run's own page shows it too
         with open(page, "a", encoding="utf-8") as f:
             f.write(text)
-    if not args.post:
+    if args.post is None:
         return 0
     try:
-        print(f"prmap: {post(model, text)}", file=sys.stderr)
+        print(f"prmap: {post(model, text, args.post)}", file=sys.stderr)
     except gitio.GitError as e:
         if os.environ.get("GITHUB_ACTIONS") and "Resource not accessible by integration" in str(e):
             # A PR from a fork: GitHub gives its workflow a token that can only read. The run's page has the report.
