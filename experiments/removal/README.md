@@ -92,7 +92,7 @@ The A pieces were removed and a test was written for each B. `trial.py --again r
 
 ### Limits seen afterwards
 
-- The first labels had mistakes. Of 40 first called B, five had an input that proved nothing and one seemed to differ only because of a commit number; all six held with a better input. One more turned out to be an A: its input showed that the code is better without it. The A and C labels rest on reading the code and on the tests. Two more A labels fell when they had to become edits: one piece matters when GitHub's list of files is cut short (now B), the other saves a call to git (now C). No person has checked any label.
+- The first labels had mistakes. Of 40 first called B, five had an input that proved nothing and one seemed to differ only because of a commit number; all six held with a better input. One more turned out to be an A: its input showed that the code is better without it. The A and C labels rest on reading the code and on the tests. Two more A labels fell when they had to become edits: one piece matters when GitHub's list of files is cut short (now B), the other saves a call to git (now C). The author of the repository was shown six of the 18 A labels, picked by the agent as the ones most worth doubting, and agreed with them. No person has checked the others.
 - Some inputs call one function directly with made-up data. They show that the piece matters there, not how often a real PR meets the case.
 - 47 minutes for 370 lines is too long to wait for before every PR.
 
