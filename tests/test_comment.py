@@ -208,3 +208,17 @@ def test_a_mention_in_another_file_is_still_reported(tmp_path):
     model = _model(tmp_path, {**BASE, "app/users.py": "def other():\n    return 1\n"})
     model["removed_mentions"]["load_user"]["places"].append({"path": "app/x.py", "line": 3, "code": "load_user"})
     assert "still mentions it" in comment.body(model)
+
+
+def test_without_a_stored_map_the_report_goes_out_and_does_not_point_to_one(tmp_path):
+    action = (ROOT / "action.yml").read_text()
+    upload = next(s for s in action.split("    - name: ") if "actions/upload-artifact@" in s)
+    assert "continue-on-error: true" in upload
+    model = _model(tmp_path)
+    b = next(b for b in model["boxes"] if b["qual"] == "load_user")
+    b["callers"] = [{**b["callers"][0], "name": f"show{i}"} for i in range(40)]
+    assert "  - and 34 more, on the map" in comment.body(model, "https://example.com/map")
+    page, text = tmp_path / "m.html", comment.body(model, "")
+    page.write_text(render(model), encoding="utf-8")
+    assert "  - and 34 more\n" in text and "more calls.\n" in text and "the map" not in text
+    assert comment.main([str(page), "--map-url", ""]) == 0

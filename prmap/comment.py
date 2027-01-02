@@ -180,6 +180,8 @@ def body(model: dict, map_url: str | None = None) -> str:
                      or any((f["method"], p["path"]) not in told for p in f["places"])]
     for most_breaks, most_look, callers in LIMITS:
         out = _body(model, found, map_url, most_breaks, most_look, callers)
+        if not map_url:  # nothing to open, so don't send the reader there
+            out = re.sub(r"^((?:  )?- and \d+ more|and \d+ more calls?), on the map\b", r"\1", out, flags=re.M)
         if len(out) <= MAX_BODY:
             return out
     return _body(model, found, map_url, 0, 0, 0)

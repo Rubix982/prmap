@@ -57,6 +57,7 @@ runs:
         exit "$status"
     - name: Keep the map
       id: upload
+      continue-on-error: true # storage full or down: the report still goes out, without the link
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         path: ${{ steps.map.outputs.file }}
