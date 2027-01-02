@@ -25,6 +25,8 @@ from .selfcheck import _n, findings
 MARKER = "<!-- prmap: review -->"
 MAX_BODY = 60_000  # characters; GitHub refuses a comment over 65,536
 LIMITS = [(10, 20, 6), (10, 10, 3), (5, 5, 1)]  # breaks, things to look at, callers each: the first that fits
+MAX_DRAWN = 8      # boxes in the diagram; with more it is taller than a screen
+WORTH_DRAWING = 3  # fewer calls than this, with none broken, say nothing the list does not
 HOME = "https://github.com/Rubix982/prmap"
 
 
@@ -93,6 +95,70 @@ def listed(meta: dict, items: list[dict], most: int, callers: int) -> list[str]:
     return out
 
 
+# ---- the diagram: GitHub draws Mermaid in a comment, and runs no HTML of ours there
+
+def label(s: str, limit: int = 30) -> str:
+    """Text for a Mermaid label. Everything but letters, digits and a few marks becomes a character code, so a name
+    cannot end the label, the diagram or the code block. Long text keeps its end, where a path's file name is."""
+    s = " ".join(_valid(s).split())
+    if len(s) > limit:
+        s = s[1 - limit:]
+        s = "…" + (s[s.index("/"):] if "/" in s[:-1] else s)  # a path is cut between folders
+    return re.sub(r"[^\w ./:,()…-]|_", lambda m: f"#{ord(m.group())};", s)
+
+
+def diagram(model: dict, found: dict) -> list[str]:
+    """The calls behind the findings, callers on the left: broken ones first and in red. Empty when a drawing would
+    add nothing."""
+    boxes = {b["id"]: b for b in model["boxes"]}
+    calls: list[tuple[dict, dict, str]] = []  # caller, changed method's box, what breaks ("" if nothing)
+    for group, broken in ((found["breaks"], True), (found["look"], False)):
+        rows = [(f, sorted(f["callers"], key=lambda c: bool(c["test"]))) for f in group if f.get("box") in boxes]
+        for i in range(max((len(cs) for _, cs in rows), default=0)):  # one caller of each finding, then a second
+            for f, cs in rows:
+                if i < len(cs):
+                    why = ("calls a removed method" if f["kind"] == "removed" else
+                           "doesn't fit" + (f": {cs[i]['fit_reason']}" if cs[i].get("fit_reason") else ""))
+                    calls.append((cs[i], boxes[f["box"]], why if broken else ""))
+    if not calls or (len(calls) < WORTH_DRAWING and not found["breaks"]):
+        return []
+
+    names: dict[tuple, str] = {}  # what a box stands for -> its name in the diagram
+    inside, outside, arrows, red, seen, left = [], [], [], [], set(), 0
+    for c, b, why in calls:
+        to, by = ("box", b["id"]), (("box", c["id"]) if c["touched"] else ("code", c["path"], c["name"]))
+        if (by, to) in seen:
+            continue
+        seen.add((by, to))
+        if len(names) + len({to, by} - set(names)) > MAX_DRAWN:
+            left += 1
+            continue
+        for key in (to, by):
+            if key in names:
+                continue
+            names[key] = f"n{len(names)}"
+            if key[0] == "box":
+                m = boxes[key[1]]
+                sign = {"added": "+", "deleted": "−"}.get(m["status"], "~")
+                inside.append(f'    {names[key]}["#{ord(sign)};#160;{label(m["qual"])}"]')
+            else:
+                outside.append(f'    {names[key]}["{label(c["name"])}<br/>{label(c["path"] + ":" + str(c["line"]))}"]')
+        if why:
+            red.append(len(arrows))
+        line = "-->" if c["confidence"] == "sure" else "-.->"
+        arrows.append(f"  {names[by]} {line}" + (f'|"{label(why, 60)}"|' if why else "") + f" {names[to]}")
+    out = ["```mermaid", "flowchart LR"]
+    if outside:
+        out += ['  subgraph outside["Outside this PR"]', *outside, "  end"]
+    out += ['  subgraph inside["Changed in this PR"]', *inside, "  end", *arrows]
+    if red:
+        out.append(f"  linkStyle {','.join(map(str, red))} stroke:#d1242f,stroke-width:3px")
+    out.append("```")
+    if left:
+        out += ["", f"and {_n(left, 'more call')}, on the map."]
+    return out
+
+
 def changed(model: dict) -> list[dict]:
     return [b for b in model["boxes"] if b["status"] in ("added", "modified", "deleted")]
 
@@ -125,6 +191,9 @@ def _body(model: dict, found: dict, map_url: str | None, most_breaks: int, most_
         size = (f"{_n(len(boxes), 'method')} changed in {_n(files, 'file')}, called from "
                 f"{_n(len(outside), 'place')} outside this PR.")
         out.append(size + (f" **[Open the map]({map_url})**" if map_url else ""))
+    drawing = diagram(model, found) if callers else []
+    if drawing:
+        out += ["", *drawing]
     if breaks:
         out += ["", "**Breaks**", "", *listed(meta, breaks, most_breaks, callers)]
     if look:

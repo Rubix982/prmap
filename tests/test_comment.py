@@ -163,3 +163,31 @@ def test_a_new_exception_is_named_once(tmp_path):
     """})
     text = comment.body(model)
     assert "now raises KeyError(uid)" in text and "raises raise" not in text
+
+
+def _drawn(model):
+    return "\n".join(comment.diagram(model, comment.findings(model)))
+
+
+def test_a_broken_call_is_drawn_in_red_with_its_reason(tmp_path):
+    out = _drawn(_model(tmp_path))
+    assert out.startswith("```mermaid\nflowchart LR") and out.endswith("```")
+    assert "show<br/>app/views.py:5" in out and "#126;#160;load#95;user" in out
+    assert re.search(r'n\d --?\.?->\|"doesn#39;t fit: .*strict.*"\| n\d', out) and "linkStyle 0 stroke:#d1242f" in out
+
+
+def test_few_calls_and_none_broken_are_not_drawn(tmp_path):
+    raising = "def load_user(db, uid):\n    if not uid:\n        raise KeyError(uid)\n    return db.get(uid)\n"
+    model = _model(tmp_path, {**BASE, "app/users.py": raising})
+    assert comment.findings(model)["look"] and _drawn(model) == ""
+    b = next(b for b in model["boxes"] if b["qual"] == "load_user")
+    b["callers"] = [{**b["callers"][0], "name": f"show{i}"} for i in range(40)]
+    out = _drawn(model)
+    assert out.count('["') - 2 == comment.MAX_DRAWN and "and 33 more calls, on the map." in out
+    assert "linkStyle" not in out
+
+
+@pytest.mark.parametrize("bad", ['x"] --> y', "```\n# h", "<img src=x>", "a|b", "#quot;", "%%{init}%%", "]; click n0 x"])
+def test_a_name_cannot_end_its_label(bad):
+    out = comment.label(bad)
+    assert not re.search(r'["`<>|\[\]{}%\n]', out) and re.sub(r"#\d+;", "", out).count("#") == 0
