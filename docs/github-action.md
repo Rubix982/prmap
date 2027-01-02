@@ -2,6 +2,8 @@
 
 The GitHub Action maps each pull request when it is opened and leaves one comment: what the PR breaks outside itself, what is worth a look, and a link to the map. A later push updates that comment instead of adding another.
 
+**No language model reads your code, and prmap sends it nowhere outside GitHub.** The findings come from the code itself, so the same commits give the same report every time. Only a PR too large to finish within the time limit can vary, and its comment says that prmap ran out of time.
+
 ## Set it up
 
 Add this file to your repository as `.github/workflows/prmap.yml`:
@@ -53,4 +55,4 @@ GitHub gives a fork's workflow a token that can only read, so prmap cannot comme
 
 ## What it can see
 
-The action reads the PR's code with git and never checks it out or runs it. No language model is involved, and nothing is sent outside GitHub. The map holds the full source of the changed files, and anyone who can read the repository can open it.
+The action reads the PR's code with git and never checks it out or runs it. The map holds the full source of the changed files, and anyone who can read the repository can open it.

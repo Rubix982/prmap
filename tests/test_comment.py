@@ -1,7 +1,10 @@
 """The comment prmap leaves on a PR (comment.py) and the action that runs it (action.yml)."""
 
 import json
+import os
 import re
+import subprocess
+import sys
 
 import pytest
 from conftest import ROOT, make_repo, run
@@ -222,3 +225,15 @@ def test_without_a_stored_map_the_report_goes_out_and_does_not_point_to_one(tmp_
     page.write_text(render(model), encoding="utf-8")
     assert "  - and 34 more\n" in text and "more calls.\n" in text and "the map" not in text
     assert comment.main([str(page), "--map-url", ""]) == 0
+
+
+def test_the_same_commits_give_the_same_report(tmp_path):
+    """The README promises this. Python orders sets of text differently in each process, so each run is its own."""
+    repo = make_repo(tmp_path / "repo", BASE, {**HEAD, "app/more.py": "\n".join(
+        f"def f{i}(x):\n    return show(x) + load_user({{}}, x, {i})\n" for i in range(12))})
+    script = ("import json, sys; sys.path.insert(0, 'tests'); from pathlib import Path; from conftest import run; "
+              "from prmap import comment; m = run(Path(sys.argv[1])); m['meta'].pop('generated'); "
+              "print(json.dumps(m)); print(comment.body(m))")
+    seen = {subprocess.run([sys.executable, "-c", script, str(repo)], cwd=ROOT, check=True, capture_output=True,
+                           text=True, env={**os.environ, "PYTHONHASHSEED": str(seed)}).stdout for seed in range(4)}
+    assert len(seen) == 1

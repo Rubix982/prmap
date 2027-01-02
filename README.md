@@ -10,6 +10,10 @@ every method the PR adds, changes or removes, the code that calls it, and the ca
 prmap reads Python, JavaScript, TypeScript, Go, Java, Rust and C#. It runs on your computer and writes one HTML file
 that loads nothing from the network.
 
+**No language model is involved in making the map.** prmap works out the calls from the code itself, so the same
+commits give the same map every time, and each finding points to the line it comes from. Your code reaches a model only
+if you run `prmap checks --ask` or [give the map to an AI agent](docs/what-prmap-reads-sends-stores.md#sends).
+
 ## Try it on a pull request
 
 You need git and the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`. With
