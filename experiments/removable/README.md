@@ -15,7 +15,7 @@ Each PR is read as it was when it was opened: the last commit dated before the P
 ## The checks
 
 1. **Unused.** Nothing in the repository calls it, by the rule in `prmap/unused.py`.
-2. **Only tests.** It has callers, every one of them is in test code, and its name appears nowhere else.
+2. **Only tests.** It has callers, every one of them is in test code, and its name appears nowhere else outside tests (documentation, imports and re-exports do not count, as in check 1).
 3. **Passes along.** Its body is one call, given only its own parameters, attributes of `self` or constants, and it has no decorator.
 4. **Unused option.** It has a parameter with a default that no caller passes. Only counted when it has a caller outside tests and no caller passes `*args` or `**kwargs`.
 
@@ -82,4 +82,4 @@ Each flagged fewer than 10, the number set above for judging a check at all. The
 
 - **No caller found**, the plain signal behind unused, flags 48 methods in 9 PRs. 10 were deleted, against 12.5 expected by chance (p 0.96). This one had enough flagged methods to show a large effect, and there is none.
 - **Every PR counted**, whatever share of its methods was found (`--every`): the same picture, with unused at 1 deleted against 1.5 expected.
-- **Why 106 methods were not found.** 101 are functions written inside other functions, which prmap reads as part of the outer one. The other 5 were already in the base branch under the same name, and prmap sees no change to them.
+- **Why 110 methods were not found.** 101 are functions written inside other functions, which prmap reads as part of the outer one. 5 were already in the base branch under the same name, and prmap sees no change to them. 4 are test methods whose class prmap names differently from the study.

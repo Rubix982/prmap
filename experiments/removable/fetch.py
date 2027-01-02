@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 READ = (".py", ".pyi", ".toml", ".cfg", ".ini")
-prs, out = json.load(open(sys.argv[1])), Path(sys.argv[2])
+prs, out = json.load(open(sys.argv[1])), Path(sys.argv[2]).resolve()
 
 
 def sh(*a, cwd=None, timeout=1500, stdin=None, env=None, tries=1):
@@ -64,15 +64,20 @@ def one(url, d):
     h = sh("git", *who, "commit-tree", ids[1], "-p", b, "-m", "opened", cwd=repo)
     sh("git", "update-ref", "refs/heads/base", b, cwd=repo)
     sh("git", "update-ref", "refs/heads/opened", h, cwd=repo)
-    (repo / "ready.json").write_text(json.dumps({"url": url, "slug": slug, "pr": int(n), "opened": opened, "base": base,
+    (repo / "ready.part").write_text(json.dumps({"url": url, "slug": slug, "pr": int(n), "opened": opened, "base": base,
                                                  "dated": bool(before)}))
+    (repo / "ready.part").rename(repo / "ready.json")
     return url, "ok"
 
 
+failed = 0
 with cf.ThreadPoolExecutor(6) as ex:
     jobs = {ex.submit(one, u, d): u for u, d in prs.items()}
     for j in cf.as_completed(jobs):
         try:
             print(*j.result(), flush=True)
         except Exception as e:
+            failed += 1
             print(jobs[j], "FAILED", " ".join(str(e).split())[:160], flush=True)
+if failed:
+    sys.exit(f"{failed} not fetched: run it again")

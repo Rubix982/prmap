@@ -11,7 +11,7 @@ rows = [r for r in csv.DictReader(open(sys.argv[1]))]
 by = defaultdict(list)
 for r in rows:
     by[r["pr"]].append(r)
-good = {p for p, rs in by.items() if sum(r["found"] == "1" for r in rs) >= 0.8 * len(rs) or "--every" in sys.argv}
+good = {p for p, rs in by.items() if all(r["stopped"] == "0" for r in rs) and (sum(r["found"] == "1" for r in rs) >= 0.8 * len(rs) or "--every" in sys.argv)}
 print(f"PRs {len(by)}, with at least 80% of their methods found {len(good)}; methods found "
       f"{sum(r['found'] == '1' for r in rows)} of {len(rows)}; PRs stopped early {len({r['pr'] for r in rows if r['stopped'] == '1'})}")
 use = [r for r in rows if r["pr"] in good and r["found"] == "1" and r["test"] == "0"]

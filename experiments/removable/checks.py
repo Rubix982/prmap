@@ -65,8 +65,7 @@ def one(repo: Path, rows: list[dict]) -> list[dict]:
     defs = {(d.path, d.start, d.name): d for d in raw["defs"]}
     found, lone = [], []
     for r in rows:
-        b = boxes.get((r["filepath"], r["class_name"], r["method_name"])) or next(
-            (v for (p, c, n), v in boxes.items() if p == r["filepath"] and n == r["method_name"]), None)
+        b = boxes.get((r["filepath"], r["class_name"], r["method_name"]))
         d = defs.get((b["path"], b["line"], b["name"])) if b else None
         found.append((r, b, d))
         if d is not None and b["callers"] and all(c["test"] for c in b["callers"]):
@@ -98,11 +97,8 @@ if __name__ == "__main__":
     with cf.ProcessPoolExecutor(5) as ex:
         jobs = {ex.submit(one, p, labels[json.loads((p / "ready.json").read_text())["url"]]): p for p in repos}
         for j in cf.as_completed(jobs):
-            try:
-                rows += j.result()
-                print(jobs[j].name, len(j.result()), flush=True)
-            except Exception as e:
-                print(jobs[j].name, "FAILED", repr(e)[:300], flush=True)
+            rows += j.result()  # a failure stops the run: part of the PRs is not the experiment
+            print(jobs[j].name, len(j.result()), flush=True)
     keys = list(dict.fromkeys(k for r in rows for k in r))
     with open(sys.argv[3], "w", newline="") as f:
         w = csv.DictWriter(f, keys)
