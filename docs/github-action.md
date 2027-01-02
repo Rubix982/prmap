@@ -28,10 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: Rubix982/prmap@main
+      - uses: Rubix982/prmap@v0.2.0
 ```
 
-It needs no checkout step, secret or account. `@main` follows prmap as it changes; put a commit's full id in its place to stay on one version.
+It needs no checkout step, secret or account. `@v0.2.0` stays on that release; the [releases page](https://github.com/Rubix982/prmap/releases) lists newer ones.
 
 ## What it does
 

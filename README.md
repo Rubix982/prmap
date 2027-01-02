@@ -7,14 +7,45 @@ every method the PR adds, changes or removes, the code that calls it, and the ca
 
 **[Try this map in your browser](https://rubix982.github.io/prmap/)**, on prmap's home page.
 
-prmap reads Python, JavaScript, TypeScript, Go, Java, Rust and C#. It runs on your computer and writes one HTML file
-that loads nothing from the network.
+prmap reads Python, JavaScript, TypeScript, Go, Java, Rust and C#. It runs on your pull requests as
+a GitHub Action, or on your computer, and writes one HTML file that loads nothing from the network.
 
 **No language model is involved in making the map.** prmap works out the calls from the code itself, so the same
 commits give the same map every time, and each finding points to the line it comes from. Your code reaches a model only
 if you run `prmap checks --ask` or [give the map to an AI agent](docs/what-prmap-reads-sends-stores.md#sends).
 
-## Try it on a pull request
+## On every pull request
+
+prmap can comment on each pull request by itself: what it breaks outside itself, what is worth a look, and a link to
+the map. Save this as `.github/workflows/prmap.yml` in your repository:
+
+```yaml
+name: prmap
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: prmap-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: Rubix982/prmap@v0.2.0
+```
+
+It needs no secret or account, and it never approves or blocks a PR.
+[Options, pull requests from forks, and what it can see](docs/github-action.md).
+
+## On your computer
 
 You need git and the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`. With
 [uv](https://docs.astral.sh/uv/), there is nothing to install:
@@ -35,11 +66,6 @@ history; after that it takes seconds. To paste links into a page instead of a te
 
 To update, add `--refresh` after `uvx`, or `--force-reinstall` after `pip install`.
 [Installing from a clone, and private repositories](docs/commands.md).
-
-## On every pull request
-
-prmap can also comment on each pull request by itself: what it breaks outside itself, and a link to the map. Add
-[this workflow](docs/github-action.md#set-it-up) to your repository; it needs no secret or account.
 
 ## Reading the map
 

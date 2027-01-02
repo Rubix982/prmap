@@ -249,3 +249,11 @@ def test_a_map_cannot_choose_where_it_is_posted(tmp_path, github, pr):
     with pytest.raises(gitio.GitError):
         comment.post(_model(tmp_path), "text", pr)
     assert github.wrote == []
+
+
+def test_the_docs_give_the_workflow_of_this_version():
+    """The README repeats the workflow, and both name the release to use: a new version has to change them."""
+    from prmap import __version__
+    flows = [re.search(r"```yaml\n(.*?)```", (ROOT / p).read_text(), re.S).group(1)
+             for p in ("README.md", "docs/github-action.md")]
+    assert flows[0] == flows[1] and f"uses: Rubix982/prmap@v{__version__}\n" in flows[0]
