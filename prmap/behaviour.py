@@ -20,7 +20,7 @@ IFS = {"if_statement", "if_expression", "elif_clause"}
 # What has returns and raises of its own. C#'s properties are here so that a lambda in one is not taken for the method.
 FUNCTIONS = {"function_definition", "lambda", "function_declaration", "function_expression", "arrow_function", "method_definition",
              "generator_function", "generator_function_declaration", "method_declaration", "func_literal", "function_item",
-             "closure_expression", "constructor_declaration", "compact_constructor_declaration", "lambda_expression",
+             "closure_expression", "async_block", "constructor_declaration", "compact_constructor_declaration", "lambda_expression",
              "local_function_statement", "anonymous_method_expression", "destructor_declaration", "operator_declaration",
              "conversion_operator_declaration", "property_declaration", "indexer_declaration", "event_declaration"}
 RUST_PANICS = {"panic", "unreachable", "todo", "unimplemented"}
@@ -74,6 +74,8 @@ def facts(d: Def) -> dict[str, list[str]]:
     def walk(n, when, inside=False):
         nonlocal begun
         t = n.type
+        if t == "decorator":  # @Field(() => User) comes before the method and is no part of what it does
+            return
         if t in FUNCTIONS and n.is_named:  # `lambda` is also the name of Python's keyword
             inside, begun = begun, True
         if t in RETURNS and not inside:
