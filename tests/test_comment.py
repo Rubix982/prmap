@@ -191,3 +191,20 @@ def test_few_calls_and_none_broken_are_not_drawn(tmp_path):
 def test_a_name_cannot_end_its_label(bad):
     out = comment.label(bad)
     assert not re.search(r'["`<>|\[\]{}%\n]', out) and re.sub(r"#\d+;", "", out).count("#") == 0
+
+
+def test_old_and_new_signature_are_on_their_own_lines(tmp_path):
+    text = comment.body(_model(tmp_path))
+    assert "**`load_user`** changed its signature, and 1 call outside" in text
+    assert "  - before: `load_user(db, uid)`\n  - now: `load_user(db, uid, strict)`" in text
+
+
+def test_a_removed_method_is_reported_once(tmp_path):
+    text = comment.body(_model(tmp_path, {**BASE, "app/users.py": "def other():\n    return 1\n"}))
+    assert "is removed, but 1 place still calls it" in text and "still mentions it" not in text
+
+
+def test_a_mention_in_another_file_is_still_reported(tmp_path):
+    model = _model(tmp_path, {**BASE, "app/users.py": "def other():\n    return 1\n"})
+    model["removed_mentions"]["load_user"]["places"].append({"path": "app/x.py", "line": 3, "code": "load_user"})
+    assert "still mentions it" in comment.body(model)
