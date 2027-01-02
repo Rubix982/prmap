@@ -281,6 +281,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--post", metavar="PR_LINK",
                     help="leave the comment on this PR, which the map must be of, as your gh login; or update the one "
                          "it left before")
+    ap.add_argument("--lines", action="store_true",
+                    help="with --post: also comment on the changed lines that break or change something, at most 5 at a time")
     args = ap.parse_args(argv)
     try:
         model = model_of(args.map.read_text(encoding="utf-8"))
@@ -299,6 +301,13 @@ def main(argv: list[str]) -> int:
         return 0
     try:
         print(f"prmap: {post(model, text, args.post)}", file=sys.stderr)
+        if args.lines:
+            from . import lines  # which words its comments with this file
+            try:
+                print(f"prmap: {lines.post(model, args.map_url)}", file=sys.stderr)
+            except gitio.GitError as e:  # the report is out; a run that only missed these does not fail the PR
+                print(f"{'::warning::' if os.environ.get('GITHUB_ACTIONS') else ''}prmap: no line comments: "
+                      f"{' '.join(str(e).split())}", file=sys.stderr)
     except gitio.GitError as e:
         if os.environ.get("GITHUB_ACTIONS") and "Resource not accessible by integration" in str(e):
             # A PR from a fork: GitHub gives its workflow a token that can only read. The run's page has the report.
