@@ -982,7 +982,7 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
     defs_of = {b.id: b.d for b in boxes.values()}
     alone = [b for b in out_boxes
              if unused.candidate(b, defs_of[b["id"]], may_be_inherited(defs_of[b["id"]], idx) if b["status"] == "added" else None)]
-    named = unused.mentioned(repo, head_sha, [defs_of[b["id"]] for b in alone]) if not out_of_time else None
+    named = unused.mentioned(repo, head_sha, [defs_of[b["id"]] for b in alone], until=t0 + time_limit) if not out_of_time else None
     for b in alone:
         if named is not None and id(defs_of[b["id"]]) not in named:
             b["unused"] = True
