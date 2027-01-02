@@ -28,10 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: Rubix982/prmap@v0.2.0
+      - uses: Rubix982/prmap@v0.3.0
 ```
 
-It needs no checkout step, secret or account. `@v0.2.0` stays on that release; the [releases page](https://github.com/Rubix982/prmap/releases) lists newer ones.
+It needs no checkout step, secret or account. `@v0.3.0` stays on that release; the [releases page](https://github.com/Rubix982/prmap/releases) lists newer ones.
 
 ## What it does
 
