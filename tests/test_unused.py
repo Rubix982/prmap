@@ -40,6 +40,33 @@ def test_a_function_nothing_uses_is_claimed(tmp_path):
         declare function byKey(f: (x: any) => string): void
         byKey((x) => x.name)
      """}),
+    ("a named function looked up by key", {"a.py": """
+        def by_money(x):
+            return x
+
+
+        SORTS = {"money": by_money}
+        print(SORTS["money"](1))
+     """}),
+    ("a named function handed on", {"a.py": """
+        from framework import run
+
+
+        def by_money(x):
+            return x
+
+
+        run(by_money)
+     """}),
+    ("imported under another name", {"a.py": "def helper():\n    return 1\n",
+                                     "b.py": "from a import helper as h\nfrom c import run\nrun(h)\n"}),
+    ("exported under another name", {"a.ts": "function helper() { return 1 }\nexport { helper as h }\n",
+                                     "b.ts": 'import { h } from "./a"\nimport { run } from "c"\nrun(h)\n'}),
+    ("a default export imported under another name", {"a.ts": "export default function helper() { return 1 }\n",
+                                     "b.ts": 'import h from "./a"\nimport { run } from "c"\nrun(h)\n'}),
+    ("used on the line of an import", {"a.py": "def helper():\n    return 1\n",
+                                       "b.py": "from c import run; import a; run(a.helper)\n"}),
+    ("a hook pytest finds by its name", {"plugin.py": "def pytest_sessionstart(session):\n    return 1\n"}),
     ("registered by a decorator", {"a.py": """
         from framework import on
 
@@ -109,3 +136,26 @@ def test_many_in_one_folder_are_one_line(tmp_path):
 def test_nothing_is_claimed_when_the_search_is_cut_short(tmp_path, monkeypatch):
     monkeypatch.setattr(unused, "MAX_NAMES", 0)
     assert _claimed(tmp_path, {"app.py": "def helper():\n    return 2\n"})[0] == set()
+
+
+@pytest.mark.parametrize("fails", ["grep", "show"])
+def test_nothing_is_claimed_when_git_fails(tmp_path, monkeypatch, fails):
+    git = unused.gitio.git
+
+    def broken(repo, *args, **kw):
+        if args[0] == fails and "fine" in kw or args[0] == fails == "show" and "timeout" in kw:
+            raise unused.gitio.GitError("disk full")
+        return git(repo, *args, **kw)
+    monkeypatch.setattr(unused.gitio, "git", broken)
+    assert _claimed(tmp_path, {"app.py": "def helper():\n    return 2\n"})[0] == set()
+
+
+def test_the_search_keeps_to_the_time_limit_and_survives_a_huge_name(tmp_path):
+    repo = make_repo(tmp_path / "repo", {"a.py": "x = 1\n"}, {"a.py": "x = 1\n\n\ndef helper():\n    return 2\n"})
+    graph = {}
+    run(repo, graph=graph)
+    d = next(d for d in graph["defs"] if d.name == "helper")
+    assert unused.mentioned(repo, "HEAD", [d]) == set()
+    assert unused.mentioned(repo, "HEAD", [d], until=1.0) == {id(d)}
+    d.name = "h" * 3_000_000
+    assert unused.mentioned(repo, "HEAD", [d]) == {id(d)}

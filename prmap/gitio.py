@@ -75,7 +75,8 @@ def _failed(command: str, stderr: str) -> GitError:
     return GitError(msg)
 
 
-def git(repo: Path, *args: str, check: bool = True, timeout: float | None = None, stdin: bytes | None = None) -> str:
+def git(repo: Path, *args: str, check: bool = True, timeout: float | None = None, stdin: bytes | None = None,
+        fine: tuple[int, ...] = (0,)) -> str:
     # In a blobless clone even a diff downloads blobs, so every call gets the network time limit.
     try:
         proc = subprocess.run([*git_cmd(repo), *args], input=stdin, capture_output=True, env=git_env(),
@@ -83,7 +84,7 @@ def git(repo: Path, *args: str, check: bool = True, timeout: float | None = None
     except subprocess.TimeoutExpired:
         raise GitError(f"git {args[0]} … gave no answer in {int(timeout or NETWORK_TIMEOUT)}s. "
                        "Check your connection or GitHub's status, then try again.") from None
-    if check and proc.returncode != 0:
+    if check and proc.returncode not in fine:
         raise _failed("git " + " ".join(args), proc.stderr.decode("utf-8", "replace").strip())
     return _decode(proc.stdout)
 
