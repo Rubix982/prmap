@@ -152,3 +152,14 @@ def test_the_action_puts_no_expression_inside_a_script():
             assert "${{" not in script
         assert all(re.search(r"@[0-9a-f]{40} # v", u) or u.strip().startswith("./")
                    for u in re.findall(r"uses: (.*)", text))
+
+
+def test_a_new_exception_is_named_once(tmp_path):
+    model = _model(tmp_path, {**BASE, "app/users.py": """
+        def load_user(db, uid):
+            if uid not in db:
+                raise KeyError(uid)
+            return db.get(uid)
+    """})
+    text = comment.body(model)
+    assert "now raises KeyError(uid)" in text and "raises raise" not in text
