@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,7 +103,8 @@ def findings(model: dict) -> dict:
             g = bh.get(key) or {}
             items = g.get("before" if key == "writes" else "now") or []
             if items:
-                said.append(f"{word} {items[0]}" + (f" (and {len(items) - 1} more)" if len(items) > 1 else ""))
+                first = re.sub(r"^(raise|throw) ", "", items[0])  # "now raises KeyError", not "raises raise"
+                said.append(f"{word} {first}" + (f" (and {len(items) - 1} more)" if len(items) > 1 else ""))
         users = [c for c in outside if not c["test"]]
         if said and users and not b["test"]:
             look.append({"kind": "behaviour", "method": b["qual"], "box": b["id"], "callers": users,

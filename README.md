@@ -32,6 +32,11 @@ history; after that it takes seconds. To paste links into a page instead of a te
 To update, add `--refresh` after `uvx`, or `--force-reinstall` after `pip install`.
 [Installing from a clone, and private repositories](docs/commands.md).
 
+## On every pull request
+
+prmap can also comment on each pull request by itself: what it breaks outside itself, and a link to the map. Add
+[this workflow](docs/github-action.md#set-it-up) to your repository; it needs no secret or account.
+
 ## Reading the map
 
 ![The demo map with Cart.add_line selected: its one caller is drawn in blue, and the side panel shows the old and new signature, the calling line, "doesn't fit: leaves out price", and the route that reaches it](docs/images/map-breaks.png)
@@ -76,6 +81,7 @@ Everything on the page, and the keys: [docs/the-map.md](docs/the-map.md).
 | `prmap findings 123 [--from claude]` | place each reviewer's comments on the map, and show where reviewers differ |
 | `prmap description 123` | what the PR's description names, against what the change does |
 | `prmap self-check [--hook]` | before opening a PR: what your change breaks outside itself |
+| `prmap comment MAP.html [--post]` | a map as a short comment for its PR; `--post` leaves it there, or updates the last one |
 | `prmap split [123] [--size N]` | propose a stack of smaller PRs for a large change |
 | `prmap --clear-cache` | delete the clones and maps prmap keeps in `~/.cache/prmap` |
 
