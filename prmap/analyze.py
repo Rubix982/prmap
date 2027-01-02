@@ -21,7 +21,7 @@ from .resolve import (_drop_receiver, build_index, evidence_for_removed, impleme
                       pretty, sole_implementation)
 from .syntax import fit
 from . import side_effects, unused
-from .behaviour import diff as behaviour_diff, exception_name
+from .behaviour import can_now, diff as behaviour_diff, exception_name
 from .entry import entry_of, evidence
 from .trace import reach
 from .typer import Typer
@@ -914,6 +914,9 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
             # What it does differently: returns, raises, early exits and fields written, old code against new.
             "behaviour": (behaviour_diff(b.old, d) if b.status == "modified" and b.old is not None
                           and not is_test_path(d.path) else None),
+            # The ways it can now fail or come back empty and could not before (lines.py).
+            "can_now": (can_now(b.old, d) if b.status == "modified" and b.old is not None
+                        and not is_test_path(d.path) else []),
             # A removed method a framework called: the route or job goes away with it.
             "was_entry": (entry_of(d) if b.status == "deleted" and not is_test_path(d.path) else None),
             "was_entry_evidence": (evidence(d) if b.status == "deleted" and not is_test_path(d.path)

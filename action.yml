@@ -18,6 +18,10 @@ inputs:
     description: Set to false to keep the report on the workflow run's page and leave no comment.
     default: "true"
 
+  line-comments:
+    description: Set to false to leave no comments on the changed lines, only the one under the PR.
+    default: "true"
+
 outputs:
   map-url:
     description: Where the map can be opened (GitHub login needed).
@@ -72,9 +76,11 @@ runs:
         MAP: ${{ steps.map.outputs.file }}
         MAP_URL: ${{ steps.upload.outputs.artifact-url }}
         COMMENT: ${{ inputs.comment }}
+        LINES: ${{ inputs.line-comments }}
         PR: ${{ inputs.pr }}
       run: |
         args=("$MAP" --map-url "$MAP_URL")
         if [ "$COMMENT" = "true" ]; then args+=(--post "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR"); fi
+        if [ "$COMMENT" = "true" ] && [ "$LINES" = "true" ]; then args+=(--lines); fi
         # The report itself is on the run's page; the log gets only what happened to it.
         prmap-venv/bin/prmap comment "${args[@]}" > /dev/null
