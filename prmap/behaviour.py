@@ -17,6 +17,12 @@ from .model import Def
 RETURNS = {"return_statement", "return_expression"}
 RAISES = {"raise_statement", "throw_statement", "throw_expression"}
 IFS = {"if_statement", "if_expression", "elif_clause"}
+# What has returns and raises of its own. C#'s properties are here so that a lambda in one is not taken for the method.
+FUNCTIONS = {"function_definition", "lambda", "function_declaration", "function_expression", "arrow_function", "method_definition",
+             "generator_function", "generator_function_declaration", "method_declaration", "func_literal", "function_item",
+             "closure_expression", "constructor_declaration", "compact_constructor_declaration", "lambda_expression",
+             "local_function_statement", "anonymous_method_expression", "destructor_declaration", "operator_declaration",
+             "conversion_operator_declaration", "property_declaration", "indexer_declaration", "event_declaration"}
 RUST_PANICS = {"panic", "unreachable", "todo", "unimplemented"}
 MAX_TEXT = 160
 KINDS = ("raises", "returns", "writes")  # an early exit shows as "… when <condition>" on its raise or return
@@ -49,7 +55,8 @@ def _is_panic(node, lang: str) -> bool:
 
 
 def facts(d: Def) -> dict[str, list[str]]:
-    """What the method can return, raise and write, as written."""
+    """What the method can return, raise and write, as written. What a function inside it returns or raises goes to
+    whoever calls that one, so only its writes count."""
     tree = parse(d.lang, cs_all_branches(d.lang, _source(d).encode()))
     out: dict[str, set] = {k: set() for k in KINDS}
     receiver = None
@@ -62,13 +69,18 @@ def facts(d: Def) -> dict[str, list[str]]:
                 break
     owner = r"^(self|this)\." if receiver is None else rf"^({re.escape(receiver)})\."
 
-    def walk(n, when):
+    begun = d.kind == "module"  # the first function met is the method itself
+
+    def walk(n, when, inside=False):
+        nonlocal begun
         t = n.type
-        if t in RETURNS:
+        if t in FUNCTIONS and n.is_named:  # `lambda` is also the name of Python's keyword
+            inside, begun = begun, True
+        if t in RETURNS and not inside:
             value = _text(n)
             value = re.sub(r"^return\b\s*", "", value).rstrip(";").strip() or "nothing"
             out["returns"].add(value + (f" when {when}" if when else ""))
-        elif t in RAISES or _is_panic(n, d.lang):
+        elif (t in RAISES or _is_panic(n, d.lang)) and not inside:
             out["raises"].add(_text(n).rstrip(";") + (f" when {when}" if when else ""))
         elif t in IFS:
             cond = n.child_by_field_name("condition")
@@ -78,7 +90,7 @@ def facts(d: Def) -> dict[str, list[str]]:
             then = n.child_by_field_name("consequence")
             span = (then.start_byte, then.end_byte) if then is not None else None
             for ch in n.children:  # the parser hands out a new object each time: compare positions, not identity
-                walk(ch, c if (ch.start_byte, ch.end_byte) == span else when)
+                walk(ch, c if (ch.start_byte, ch.end_byte) == span else when, inside)
             return
         elif t in ("assignment", "augmented_assignment", "assignment_expression", "assignment_statement",
                    "augmented_assignment_expression", "compound_assignment_expr"):
@@ -86,7 +98,7 @@ def facts(d: Def) -> dict[str, list[str]]:
             if left is not None and re.match(owner, _text(left)):
                 out["writes"].add(re.sub(r"\[.*", "", _text(left)))
         for ch in n.children:
-            walk(ch, when)
+            walk(ch, when, inside)
 
     walk(tree.root_node, "")
     if d.lang == "rust":  # the last expression of the body, without a semicolon, is the value returned
