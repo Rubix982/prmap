@@ -69,9 +69,13 @@ def place(meta: dict, path: str, line: int | None, side: str = "head") -> str:
 
 def item(meta: dict, f: dict, callers: int) -> list[str]:
     text = f["text"]
+    if f["kind"] == "signature" and f.get("sigs"):  # two signatures in a sentence are hard to tell apart
+        text = text.replace(" ({} -> {})".format(*f["sigs"]), "")
     said = (f"**{code(f['method'])}** {plain(text[len(f['method']):])}" if text.startswith(f["method"])
             else plain(text))
     out = [f"- {said}"]
+    if f["kind"] == "signature" and f.get("sigs"):
+        out += [f"  - {when}: {code(sig, 240)}" for when, sig in zip(("before", "now"), f["sigs"])]
     for c in f["callers"][:callers]:
         line = f"  - {place(meta, c['path'], c['line'])} in {code(c['name'])}"
         if (c.get("code") or "").strip():
@@ -99,11 +103,13 @@ def listed(meta: dict, items: list[dict], most: int, callers: int) -> list[str]:
 
 def label(s: str, limit: int = 30) -> str:
     """Text for a Mermaid label. Everything but letters, digits and a few marks becomes a character code, so a name
-    cannot end the label, the diagram or the code block. Long text keeps its end, where a path's file name is."""
+    cannot end the label, the diagram or the code block."""
     s = " ".join(_valid(s).split())
-    if len(s) > limit:
+    if len(s) > limit and "/" in s:
         s = s[1 - limit:]
-        s = "…" + (s[s.index("/"):] if "/" in s[:-1] else s)  # a path is cut between folders
+        s = "…" + (s[s.index("/"):] if "/" in s else s)  # a path keeps its end, cut between folders
+    elif len(s) > limit:
+        s = s[:limit - 1] + "…"
     return re.sub(r"[^\w ./:,()…-]|_", lambda m: f"#{ord(m.group())};", s)
 
 
@@ -166,6 +172,12 @@ def changed(model: dict) -> list[dict]:
 def body(model: dict, map_url: str | None = None) -> str:
     """The whole comment."""
     found = findings(model)
+    # A removed method still called is listed with its callers; that those files still name it
+    # (the import, say) is the same news.
+    told = {(f["method"], c["path"]) for f in found["breaks"] + found["look"] if f["kind"] == "removed"
+            for c in f["callers"]}
+    found["look"] = [f for f in found["look"] if f["kind"] != "mentioned" or not f["places"]
+                     or any((f["method"], p["path"]) not in told for p in f["places"])]
     for most_breaks, most_look, callers in LIMITS:
         out = _body(model, found, map_url, most_breaks, most_look, callers)
         if len(out) <= MAX_BODY:
