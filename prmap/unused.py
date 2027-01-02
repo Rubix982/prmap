@@ -48,11 +48,6 @@ def candidate(b: dict, d: Def, base: str | None) -> bool:
     return all(QUIET.match(m.lstrip("#[ ")) for m in d.marks)
 
 
-def mentioned_outside_tests(repo: Path, head: str, defs: list[Def]) -> set[int]:
-    """The same, looking only at files that are not tests."""
-    return mentioned(repo, head, defs, tests=False)
-
-
 def mentioned(repo: Path, head: str, defs: list[Def], tests: bool = True) -> set[int]:
     """Of these methods, the ids of those whose name appears outside their own code, in anything but documentation
     and statements that only pass it on. When that cannot be found out, all of them."""
