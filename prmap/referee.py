@@ -231,27 +231,6 @@ def called_names(text: str) -> list[str]:
     return list(dict.fromkeys(n for n in map(norm, raw) if n and re.fullmatch(r"[A-Za-z_][\w.]*", n) and len(n) > 2))
 
 
-def unknown_methods(g: Graph, body: str) -> list[str]:
-    """Class.method names a comment writes as calls, where the class is in this repository and has no such
-    method: a renamed method, or one the reviewer made up. A name from a library is not counted: its class is
-    not in the repository."""
-    if not g.full:
-        return []
-    owners: dict[str, set[str]] = {}
-    for d in g.defs:
-        if d.container:
-            owners.setdefault(d.container.rsplit(".", 1)[-1], set()).add(d.name)
-    out = []
-    for n in called_names(body):
-        if "." not in n:
-            continue
-        cls, meth = n.rsplit(".", 1)
-        cls = cls.rsplit(".", 1)[-1]
-        if cls in owners and meth not in owners[cls] and not g.find(n, strict=True):
-            out.append(n)
-    return out
-
-
 def names_in(text: str) -> list[str]:
     """Code names a comment mentions: `foo`, `Foo.bar()`, `self.x.save(a)`, and bare calls written foo()."""
     body = FENCE.sub(" ", NOISE.sub(" ", text))
@@ -339,7 +318,7 @@ def _sentence(text: str, at: int) -> str:
     return s if len(s) <= 240 else s[:239] + "…"
 
 
-def comments(slug: str, number: int, everyone: bool = False) -> list[dict]:
+def comments(slug: str, number: int, since: str, everyone: bool = False) -> list[dict]:
     """The PR's inline review comments and review bodies, by AI reviewers (or by everyone), via gh."""
     out = []
     raw = gitio.run(["gh", "api", f"repos/{slug}/pulls/{number}/comments", "--paginate"], timeout=60)
