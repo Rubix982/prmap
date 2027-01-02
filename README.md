@@ -10,6 +10,10 @@ every method the PR adds, changes or removes, the code that calls it, and the ca
 prmap reads Python, JavaScript, TypeScript, Go, Java, Rust and C#. It runs on your computer and writes one HTML file
 that loads nothing from the network.
 
+**No language model is involved in making the map.** prmap works out the calls from the code itself, so the same
+commits give the same map every time, and each finding points to the line it comes from. Your code reaches a model only
+if you run `prmap checks --ask` or [give the map to an AI agent](docs/what-prmap-reads-sends-stores.md#sends).
+
 ## Try it on a pull request
 
 You need git and the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`. With
@@ -31,6 +35,11 @@ history; after that it takes seconds. To paste links into a page instead of a te
 
 To update, add `--refresh` after `uvx`, or `--force-reinstall` after `pip install`.
 [Installing from a clone, and private repositories](docs/commands.md).
+
+## On every pull request
+
+prmap can also comment on each pull request by itself: what it breaks outside itself, and a link to the map. Add
+[this workflow](docs/github-action.md#set-it-up) to your repository; it needs no secret or account.
 
 ## Reading the map
 
@@ -76,6 +85,7 @@ Everything on the page, and the keys: [docs/the-map.md](docs/the-map.md).
 | `prmap findings 123 [--from claude]` | place each reviewer's comments on the map, and show where reviewers differ |
 | `prmap description 123` | what the PR's description names, against what the change does |
 | `prmap self-check [--hook]` | before opening a PR: what your change breaks outside itself |
+| `prmap comment MAP.html [--post PR_LINK]` | a map as a short comment for its PR; `--post` leaves it there, or updates the last one |
 | `prmap split [123] [--size N]` | propose a stack of smaller PRs for a large change |
 | `prmap --clear-cache` | delete the clones and maps prmap keeps in `~/.cache/prmap` |
 

@@ -73,6 +73,9 @@ flowchart TB
 - **To an agent, when one connects:** `prmap mcp` answers the agent that started it (Claude Code, Codex)
   over standard input and output, with the same kind of text `--text` prints. What the agent does with it,
   including sending it to its model, is the agent's business. The server opens no network port.
+- **To the pull request, only with `prmap comment --post PR_LINK`** (the [GitHub Action](github-action.md) runs it): one
+  comment holding the names of changed methods, and the paths and lines of code that call them. In the action, the
+  map file is also kept as an artifact of the workflow run, which anyone who can read the repository can open.
 - **Nothing else.** No telemetry, no analytics, no prmap server. There is no network call in the analysis
   itself.
 - **When the map file is opened**, nothing. It uses the system's fonts, and its policy lets it load

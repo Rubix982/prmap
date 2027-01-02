@@ -1,0 +1,80 @@
+name: prmap review
+description: Comment on a pull request with what it breaks outside itself, and link a map of who calls the changed code.
+author: Rubix982
+branding:
+  icon: git-pull-request
+  color: blue
+
+# It reads the PR's code with git and never checks it out or runs it. See docs/github-action.md.
+
+inputs:
+  token:
+    description: The token used to read the PR and write the comment.
+    default: ${{ github.token }}
+  pr:
+    description: The pull request's number. By default, the one that started the workflow.
+    default: ${{ github.event.pull_request.number }}
+  comment:
+    description: Set to false to keep the report on the workflow run's page and leave no comment.
+    default: "true"
+
+outputs:
+  map-url:
+    description: Where the map can be opened (GitHub login needed).
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.14"
+    - name: Install prmap
+      shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+      run: |
+        python -m venv "$RUNNER_TEMP/prmap-venv"
+        "$RUNNER_TEMP/prmap-venv/bin/pip" install --quiet --disable-pip-version-check -r "$ACTION/requirements.txt"
+        "$RUNNER_TEMP/prmap-venv/bin/pip" install --quiet --disable-pip-version-check --no-deps "$ACTION"
+    - name: Map the pull request
+      id: map
+      shell: bash
+      working-directory: ${{ runner.temp }} # outside any checkout, so prmap makes its own clone with full history
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+      run: |
+        [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::prmap needs a pull request: run it on pull_request, or set pr"; exit 1; }
+        file="$RUNNER_TEMP/prmap-$PR.html"
+        echo "file=$file" >> "$GITHUB_OUTPUT"
+        # The log repeats the PR's title, which must not be read as a command to the runner.
+        stop="$(openssl rand -hex 16)"
+        echo "::stop-commands::$stop"
+        status=0
+        prmap-venv/bin/prmap "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR" --no-open -o "$file" || status=$?
+        echo "::$stop::"
+        exit "$status"
+    - name: Keep the map
+      id: upload
+      continue-on-error: true # storage full or down: the report still goes out, without the link
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ steps.map.outputs.file }}
+        archive: false # one page, so the link opens it in the browser
+        overwrite: true
+        if-no-files-found: error
+    - name: Report
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        MAP: ${{ steps.map.outputs.file }}
+        MAP_URL: ${{ steps.upload.outputs.artifact-url }}
+        COMMENT: ${{ inputs.comment }}
+        PR: ${{ inputs.pr }}
+      run: |
+        args=("$MAP" --map-url "$MAP_URL")
+        if [ "$COMMENT" = "true" ]; then args+=(--post "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR"); fi
+        # The report itself is on the run's page; the log gets only what happened to it.
+        prmap-venv/bin/prmap comment "${args[@]}" > /dev/null
