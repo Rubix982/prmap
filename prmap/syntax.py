@@ -1869,6 +1869,14 @@ def marks_of(lang: str, node: ts.Node) -> list[str]:
                 for a in al.named_children if a.type == "attribute"]
     if lang == "python" and node.parent is not None and node.parent.type == "decorated_definition":
         return [norm(c) for c in node.parent.children if c.type == "decorator"]
+    if lang in ("rust", "typescript", "tsx", "javascript"):  # #[test] fn f, @Get() list(): written before it, beside it
+        kind = "attribute_item" if lang == "rust" else "decorator"
+        out, at = [norm(c) for c in node.children if c.type == kind], node.prev_named_sibling
+        while at is not None and at.type in (kind, "line_comment", "block_comment", "comment"):
+            if at.type == kind:
+                out.insert(0, norm(at))
+            at = at.prev_named_sibling
+        return out
     return []
 
 
