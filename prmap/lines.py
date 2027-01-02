@@ -36,8 +36,7 @@ def worth_a_line(model: dict) -> list[dict]:
     found = findings(model)
     sure = found["breaks"] + [f for f in found["look"] if f["kind"] == "unused" or
                               f["kind"] == "behaviour" and _box(model, f).get("can_now")]
-    return sorted((f for f in sure if f.get("box") and f["kind"] in KINDS),
-                  key=lambda f: f not in found["breaks"] and 1 + KINDS.index(f["kind"]))
+    return sorted((f for f in sure if f.get("box")), key=lambda f: KINDS.index(f["kind"]))
 
 
 def key_of(model: dict, f: dict) -> str:
@@ -53,7 +52,6 @@ def _box(model: dict, f: dict) -> dict:
 def shown(patch: str) -> dict[str, dict[int, tuple[str, str]]]:
     """The lines of a file GitHub shows in the diff, the only ones it takes a comment on: side -> line -> (sign, text)."""
     out: dict[str, dict] = {"LEFT": {}, "RIGHT": {}}
-    old = new = 0
     for row in patch.split("\n"):
         if (m := re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", row)):
             old, new = int(m.group(1)), int(m.group(2))
@@ -76,7 +74,7 @@ def anchor(b: dict, kind: str, files: list[dict]) -> dict | None:
         next((f for f in files if f.get("previous_filename") == b["path"]), None) if side == "LEFT" else None)
     if file is None or not file.get("patch"):
         return None
-    rows = {n: r for n, r in shown(file["patch"])[side].items() if b["line"] <= n <= (b["end"] or b["line"])}
+    rows = {n: r for n, r in shown(file["patch"])[side].items() if b["line"] <= n <= b["end"]}
     changed = [n for n, (sign, text) in rows.items() if sign != " " and not re.match(r"\s*(?:#|//|/?\*|$)", text)]
     at = None
     if kind == "behaviour":  # the line that raises or returns it, when it is one of the changed ones
@@ -85,8 +83,6 @@ def anchor(b: dict, kind: str, files: list[dict]) -> dict | None:
         said = [rf"\breturn\b\s*\(?{re.escape(what[:40])}" if verb == "return" else rf"\b(?:raise|throw|panic!?)\b.*{re.escape(start)}",
                 re.escape(start) if len(start) > 3 else None]
         at = next((n for w in said if w for n in changed if re.search(w, rows[n][1])), None)
-    elif b["line"] in changed:
-        at = b["line"]
     at = at or next(iter(changed), None) or next(iter(rows), None)
     return {"path": file["filename"], "line": at, "side": side} if at else None
 

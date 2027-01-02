@@ -1,0 +1,164 @@
+A  analyze.py:918  two checks that say the same: a modified method always has an old one  (2 pieces)
+A  analyze.py:919  leaves tests out, which the one reader of can_now does already
+A  analyze.py:987  asks only for new methods, which candidate() checks first
+A  analyze.py:988  two guards for running out of time, which mentioned() handles itself  (2 pieces)
+B  analyze.py:988  the time limit reaches the search for names  (2 pieces)
+     with:    '[True]'
+     without: '[False]'
+     without: '[False]'
+A  behaviour.py:150  nothing to say about the same text; for another language its one reader stops earlier
+B  behaviour.py:163  a bare `raise` in an except block passes an error on and is no new one
+     with:    '[[]]'
+     without: "[[['raise', 'raise', '']]]"
+B  behaviour.py:164  the same exception raised in two places
+     with:    "[[['raise', 'ValueError(x)', 'x == 1']]]"
+     without: "[[['raise', 'ValueError(x)', 'x == 1'], ['raise', 'ValueError(x)', 'x == 2']]]"
+B  behaviour.py:169  a capital letter means a React component only in JavaScript
+     with:    "[[['return', 'nil', 'x == 0']]]"
+     without: '[[]]'
+B  behaviour.py:169  an ordinary JavaScript function that now returns null
+     with:    "[[['return', 'null', '!x']]]"
+     without: '[[]]'
+B  behaviour.py:173  None returned in two places
+     with:    "[[['return', 'None', 'x == 1']]]"
+     without: "[[['return', 'None', 'x == 1'], ['return', 'None', 'x == 2']]]"
+C  comment.py:285  help text
+B  comment.py:304  --post without --lines must leave no line comments
+     with:    'line comments asked for: False'
+     without: 'line comments asked for: True'
+C  comment.py:307  which stream a status line goes to
+C  comment.py:309  wording of a warning outside GitHub
+A  langs.py:806  only JavaScript has `object` nodes, and a function always has a parent  (2 pieces)
+C  model.py:70  declares a field that is always set; removing it only hides it
+C  selfcheck.py:133  wording: "." for the top folder
+A  syntax.py:1872  lists the languages; the loop finds nothing in the others
+B  syntax.py:1875  a decorator on the method before this one
+     with:    "['C.lonely']"
+     without: '[]'
+B  syntax.py:1876  an ordinary comment above a function
+     with:    "['lonely']"
+     without: '[]'
+B  lines.py:37  new code nothing calls gets a comment on its line
+     with:    "['unused']"
+     without: '[]'
+B  lines.py:39  four unused methods in one folder are one finding with no line of its own  (2 pieces)
+     with:    '[]'
+     without: 'crash: StopIteration'
+     without: 'crash: StopIteration'
+A  lines.py:39  the kinds were chosen two lines above
+A  lines.py:40  breaks come first anyway: their kinds are first in KINDS
+B  lines.py:40  a changed behaviour goes before unused code when only five fit
+     with:    "['behaviour', 'unused']"
+     without: "['unused', 'behaviour']"
+A  lines.py:56  a patch always starts with the line that sets both
+B  lines.py:62  two removed lines in a row
+     with:    "{5: ('-', 'a'), 6: ('-', 'b')}"
+     without: "{5: ('-', 'b')}"
+B  lines.py:66  a file that had no newline at its end: GitHub writes "\\ No newline" between the lines
+     with:    "{1: ('+', 'b')}"
+     without: "{1: (' ', ' No newline at end of file'), 2: ('+', 'b')}"
+B  lines.py:67  none of the method's shown lines changed  (2 pieces)
+     with:    "{'path': 'a.py', 'line': 1, 'side': 'RIGHT'}"
+     without: 'None'
+     without: 'None'
+B  lines.py:75  the method is not in the first file of the PR
+     with:    "{'path': 'a.py', 'line': 1, 'side': 'RIGHT'}"
+     without: "{'path': 'z.py', 'line': 1, 'side': 'RIGHT'}"
+B  lines.py:76  a method removed from a file the PR also renamed  (3 pieces)
+     with:    "{'path': 'b.py', 'line': 1, 'side': 'LEFT'}"
+     without: 'None'
+     without: 'None'
+     without: "{'path': 'z.py', 'line': 1, 'side': 'LEFT'}"
+B  lines.py:76  a new file with the name another one had, when GitHub's list of files is cut short
+     with:    'None'
+     without: "{'path': 'b.py', 'line': 1, 'side': 'RIGHT'}"
+B  lines.py:77  a file GitHub left out of its list
+     with:    'None'
+     without: "crash: AttributeError: 'NoneType' object has no attribute 'get'"
+B  lines.py:79  the change starts above the method
+     with:    "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'} {'path': 'a.py', 'line': 4, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'} {'path': 'a.py', 'line': 1, 'side': 'RIGHT'}"
+A  lines.py:79  every method has an end
+B  lines.py:80  the first changed line in the method is a comment
+     with:    "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 2, 'side': 'RIGHT'}"
+B  lines.py:84  a long call in `raise` that goes on over the next lines
+     with:    "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 2, 'side': 'RIGHT'}"
+B  lines.py:84  two panics with a text, of which the second is new
+     with:    "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 2, 'side': 'RIGHT'}"
+B  lines.py:85  the value is named on an earlier changed line than the one that returns or raises it  (2 pieces)
+     with:    "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'} {'path': 'a.py', 'line': 5, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 3, 'side': 'RIGHT'} {'path': 'a.py', 'line': 4, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 2, 'side': 'RIGHT'} {'path': 'a.py', 'line': 5, 'side': 'RIGHT'}"
+B  lines.py:86  a return over several lines, found by its first word, unless that is too short to mean anything  (2 pieces)
+     with:    "{'path': 'a.py', 'line': 4, 'side': 'RIGHT'} {'path': 'a.py', 'line': 2, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 4, 'side': 'RIGHT'} {'path': 'a.py', 'line': 3, 'side': 'RIGHT'}"
+     without: "{'path': 'a.py', 'line': 2, 'side': 'RIGHT'} {'path': 'a.py', 'line': 2, 'side': 'RIGHT'}"
+B  lines.py:87  Go's `return nil,` with the error on the next line
+     with:    "{'path': 'a.py', 'line': 2, 'side': 'RIGHT'}"
+     without: 'crash: TypeError: first argument must be string or compiled pattern'
+A  lines.py:88  its first line, when changed, is the first changed line anyway
+B  lines.py:91  GitHub shows no line of the method
+     with:    'None'
+     without: "{'path': 'a.py', 'line': None, 'side': 'RIGHT'}"
+B  lines.py:100  it raises without a condition
+     with:    '<!-- prmap: line 659b5aea1f6c -->\n**`f`** can now raise `KeyError(x)`. 1 caller outside this PR:\n\n- [`c.py`](https://github.com/o/r/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/c.py) in `c0`: `f()`\n\nCheck that these callers expec'
+     without: '<!-- prmap: line 659b5aea1f6c -->\n**`f`** can now raise `KeyError(x)` when . 1 caller outside this PR:\n\n- [`c.py`](https://github.com/o/r/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/c.py) in `c0`: `f()`\n\nCheck that these callers'
+B  lines.py:101  it can fail in two new ways
+     with:    '<!-- prmap: line 659b5aea1f6c -->\n**`f`** can now raise `KeyError(x)` (and 1 more). 1 caller outside this PR:\n\n- [`c.py`](https://github.com/o/r/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/c.py) in `c0`: `f()`\n\nCheck that these '
+     without: '<!-- prmap: line 659b5aea1f6c -->\n**`f`** can now raise `KeyError(x)`. 1 caller outside this PR:\n\n- [`c.py`](https://github.com/o/r/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/c.py) in `c0`: `f()`\n\nCheck that these callers expec'
+C  lines.py:103  wording: "on the map" when there is no link to one
+C  lines.py:105  an empty line in the text  (2 pieces)
+B  lines.py:127  more than five findings: the most certain ones must be the five
+     with:    "['0', '1', '2', '3', '4']"
+     without: "['6', '5', '4', '3', '2']"
+C  lines.py:148  saves one question to GitHub  (3 pieces)
+C  unused.py:17  an import that only the type hints use
+A  unused.py:18  used only by the option `tests=False`, which nothing in prmap asks for
+B  unused.py:38  a helper in a test file that nothing calls yet
+     with:    '[]'
+     without: "['helper']"
+A  unused.py:38  an unclear call names the method, so the search for names finds it
+B  unused.py:40  a Go package's init, which Go calls
+     with:    '[]'
+     without: "['init']"
+B  unused.py:42  ASP.NET middleware, which the framework finds by its shape alone  (2 pieces)
+     with:    '[]'
+     without: "['Log.Invoke']"
+     without: "['Log.Invoke']"
+B  unused.py:42  a property nothing reads yet
+     with:    '[] []'
+     without: "['A.size'] []"
+B  unused.py:42  a method an interface asks for
+     with:    '[]'
+     without: "['A.size']"
+A  unused.py:42  a method that gets this far always has a reach
+B  unused.py:42  a JavaScript method whose body the parser names otherwise
+     with:    "['lonely'] []"
+     without: '[] []'
+B  unused.py:44  a C# method that overrides one
+     with:    '[]'
+     without: "['A.Draw']"
+A  unused.py:44  @Override is not on the quiet list, so the last line says no already
+B  unused.py:46  a Rust trait's method whose name is nowhere else
+     with:    '[]'
+     without: "['A.paint']"
+B  unused.py:48  an exported Go function that nothing calls
+     with:    "['Lonely']"
+     without: '[]'
+B  unused.py:48  a Go method with a small letter
+     with:    "['H.lonely']"
+     without: '[]'
+A  unused.py:58  git given no time left stops at once by itself
+C  unused.py:74  saves asking git for nothing, which it refuses
+A  unused.py:86  skips files with odd names, so a method used only in one is wrongly called unused; better without
+C  unused.py:101  saves looking again for a name already found
+     (not taken out with the rest: prmap/analyze.py:918 drop b.old is not None)
+     (not taken out with the rest: prmap/analyze.py:919 drop not is_test_path(d.path))
+     (not taken out with the rest: prmap/langs.py:806 drop node.parent is not None)
+
+all A removed together, the whole suite: 126 passed in 15.14s | 157 passed in 24.24s | 60 passed in 16.90s | 210 passed in 24.36s | 64 passed in 13.81s | 82 passed in 19.67s
+
+83 pieces at 69 spots: 18 A, 40 B, 11 C; 0 inputs prove nothing

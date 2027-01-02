@@ -87,7 +87,15 @@ def test_a_function_nothing_uses_is_claimed(tmp_path):
      """}),
     ("named in configuration", {"a.py": "def run_report():\n    return 1\n", "setup.cfg": "[jobs]\nnightly = a:run_report\n"}),
     ("run by Rust's test runner", {"src/lib.rs": "#[cfg(test)]\nmod tests {\n    // A case.\n    #[test]\n    fn adds() {}\n}\n"}),
-    ("in a Rust trait's impl", {"src/lib.rs": "struct A;\nimpl std::fmt::Display for A {\n    fn fmt(&self) {}\n}\n"}),
+    ("in a Rust trait's impl", {"src/lib.rs": "struct A;\nimpl Draw for A {\n    fn paint(&self) {}\n}\n"}),
+    ("a helper in a test file", {"tests/test_a.py": "def helper():\n    return 1\n"}),
+    ("run when a Go package loads", {"a.go": "package a\n\nfunc init() {}\n"}),
+    ("middleware, found by its shape", {"A.cs": "public class Log {\n  public Task Invoke(HttpContext c) { return null; }\n}\n"}),
+    ("a property", {"a.js": "class A { get size() { return 1 } }\nnew A()\n"}),
+    ("asked for by an interface", {"A.java": "interface A {\n    int size();\n}\n"}),
+    ("an override in C#", {"A.cs": "class A {\n  public override void Draw() { }\n}\n"}),
+    ("an override in Java", {"A.java": "class A extends B {\n    @Override\n    void draw() { }\n}\nclass B { }\n"}),
+    ("named in a file with a line break in its name", {"a.py": "def helper():\n    return 1\n", "b\nc.cfg": "helper\n"}),
     ("a route in a class", {"a.ts": "import { Get } from 'x'\nexport class C {\n  @Get()\n  listAll() { return 1 }\n}\n"}),
     ("what makes a Go type a handler", {"a.go": "package a\n\ntype H struct{}\n\nfunc (h H) ServeHTTP() {}\n"}),
     ("called by a base class from elsewhere", {"a.py": """
@@ -119,7 +127,11 @@ def test_exports_imports_and_documentation_use_nothing(tmp_path, head):
     ({"src/lib.rs": "#[inline]\nfn lonely() {}\n"}, "lonely"), ({"a.go": "package a\n\nfunc lonely() {}\n"}, "lonely"),
     ({"A.java": "class A {\n    private void lonely() { }\n}\n"}, "A.lonely"),
     ({"A.cs": "class A {\n    private void Lonely() { }\n}\n"}, "A.Lonely"),
-    ({"a.js": "function lonely() { return 1 }\n"}, "lonely"),
+    ({"a.js": "function lonely() { return 1 }\n"}, "lonely"), ({"a.js": "const lonely = () => 1\n"}, "lonely"),
+    ({"a.js": "const a = 1\n// Says one.\nfunction lonely() { return a }\n"}, "lonely"),  # a comment is no decorator
+    ({"a.ts": "import { Get } from 'x'\nexport class C {\n  @Get()\n  first() { return 1 }\n  lonely() { return 1 }\n}\n"}, "C.lonely"),
+    ({"a.go": "package a\n\nfunc Lonely() {}\n"}, "Lonely"),
+    ({"a.go": "package a\n\ntype H struct{}\n\nfunc (h H) lonely() {}\n"}, "H.lonely"),
 ])
 def test_every_language_can_be_claimed(tmp_path, head, name):
     assert _claimed(tmp_path, head)[0] == {name}
@@ -136,6 +148,20 @@ def test_many_in_one_folder_are_one_line(tmp_path):
 def test_nothing_is_claimed_when_the_search_is_cut_short(tmp_path, monkeypatch):
     monkeypatch.setattr(unused, "MAX_NAMES", 0)
     assert _claimed(tmp_path, {"app.py": "def helper():\n    return 2\n"})[0] == set()
+
+
+def test_nothing_is_claimed_when_a_name_is_in_too_many_files(tmp_path, monkeypatch):
+    head = {"app.py": "def helper():\n    return 2\n", "b.py": "from app import helper\n"}
+    assert _claimed(tmp_path, head)[0] == {"helper"}
+    monkeypatch.setattr(unused, "MAX_FILES", 1)
+    assert _claimed(tmp_path / "again", head)[0] == set()
+
+
+def test_the_time_limit_of_a_run_reaches_the_search(tmp_path, monkeypatch):
+    git, given = unused.gitio.git, []
+    monkeypatch.setattr(unused.gitio, "git", lambda repo, *a, **kw: ("fine" in kw and given.append(kw["timeout"])) or git(repo, *a, **kw))
+    run(make_repo(tmp_path / "repo", {"a.py": "x = 1\n"}, {"a.py": "def helper():\n    return 2\n"}), time_limit=50)
+    assert len(given) == 1 and 0 < given[0] < 50
 
 
 @pytest.mark.parametrize("fails", ["grep", "show"])
@@ -157,5 +183,7 @@ def test_the_search_keeps_to_the_time_limit_and_survives_a_huge_name(tmp_path):
     d = next(d for d in graph["defs"] if d.name == "helper")
     assert unused.mentioned(repo, "HEAD", [d]) == set()
     assert unused.mentioned(repo, "HEAD", [d], until=1.0) == {id(d)}
+    with pytest.raises(unused.gitio.GitError, match="no answer in 0s"):
+        unused.gitio.git(repo, "grep", "helper", timeout=0)
     d.name = "h" * 3_000_000
     assert unused.mentioned(repo, "HEAD", [d]) == {id(d)}

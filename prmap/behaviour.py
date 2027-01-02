@@ -147,8 +147,6 @@ def can_now(old: Def, new: Def) -> list[list[str]]:
     """The ways to fail or come back empty that the old code had none of: [["raise", "KeyError(uid)", "uid not in db"]].
     A method that already returned false, or an error, has callers that check for it. An exception is news when
     the old code raised none of its type, or fewer: the same number with other words is the old failure reworded."""
-    if old.lang != new.lang or old.text == new.text:
-        return []
     try:
         a, b = facts(old), facts(new)
     except Exception:

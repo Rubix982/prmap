@@ -15,7 +15,6 @@ from pathlib import Path
 
 from . import gitio
 from .model import Def
-from .resolve import is_test_path
 
 MAX_NAMES = 200   # new methods looked for by name in one PR; past that, nothing is claimed about the rest
 MAX_FILES = 400   # files read to look at where a name is mentioned
@@ -35,13 +34,13 @@ RENAMED = re.compile(r"([\w$]+)\s+as\s+(?!\1(?![\w$]))[\w$]+")  # what follows u
 def candidate(b: dict, d: Def, base: str | None) -> bool:
     """A new method without callers that nothing about the method itself explains. `base` is a base class from
     outside the repository that may be what calls it."""
-    if b["status"] != "added" or b["callers"] or b["test"] or b.get("unclear"):
+    if b["status"] != "added" or b["callers"] or b["test"]:
         return False
     if b["kind"] not in ("function", "method") or b["name"].startswith(("__", "test", "Test", "pytest_")) or b["name"] in ("main", "init"):
         return False
-    if (b.get("reach") or {}).get("entry") or d.accessor or d.in_object or base or not (d.has_body or d.family == "js"):
+    if b["reach"].get("entry") or d.accessor or d.in_object or base or not (d.has_body or d.family == "js"):
         return False
-    if d.modifiers & {"override", "abstract", "virtual"} or any("Override" in m for m in d.marks):
+    if d.modifiers & {"override", "abstract", "virtual"}:
         return False
     if d.family == "rust" and not d.crate_only and not d.text.lstrip().startswith("pub"):
         return False  # in `impl Display for X`: whoever uses the trait calls it
@@ -51,12 +50,8 @@ def candidate(b: dict, d: Def, base: str | None) -> bool:
 
 
 def _left(until: float | None) -> float | None:
-    """Seconds to go. None: git's own limit."""
-    if until is None:
-        return None
-    if (left := until - time.time()) <= 0:
-        raise gitio.GitError("out of time")
-    return left
+    """Seconds to go; with less than none, git is stopped at once. None: git's own limit."""
+    return None if until is None else until - time.time()
 
 
 def _blank(m: re.Match) -> str:
@@ -65,7 +60,7 @@ def _blank(m: re.Match) -> str:
     return renamed + "\n" * m.group().count("\n")
 
 
-def mentioned(repo: Path, head: str, defs: list[Def], tests: bool = True, until: float | None = None) -> set[int]:
+def mentioned(repo: Path, head: str, defs: list[Def], until: float | None = None) -> set[int]:
     """Of these methods, the ids of those whose name appears outside their own code, in anything but documentation
     and statements that only pass it on. When that cannot be found out (`until`, a
     time.time(), has passed, or git failed), all of them."""
@@ -83,9 +78,7 @@ def mentioned(repo: Path, head: str, defs: list[Def], tests: bool = True, until:
     except (gitio.GitError, OSError):  # OSError: names too long for a command line
         return everything
     paths = [p.split(":", 1)[1] for p in raw.split("\0") if ":" in p]
-    paths = [p for p in paths if Path(p).suffix.lower() not in DOCS and not gitio.unusual(p)]
-    if not tests:
-        paths = [p for p in paths if not is_test_path(p)]
+    paths = [p for p in paths if Path(p).suffix.lower() not in DOCS]
     if len(paths) > MAX_FILES:
         return everything
     out: set[int] = set()
