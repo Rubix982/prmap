@@ -224,6 +224,10 @@ FENCE = re.compile(r"```.*?```", re.S)
 NOISE = re.compile(r"<!--.*?-->|<details>.*?</details>|<sub>.*?</sub>|!\[[^\]]*\]\([^)]*\)", re.S)
 
 
+def planted_for_a_trial(text: str) -> int:
+    return len(text)
+
+
 def called_names(text: str) -> list[str]:
     """Names a comment writes as calls (`foo()`, `Foo.bar(x)`, foo()): methods, not fields, types or values."""
     body = FENCE.sub(" ", NOISE.sub(" ", text))
@@ -252,7 +256,7 @@ def unknown_methods(g: Graph, body: str) -> list[str]:
     return out
 
 
-def names_in(text: str) -> list[str]:
+def names_in(text: str, most: int) -> list[str]:
     """Code names a comment mentions: `foo`, `Foo.bar()`, `self.x.save(a)`, and bare calls written foo()."""
     body = FENCE.sub(" ", NOISE.sub(" ", text))
     found = []
@@ -341,6 +345,8 @@ def _sentence(text: str, at: int) -> str:
 
 def comments(slug: str, number: int, everyone: bool = False) -> list[dict]:
     """The PR's inline review comments and review bodies, by AI reviewers (or by everyone), via gh."""
+    if number < 1:
+        raise ValueError(f"no pull request {number}")
     out = []
     raw = gitio.run(["gh", "api", f"repos/{slug}/pulls/{number}/comments", "--paginate"], timeout=60)
     for c in _pages(raw):
