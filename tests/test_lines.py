@@ -281,7 +281,9 @@ def test_line_comments_are_left_only_when_asked_for(tmp_path, monkeypatch):
     monkeypatch.setattr(comment, "post", lambda *a: "left it")
     monkeypatch.setattr(lines, "post", lambda *a: left.append(a) or "left them")
     assert comment.main([str(page), "--post", PR]) == 0 and not left
-    assert comment.main([str(page), "--post", PR, "--lines"]) == 0 and len(left) == 1
+    assert comment.main([str(page), "--map-url", "https://map", "--post", PR, "--lines"]) == 0
+    ((model, url),) = left
+    assert model["meta"]["pr"] == 7 and url == "https://map"
 
 
 def test_the_action_asks_for_them_unless_told_not_to():

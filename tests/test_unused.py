@@ -183,5 +183,7 @@ def test_the_search_keeps_to_the_time_limit_and_survives_a_huge_name(tmp_path):
     d = next(d for d in graph["defs"] if d.name == "helper")
     assert unused.mentioned(repo, "HEAD", [d]) == set()
     assert unused.mentioned(repo, "HEAD", [d], until=1.0) == {id(d)}
+    with pytest.raises(unused.gitio.GitError, match="no answer in 0s"):
+        unused.gitio.git(repo, "grep", "helper", timeout=0)
     d.name = "h" * 3_000_000
     assert unused.mentioned(repo, "HEAD", [d]) == {id(d)}
