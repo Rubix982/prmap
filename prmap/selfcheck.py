@@ -26,6 +26,7 @@ from . import gitio
 
 MAX_NEW_FILE = 2_000_000  # untracked files larger than this are left out (logs, data, builds)
 MAX_LISTED = 8            # callers listed per method; the rest are counted
+MAX_UNUSED = 3            # new methods nothing calls named per folder; more become one line
 CACHE = Path.home() / ".cache" / "prmap" / "self-check"
 
 
@@ -111,12 +112,7 @@ def findings(model: dict) -> dict:
         if said and users and not b["test"]:
             look.append({"kind": "behaviour", "method": b["qual"], "box": b["id"], "callers": users,
                          "text": f"{b['qual']} {'; '.join(said)}; {_n(len(users), 'caller')} outside the change"})
-        if (b["status"] == "added" and not b["callers"] and not b["test"]
-                and b["kind"] not in ("constructor", "test") and not b["name"].startswith(("__", "test", "Test"))
-                and b["name"] not in ("main", "init") and not (b.get("reach") or {}).get("entry")):
-            look.append({"kind": "unused", "method": b["qual"], "box": b["id"], "callers": [],
-                         "text": f"{b['qual']} is new and nothing calls it yet "
-                                 f"({b['path']}:{b['line']})"})
+    look += _unused([b for b in model["boxes"] if b.get("unused")])
     for name, m in (model.get("removed_mentions") or {}).items():
         places = m.get("places") or []
         look.append({"kind": "mentioned", "method": name, "box": None, "callers": [],
@@ -124,6 +120,27 @@ def findings(model: dict) -> dict:
                      "text": f"{name} ({m.get('kind')}) is removed, but the head still mentions it in "
                              f"{_n(len(places), 'place')}"})
     return {"breaks": breaks, "look": look}
+
+
+def _unused(boxes: list[dict]) -> list[dict]:
+    """New methods nothing calls (unused.py). Several in one folder are one line: a component library added whole
+    brings parts the change does not use, and a line for each buries the rest."""
+    folders: dict[str, list[dict]] = {}
+    for b in boxes:
+        folders.setdefault(str(Path(b["path"]).parent), []).append(b)
+    out = []
+    for folder, bs in folders.items():
+        folder = "The top folder" if folder == "." else folder
+        if len(bs) > MAX_UNUSED:
+            names = ", ".join(b["qual"] for b in bs[:MAX_UNUSED])
+            out.append({"kind": "unused", "method": folder, "box": None, "callers": [],
+                        "text": f"{folder} has {len(bs)} new methods that nothing in this repository calls yet: "
+                                f"{names} and {len(bs) - MAX_UNUSED} more"})
+        else:
+            out += [{"kind": "unused", "method": b["qual"], "box": b["id"], "callers": [],
+                     "text": f"{b['qual']} is new and nothing in this repository calls it yet ({b['path']}:{b['line']})"}
+                    for b in bs]
+    return out
 
 
 def _n(k: int, word: str) -> str:

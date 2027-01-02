@@ -20,7 +20,7 @@ from .model import Def
 from .resolve import (_drop_receiver, build_index, evidence_for_removed, implementations, is_test_path, may_be_inherited,
                       pretty, sole_implementation)
 from .syntax import fit
-from . import side_effects
+from . import side_effects, unused
 from .behaviour import diff as behaviour_diff, exception_name
 from .entry import entry_of, evidence
 from .trace import reach
@@ -979,11 +979,15 @@ def analyze(repo: Path, base: str, head: str, meta: dict, depth: int | None = No
         if n >= 2:
             hints.append({"level": "info", "box": b["id"],
                           "text": f"{b['qual']} changed, and {n} callers outside this PR depend on it"})
-    for b in out_boxes:
-        if (b["status"] == "added" and not b["callers"] and not b["test"] and b["kind"] not in ("constructor", "test")
-                and not b["name"].startswith(("__", "test", "Test")) and b["name"] not in ("main", "init")):
+    defs_of = {b.id: b.d for b in boxes.values()}
+    alone = [b for b in out_boxes
+             if unused.candidate(b, defs_of[b["id"]], may_be_inherited(defs_of[b["id"]], idx) if b["status"] == "added" else None)]
+    named = unused.mentioned(repo, head_sha, [defs_of[b["id"]] for b in alone]) if not out_of_time else None
+    for b in alone:
+        if named is not None and id(defs_of[b["id"]]) not in named:
+            b["unused"] = True
             hints.append({"level": "info", "box": b["id"],
-                          "text": f"{b['qual']} is new and not called anywhere yet"})
+                          "text": f"{b['qual']} is new and nothing in this repository calls it yet"})
     # A changed method that now raises: its callers meet a new way for it to fail. A few of these, by name.
     raising = []
     for b in out_boxes:

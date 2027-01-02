@@ -1,0 +1,111 @@
+"""When prmap says nothing calls a new method (unused.py): only when nothing shows another way it is used."""
+
+import pytest
+from conftest import make_repo, run
+
+from prmap import unused
+from prmap.selfcheck import findings
+
+
+def _claimed(tmp_path, head, base=None):
+    base = base or {"README.md": "x\n"}
+    model = run(make_repo(tmp_path / "repo", base, {**base, **head}))
+    return {b["qual"] for b in model["boxes"] if b.get("unused")}, model
+
+
+def test_a_function_nothing_uses_is_claimed(tmp_path):
+    got, model = _claimed(tmp_path, {"app.py": """
+        def used():
+            return 1
+
+
+        def helper():
+            return 2
+
+
+        print(used())
+    """})
+    assert got == {"helper"}
+    assert [f["text"] for f in findings(model)["look"] if f["kind"] == "unused"] == [
+        "helper is new and nothing in this repository calls it yet (app.py:5)"]
+
+
+@pytest.mark.parametrize("name, head", [
+    ("looked up by key", {"a.ts": """
+        const SORTS: Record<string, (o: any) => number> = { money: (o) => o.total, year: (o) => o.year }
+        export function sort(rows: any[], key: string) { return rows.map((r) => SORTS[key](r)) }
+        sort([], "money")
+     """}),
+    ("handed to what calls it", {"a.ts": """
+        declare function byKey(f: (x: any) => string): void
+        byKey((x) => x.name)
+     """}),
+    ("registered by a decorator", {"a.py": """
+        from framework import on
+
+
+        @on("start")
+        def begin():
+            return 1
+     """}),
+    ("named in a string", {"a.py": """
+        import app
+
+
+        def run_report():
+            return 1
+
+
+        getattr(app, "run_report")()
+     """}),
+    ("named in configuration", {"a.py": "def run_report():\n    return 1\n", "setup.cfg": "[jobs]\nnightly = a:run_report\n"}),
+    ("run by Rust's test runner", {"src/lib.rs": "#[cfg(test)]\nmod tests {\n    // A case.\n    #[test]\n    fn adds() {}\n}\n"}),
+    ("in a Rust trait's impl", {"src/lib.rs": "struct A;\nimpl std::fmt::Display for A {\n    fn fmt(&self) {}\n}\n"}),
+    ("a route in a class", {"a.ts": "import { Get } from 'x'\nexport class C {\n  @Get()\n  listAll() { return 1 }\n}\n"}),
+    ("what makes a Go type a handler", {"a.go": "package a\n\ntype H struct{}\n\nfunc (h H) ServeHTTP() {}\n"}),
+    ("called by a base class from elsewhere", {"a.py": """
+        from http.server import BaseHTTPRequestHandler
+
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                return 1
+
+
+        print(Handler)
+     """}),
+])
+def test_another_way_of_being_used_keeps_it_quiet(tmp_path, name, head):
+    assert _claimed(tmp_path, head)[0] == set()
+
+
+@pytest.mark.parametrize("head", [
+    {"a.ts": "function Extra() { return 1 }\nexport {\n  Extra,\n}\n", "b.ts": 'import {\n  Extra,\n} from "./a"\n'},
+    {"a.py": "def Extra():\n    return 1\n\n\n__all__ = [\n    'Extra',\n]\n", "b.py": "from a import (\n    Extra,\n)\n"},
+    {"a.py": "def Extra():\n    return 1\n", "notes.md": "Extra does one thing.\n"},
+])
+def test_exports_imports_and_documentation_use_nothing(tmp_path, head):
+    assert _claimed(tmp_path, head)[0] == {"Extra"}
+
+
+@pytest.mark.parametrize("head, name", [
+    ({"src/lib.rs": "#[inline]\nfn lonely() {}\n"}, "lonely"), ({"a.go": "package a\n\nfunc lonely() {}\n"}, "lonely"),
+    ({"A.java": "class A {\n    private void lonely() { }\n}\n"}, "A.lonely"),
+    ({"A.cs": "class A {\n    private void Lonely() { }\n}\n"}, "A.Lonely"),
+    ({"a.js": "function lonely() { return 1 }\n"}, "lonely"),
+])
+def test_every_language_can_be_claimed(tmp_path, head, name):
+    assert _claimed(tmp_path, head)[0] == {name}
+
+
+def test_many_in_one_folder_are_one_line(tmp_path):
+    parts = "".join(f"def part_{c}():\n    return 1\n\n\n" for c in "abcde")
+    _, model = _claimed(tmp_path, {"ui/parts.py": parts, "lone.py": "def lone_one():\n    return 1\n"})
+    said = [f["text"] for f in findings(model)["look"] if f["kind"] == "unused"]
+    assert sorted(said) == ["lone_one is new and nothing in this repository calls it yet (lone.py:1)",
+                            "ui has 5 new methods that nothing in this repository calls yet: part_a, part_b, part_c and 2 more"]
+
+
+def test_nothing_is_claimed_when_the_search_is_cut_short(tmp_path, monkeypatch):
+    monkeypatch.setattr(unused, "MAX_NAMES", 0)
+    assert _claimed(tmp_path, {"app.py": "def helper():\n    return 2\n"})[0] == set()
