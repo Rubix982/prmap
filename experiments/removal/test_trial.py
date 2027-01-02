@@ -4,6 +4,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("coverage")  # the trial needs it, and prmap's own tests do not
+
 OLD = "def f(x):\n    return x\n"
 NEW = '''import os
 
