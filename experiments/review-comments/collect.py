@@ -4,6 +4,7 @@ Reads random hours of 1 to 20 December 2026 through GitHub's search until each r
 The comments belong to their authors: OUT.json is for reading, not for publishing."""
 import concurrent.futures as cf
 import json
+import os
 import random
 import re
 import subprocess
@@ -25,15 +26,15 @@ QUERY = """query($q:String!,$after:String){ search(query:$q,type:ISSUE,first:20,
 def ask(q, after):
     for wait in (2, 8, 30, 60):
         args = ["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"q={q}"] + (["-f", f"after={after}"] if after else [])
-        r = subprocess.run(args, capture_output=True, text=True)
         try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=120)
             d = json.loads(r.stdout)["data"]["search"]
             if d:
                 return d
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
             pass
         time.sleep(wait)
-    return {"nodes": [], "pageInfo": {"hasNextPage": False}}
+    raise RuntimeError(f"GitHub gave no answer to: {q}")  # an empty page would pass for an hour without PRs
 
 
 def one(app):
@@ -88,5 +89,7 @@ with cf.ThreadPoolExecutor(4) as ex:
 random.Random(0).shuffle(out)
 for i, c in enumerate(out):
     c["id"] = i + 1
-json.dump(out, open(sys.argv[1], "w"), indent=1)
+with open(sys.argv[1] + ".part", "w") as f:
+    json.dump(out, f, indent=1)
+os.replace(sys.argv[1] + ".part", sys.argv[1])
 print(len(out), "comments")

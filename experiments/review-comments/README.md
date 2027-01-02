@@ -76,4 +76,8 @@ Only comments that both readings gave the same kind are in the table: 164 of the
 
 - The two readings are by the same language model, so their agreement (kappa 0.95 on the kind, 0.71 on whether a rule could find it) says the instructions are clear, not that the labels are right. No person has checked them.
 - Both readers doubted that two of the comments (41 and 86) are true at all. "Acted on" does not mean correct.
+- The draw is random over hours, not over comments. It reads at most 60 PRs of an hour and stops once a reviewer has enough, so busy hours and large PRs count for less. Only comments that open a thread are read, from the first 60 threads of a PR.
+- 46 of the 171 count because the reviewer itself marked them as addressed. For those, nobody checked that the code changed.
+- The readers saw the comment, without its folded sections, and up to 16 lines of the diff. They judged what a rule would need without seeing the rest of the file.
+- The draw was made before `collect.py` stopped on a failed request. A failure then would have passed for an hour without PRs; it would make the sample smaller, not pick comments by kind.
 - Whether a rule would be right often enough was not tested for any of the 24.
