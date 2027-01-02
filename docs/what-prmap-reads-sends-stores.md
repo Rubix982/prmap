@@ -74,7 +74,8 @@ flowchart TB
   over standard input and output, with the same kind of text `--text` prints. What the agent does with it,
   including sending it to its model, is the agent's business. The server opens no network port.
 - **To the pull request, only with `prmap comment --post PR_LINK`** (the [GitHub Action](github-action.md) runs it): one
-  comment holding the names of changed methods, and the paths and lines of code that call them. In the action, the
+  comment holding the names of changed methods, and the paths and lines of code that call them. With `--lines`, which
+  the action adds unless told not to, also a review with up to 5 comments of the same kind on changed lines. In the action, the
   map file is also kept as an artifact of the workflow run, which anyone who can read the repository can open.
 - **Nothing else.** No telemetry, no analytics, no prmap server. There is no network call in the analysis
   itself.

@@ -136,7 +136,7 @@ def exception_name(raised: str) -> str | None:
 
 # What a returned value says when it says "nothing" or "it failed": a caller written before may not expect it.
 EMPTY = {"nothing": r"None|null|nil|undefined|default", "false": r"false|False|(?:[\w.]+,\s*)+false",
-         "an error": r"Err\(.*|(?:.*,\s*)?(?:fmt\.Errorf|errors\.New)\(.*"}
+         "an error": r"Err\(.*|(?:.*,\s*)?(?:(?:fmt\.Errorf|errors\.New)\(.*|err)"}
 
 
 def _says(value: str) -> str | None:
@@ -145,8 +145,8 @@ def _says(value: str) -> str | None:
 
 def can_now(old: Def, new: Def) -> list[list[str]]:
     """The ways to fail or come back empty that the old code had none of: [["raise", "KeyError(uid)", "uid not in db"]].
-    A method that already returned false, or an error, has callers that check for it. An exception is news unless the
-    old code raised the very same one, under whatever condition."""
+    A method that already returned false, or an error, has callers that check for it. An exception is news when
+    the old code raised none of its type, or fewer: the same number with other words is the old failure reworded."""
     if old.lang != new.lang or old.text == new.text:
         return []
     try:
@@ -155,9 +155,12 @@ def can_now(old: Def, new: Def) -> list[list[str]]:
         return []
     out = []
     had = {x.partition(" when ")[0] for x in a["raises"]}
+    kinds = [exception_name(x) for x in had]
+    more = {k: sum(exception_name(x) == k for x in {x.partition(" when ")[0] for x in b["raises"]}) - kinds.count(k)
+            for k in map(exception_name, b["raises"])}
     for x in b["raises"]:
         what, _, when = x.partition(" when ")
-        if what not in had and exception_name(x):
+        if what not in had and exception_name(x) and more[exception_name(x)] > 0:
             had.add(what)
             what = re.sub(r"^(?:raise|throw)\s+(?:new\s+)?", "", what.strip())
             panic = re.fullmatch(r"panic!?\((.*)\)", what, re.S)

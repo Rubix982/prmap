@@ -282,7 +282,7 @@ def main(argv: list[str]) -> int:
                     help="leave the comment on this PR, which the map must be of, as your gh login; or update the one "
                          "it left before")
     ap.add_argument("--lines", action="store_true",
-                    help="with --post: also comment on the changed lines that break or change something, at most 5")
+                    help="with --post: also comment on the changed lines that break or change something, at most 5 at a time")
     args = ap.parse_args(argv)
     try:
         model = model_of(args.map.read_text(encoding="utf-8"))

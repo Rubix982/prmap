@@ -134,6 +134,23 @@ def test_at_most_five_and_only_on_lines_github_shows(tmp_path, hub):
     assert lines.post(model) == "line comments: 0 new, 0 updated, 0 no longer found"
 
 
+def test_a_signature_over_several_lines_is_commented_where_it_changed(tmp_path, hub):
+    base = {**BASE, "app/users.py": "def load_user(\n    db,\n    uid,\n):\n    return db.get(uid)\n"}
+    head = {**base, "app/users.py": base["app/users.py"].replace("    uid,\n", "    uid,\n    strict,\n")}
+    model = _model(tmp_path, head, base)
+    h = hub(model, base, head)
+    lines.post(model)
+    assert h.reviews[0]["comments"][0]["line"] == 4
+
+
+def test_comments_kept_after_an_early_stop_count_towards_the_limit(tmp_path, hub):
+    model = _model(tmp_path, RAISES)
+    h = hub(model, BASE, RAISES)
+    h.threads = [{"databaseId": i, "body": f"<!-- prmap: line {i:012x} --> x", "viewerDidAuthor": True} for i in range(5)]
+    assert lines.post({**model, "stopped_early": 60}) == "line comments: 0 new, 0 updated, 0 no longer found"
+    assert lines.post(model) == "line comments: 1 new, 0 updated, 5 no longer found"
+
+
 def test_a_map_of_an_older_commit_says_nothing(tmp_path, hub):
     model = _model(tmp_path, RAISES)
     h = hub(model, BASE, RAISES)
@@ -157,6 +174,12 @@ def test_a_refused_line_comment_does_not_fail_the_run(tmp_path, monkeypatch, cap
      "def f(x):\n    if not x:\n        return None\n    return x\n", []),  # its callers know it can
     ("a.py", "def f(x):\n    return x\n", "def f(x):\n    return x + 1\n", []),
     ("a.py", "def f(x):\n    if x:\n        raise E(1)\n", "def f(x):\n    if not x:\n        raise E(1)\n", []),
+    ("a.py", "def f(x):\n    if x:\n        raise E('a')\n", "def f(x):\n    if x:\n        raise E('b')\n", []),  # reworded
+    ("a.py", "def f(x):\n    if x:\n        raise E('a')\n",
+     "def f(x):\n    if x:\n        raise E('a')\n    if x == 0:\n        raise E('b')\n", [["raise", "E('b')", "x == 0"]]),
+    ("a.go", "package a\n\nfunc f() (*T, error) {\n\treturn g(), nil\n}\n",
+     "package a\n\nfunc f() (*T, error) {\n\tt, err := h()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn t, nil\n}\n",
+     [["return", "nil, err", "err != nil"]]),
     ("a.go", "package a\n\nfunc f(x int) int {\n\treturn x\n}\n",
      "package a\n\nfunc f(x int) int {\n\tif x < 0 {\n\t\tpanic(errLow)\n\t}\n\treturn x\n}\n", [["panic with", "errLow", "x < 0"]]),
     ("a.tsx", "export function Card(p: any) { return <b>{p.x}</b> }\n",

@@ -2,7 +2,7 @@
 
 The comment under the PR (comment.py) is easy to miss. These sit in the diff, where the reviewer is reading, so they
 must earn it: only what prmap knows (a caller that breaks, a method that can now fail or come back empty for callers the
-PR leaves alone, new code nothing calls), never what it could not tell, and at most MAX_LINES in a PR. That a method
+PR leaves alone, new code nothing calls), never what it could not tell, and at most MAX_LINES at a time. That a method
 returns another expression than before stays under the PR: on 38 real PRs most such comments repeated the line they were on.
 
 They go out as one review, so one notification. A later push edits the comment a finding already has; when the finding
@@ -85,7 +85,7 @@ def anchor(b: dict, kind: str, files: list[dict]) -> dict | None:
         said = [rf"\breturn\b\s*\(?{re.escape(what[:40])}" if verb == "return" else rf"\b(?:raise|throw|panic!?)\b.*{re.escape(start)}",
                 re.escape(start) if len(start) > 3 else None]
         at = next((n for w in said if w for n in changed if re.search(w, rows[n][1])), None)
-    elif b["line"] in rows:
+    elif b["line"] in changed:
         at = b["line"]
     at = at or next(iter(changed), None) or next(iter(rows), None)
     return {"path": file["filename"], "line": at, "side": side} if at else None
@@ -141,7 +141,8 @@ def post(model: dict, map_url: str | None = None) -> str:
                    f"<details><summary>What it said</summary>\n\n{was}\n\n</details>")
             gone += 1
         comment.gh(["api", "-X", "PATCH", f"repos/{slug}/pulls/comments/{c['databaseId']}", "--input", "-"], {"body": new})
-    room = MAX_LINES - sum(k in found for k in old)
+        c["body"] = new
+    room = MAX_LINES - sum(GONE not in c["body"] for c in old.values())
     fresh = [(k, f) for k, f in found.items() if k not in old]
     new = []
     if fresh and room > 0:
