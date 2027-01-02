@@ -17,7 +17,7 @@ if you run `prmap checks --ask` or [give the map to an AI agent](docs/what-prmap
 ## On every pull request
 
 prmap can comment on each pull request by itself: what it breaks outside itself, what is worth a look, and a link to
-the map. Save this as `.github/workflows/prmap.yml` in your repository:
+the map. The findings most worth checking also go on the changed lines. Save this as `.github/workflows/prmap.yml` in your repository:
 
 ```yaml
 name: prmap
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: Rubix982/prmap@v0.2.0
+      - uses: Rubix982/prmap@v0.3.0
 ```
 
 It needs no secret or account, and it never approves or blocks a PR.
